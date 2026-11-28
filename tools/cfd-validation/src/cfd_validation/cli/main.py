@@ -6,7 +6,7 @@
     cfd-validation integration REF.csv TEST.csv --config INTEGRATION.yaml
     cfd-validation integration REF.parquet TEST.parquet --config INTEGRATION.yaml \\
         --rtol 1e-6 --sortie RESULTATS/INT-01 --sans-figures
-    cfd-validation exemple [DEST]              recopier l'exemple
+    cfd-validation exemple [DEST]              recopier MODELE_AERO dans DEST (défaut .)
 
 Les options priment sur le fichier de configuration.
 
@@ -34,7 +34,7 @@ from cfd_validation.data.specification import (
 )
 from cfd_validation.engine.integration import IDENTIFIANT_DEFAUT
 from cfd_validation.integration import valider_integration
-from cfd_validation.paths import EXEMPLE_DIR
+from cfd_validation.paths import MODELE_AERO_DIR
 from cfd_validation.report.console import LIGNES_MAX_TERMINAL, panneau_erreur
 from cfd_validation.report.figures import FORMATS, PAR_ENTREE
 
@@ -91,8 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lignes", type=int, default=LIGNES_MAX_TERMINAL, help="lignes en échec listées au terminal (0 : toutes)")
     p.add_argument("--nettoyer", action="store_true", help="vider le dossier des pièces avant d'écrire")
 
-    e = sous.add_parser("exemple", help="recopier l'exemple (script, configuration) dans DEST")
-    e.add_argument("dest", nargs="?", type=Path, default=Path("01_EXEMPLE_VALIDATION"))
+    e = sous.add_parser("exemple", help="recopier l'exemple MODELE_AERO dans DEST (défaut : dossier courant)")
+    e.add_argument("dest", nargs="?", type=Path, default=Path("."))
     return parser
 
 
@@ -163,14 +163,16 @@ def _integration(args: argparse.Namespace, sortie: _Sortie) -> int:
 
 
 def _exemple(args: argparse.Namespace, sortie: _Sortie) -> int:
-    dest: Path = args.dest
+    dest: Path = args.dest / MODELE_AERO_DIR.name
     if dest.exists():
         _echec(sortie, f"{dest} existe déjà", indice="Choisissez un autre dossier : rien n'est écrasé.")
-    # ni module compilé (ni son journal), ni sorties, ni dossier de construction CMake de MODELE_AERO
+    # ni module compilé (ni son journal), ni sorties, ni dossier de construction CMake
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.so", "*.compilation.log", "SORTIE", "SORTIE_INTEGRATION",
                                     "build", "build-*", "CMakeFiles", "CMakeCache.txt")
-    shutil.copytree(EXEMPLE_DIR, dest, ignore=ignore)
-    sortie.out.print(f"Exemple recopié dans [cyan]{dest}[/]. Pour le lancer :\n\n    cd {dest} && bash RUN_EXEMPLE.sh\n")
+    shutil.copytree(MODELE_AERO_DIR, dest, ignore=ignore)
+    sortie.out.print(f"Exemple recopié dans [cyan]{dest}[/]. Pour le lancer :\n\n"
+                     f"    cd {dest}/PYTHON && bash construire.sh\n"
+                     f"    cd ../VALIDATION && bash RUN_VALIDATION.sh\n")
     return EXIT_OK
 
 

@@ -621,7 +621,9 @@ not part of the Bash framework's runtime:
       failure-linked first, and names the hidden ones; the log widens itself
       (`largeur_journal`) so nothing is cropped. Content SHA-256 of both tables via
       `pd.util.hash_pandas_object`. CSV read back exactly (`float_precision="round_trip"`
-      before pandas 3, default after). Example: `01_EXEMPLE/01_test_integration.py` (dummy aero
+      before pandas 3, default after). Example (moved to `tests/EXEMPLE_INTEGRATION/`, test fixtures,
+      not copied by `cfd-validation exemple`, which copies **only** `MODELE_AERO/` into DEST, default `.`):
+      `01_test_integration.py` (dummy aero
       model, 462 cases, scenarios identique / arrondi / regression), `02_grande_table.py`
       (10 inputs × 15 outputs incl. CN/Cn and CM/Cm, 3 000 cases, regression tied to
       `braquage_profondeur ≥ 15`), `INTEGRATION.yaml`,

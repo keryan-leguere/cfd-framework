@@ -5,11 +5,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .coverage
-# Sorties de l'exemple (régénérées par 01_EXEMPLE/01_test_integration.py)
+# Sorties de l'exemple (régénérées par tests/EXEMPLE_INTEGRATION/01_test_integration.py)
 SORTIE_INTEGRATION/
 VALIDATION_INTEGRATION/
-# Copie de l’exemple faite par « cfd-validation exemple » (destination par défaut)
-01_EXEMPLE_VALIDATION/
 # Module f2py du projet Fortran d'exemple (python construire.py)
 *.so
 # Pièces des scripts de 01_EXEMPLE/MODELE_AERO/VALIDATION/
@@ -17,3 +15,5 @@ SORTIE/
 # Dossiers de construction CMake de 01_EXEMPLE/MODELE_AERO (cmake -B build)
 build/
 build-*/
+# Ancienne destination par défaut de « cfd-validation exemple »
+01_EXEMPLE_VALIDATION/

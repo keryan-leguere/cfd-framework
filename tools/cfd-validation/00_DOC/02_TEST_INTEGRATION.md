@@ -192,7 +192,7 @@ aussi par la forme du marqueur, donc en niveaux de gris.
 
 ## 8. Le fichier de configuration
 
-Voir `01_EXEMPLE/INTEGRATION.yaml`. Clés : `identifiant`, `description`,
+Voir `tests/EXEMPLE_INTEGRATION/INTEGRATION.yaml`. Clés : `identifiant`, `description`,
 `entrees`, `sorties`, `alignement`, `chiffres_cle`, `renommage_test`,
 `tolerances` (`defaut` et `sorties`, chacune `{rtol, atol, justification}`),
 `metadonnees`. Une clé inconnue est refusée. Les options de la ligne de

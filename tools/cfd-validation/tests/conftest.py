@@ -6,13 +6,15 @@ import importlib.util
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from types import ModuleType
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from cfd_validation.paths import EXEMPLE_DIR
+#: Scripts d'intégration sur tables factices : jeux de test, et démonstration à lancer à la main.
+EXEMPLE_INTEGRATION = Path(__file__).resolve().parent / "EXEMPLE_INTEGRATION"
 
 
 def table_reference() -> pd.DataFrame:
@@ -33,7 +35,7 @@ def reference() -> pd.DataFrame:
 
 
 def _importer(nom: str) -> ModuleType:
-    chemin = EXEMPLE_DIR / nom
+    chemin = EXEMPLE_INTEGRATION / nom
     spec = importlib.util.spec_from_file_location(chemin.stem, chemin)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -43,7 +45,7 @@ def _importer(nom: str) -> ModuleType:
 
 @pytest.fixture
 def exemple() -> ModuleType:
-    """Le script d'exemple livré, importé comme module (ses scénarios servent de jeu de test)."""
+    """Le script d'intégration factice, importé comme module (ses scénarios servent de jeu de test)."""
     return _importer("01_test_integration.py")
 
 

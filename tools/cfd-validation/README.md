@@ -41,7 +41,7 @@ print(res.verdict)   # CONFORME — identique bit pour bit / dans les tolérance
 
 ```bash
 cfd-validation integration REF.csv TEST.csv --config INTEGRATION.yaml -o VALIDATION/INT-01
-cfd-validation exemple                     # recopier l'exemple (tables factices, 3 scénarios)
+cfd-validation exemple [DEST]              # recopier MODELE_AERO dans DEST (défaut : dossier courant)
 ```
 
 Le rapport donne, dans l'ordre : identification (versions, SHA-256 des
@@ -131,8 +131,10 @@ Exemple complet sur un code Fortran encapsulé par f2py :
   points hors bornes, oracle, comportement observé, pièces, figure ;
 - `00_DOC/05_INTERPOLATION_TABLES.md` : points dans les mailles, centres,
   oracle, comportement observé, polaires (`batch_plot`, superposition), pièces ;
-- `src/cfd_validation/01_EXEMPLE/` : l'exemple exécutable (`bash RUN_EXEMPLE.sh`),
-  et `MODELE_AERO/`, un code Fortran 77 encapsulé par f2py et sa validation.
+- `src/cfd_validation/01_EXEMPLE/MODELE_AERO/` : un code Fortran 77 encapsulé par f2py et sa
+  validation — l'exemple recopié par `cfd-validation exemple` ;
+- `tests/EXEMPLE_INTEGRATION/` : le test d'intégration sur tables factices (`bash RUN_EXEMPLE.sh`),
+  qui sert aussi de jeu de test (non livré par `cfd-validation exemple`).
 
 ## Architecture
 

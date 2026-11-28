@@ -7,7 +7,7 @@ data/    →                        core
 core/    →  math et numpy seulement
 
 Hors couches : ``integration.py`` (la façade, qui enchaîne calcul, rendu et
-pièces) et 01_EXEMPLE/ (des scripts qu'on recopie et qu'on adapte).
+pièces) et 01_EXEMPLE/MODELE_AERO/ (le projet qu'on recopie et qu'on adapte).
 """
 
 from __future__ import annotations

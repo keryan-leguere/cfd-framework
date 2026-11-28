@@ -5,9 +5,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import EXEMPLE_INTEGRATION
 
 from cfd_validation.cli.main import EXIT_ERREUR_ENTREE, EXIT_NON_CONFORME, EXIT_OK, main
-from cfd_validation.paths import EXEMPLE_DIR
 
 
 @pytest.fixture
@@ -83,7 +83,10 @@ def test_erreurs_d_entree(fichiers: tuple[Path, Path, Path], tmp_path: Path, arg
 def test_exemple(tmp_path: Path) -> None:
     dest = tmp_path / "ex"
     assert main(["exemple", str(dest)]) == EXIT_OK
-    assert {p.name for p in dest.iterdir()} >= {"01_test_integration.py", "02_grande_table.py", "INTEGRATION.yaml", "RUN_EXEMPLE.sh", "README.md"}
+    assert [p.name for p in dest.iterdir()] == ["MODELE_AERO"]  # seul MODELE_AERO est recopié
+    modele = dest / "MODELE_AERO"
+    assert {p.name for p in modele.iterdir()} >= {"SOURCES", "PYTHON", "VALIDATION", "VALIDATION_PRODUCTION", "README.md"}
+    assert not list(modele.rglob("*.so")) and not list(modele.rglob("__pycache__"))
     with pytest.raises(SystemExit):
         main(["exemple", str(dest)])  # rien n'est écrasé
 
@@ -92,7 +95,7 @@ def test_exemple_yaml_valide() -> None:
     from cfd_validation.data.lecture import lire_yaml
     from cfd_validation.data.specification import specification_depuis_dict
 
-    spec, desc = specification_depuis_dict(lire_yaml(EXEMPLE_DIR / "INTEGRATION.yaml"))
+    spec, desc = specification_depuis_dict(lire_yaml(EXEMPLE_INTEGRATION / "INTEGRATION.yaml"))
     assert spec.tolerance("CY").atol == 1e-14
     assert desc["identifiant"] == "INT-01"
 

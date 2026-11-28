@@ -44,12 +44,6 @@ Les pièces sont écrites dans `SORTIE_INTEGRATION/<scénario>/` : `integration.
 (le rapport complet), `resume.json`, `lignes.csv`, `ecarts.csv` et `FIGURES/`.
 Les tables factices sont dans `SORTIE_INTEGRATION/DONNEES/`.
 
-## Un vrai code Fortran : `MODELE_AERO/`
-
-Les scripts ci-dessus simulent le code en Python. `MODELE_AERO/` est un projet
-Fortran 77 complet : `SOURCES/` (tables carrées en dur dans un `BLOCK DATA`,
-initialisation, configuration puis calcul par trois `ENTRY` balisées `Cf2py`), `DOC/`, et
-`PYTHON/`, l'encapsulation f2py — `bash construire.sh` produit le module,
-`ModeleAero().calcul_aero(df)` rend le DataFrame augmenté des six
-coefficients — et `VALIDATION/`, les tests de lecture, de bornes et d'interpolation des tables (avec leurs polaires) qui passent par
-elle (`bash RUN_VALIDATION.sh`, un récapitulatif à la fin). Voir `MODELE_AERO/README.md`.
+Ces scripts servent aussi de jeu de test (`tests/conftest.py`, fixtures `exemple` et
+`exemple_grand`). L'exemple livré par `cfd-validation exemple` est `MODELE_AERO/`, un vrai
+code Fortran 77 encapsulé par f2py (`src/cfd_validation/01_EXEMPLE/MODELE_AERO/README.md`).

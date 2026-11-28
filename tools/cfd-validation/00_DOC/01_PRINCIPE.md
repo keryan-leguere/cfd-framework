@@ -54,7 +54,7 @@ dans l'édition applicable au contrat.
 - **Rien n'est saisi à la main dans un rapport** : chaque chiffre est calculé,
   chaque pièce porte son empreinte. Un rapport retouché n'est plus une preuve.
 - **Un test qui ne peut pas échouer n'est pas un test** : chaque contrôle est
-  livré avec des cas d'échec connus (`01_EXEMPLE/`, `tests/`) et la preuve
+  livré avec des cas d'échec connus (`tests/EXEMPLE_INTEGRATION/`, `tests/`) et la preuve
   qu'il les détecte.
 - **Refuser plutôt que deviner** : une clé inconnue, une colonne en double, une
   tolérance pour une sortie non déclarée ou une entrée absente du test sont des

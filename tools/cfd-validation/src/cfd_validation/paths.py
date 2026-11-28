@@ -11,7 +11,10 @@ from pathlib import Path
 #: Racine du paquet installé.
 PACKAGE_DIR = Path(__file__).resolve().parent
 
-#: Exemple recopié par ``cfd-validation exemple``.
+#: Dossier des exemples livrés.
 EXEMPLE_DIR = PACKAGE_DIR / "01_EXEMPLE"
 
-__all__ = ["EXEMPLE_DIR", "PACKAGE_DIR"]
+#: Seul exemple recopié par ``cfd-validation exemple`` : le projet Fortran encapsulé.
+MODELE_AERO_DIR = EXEMPLE_DIR / "MODELE_AERO"
+
+__all__ = ["EXEMPLE_DIR", "MODELE_AERO_DIR", "PACKAGE_DIR"]
