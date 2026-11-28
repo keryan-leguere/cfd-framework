@@ -29,14 +29,22 @@ la liste des dossiers des `INCLUDE`. Ajouter un fichier au dossier suffit ; n'y
 laisser que le code livré.
 
 C'est un script bash de quelques lignes : un appel à `python -m numpy.f2py -c`,
-dans un dossier temporaire, avec `FC` et `FFLAGS`. Aucun backend n'est imposé
+dans un dossier temporaire. Aucun backend n'est imposé
 (`--backend meson` échouait là où meson manque) : f2py prend **distutils** tant
 que `numpy.distutils` existe (Python < 3.12), **meson** sinon, et
-il faut alors `pip install meson ninja`. Avec distutils, `FFLAGS` passe par
-`--opt` (en variable d'environnement, numpy.distutils remplacerait aussi
-`-fPIC`) ; avec meson, par la variable `FFLAGS`. L'interpréteur est
-`CFD_VALIDATION_PYTHON` (`python3` par défaut) ; son dossier passe en tête du
-`PATH`, là où pip a installé meson et ninja. Le script refuse un source non ASCII (f2py ne le lit pas : un accent
+il faut alors `pip install meson ninja`.
+
+Avec distutils, **sans `FC` ni `FFLAGS`, la commande est la plus simple qui soit** :
+`python -m numpy.f2py -c -m NOM SOURCES -I…`, rien d'autre, et numpy.distutils
+garde ses options (`-O3 -funroll-loops` pour gfortran, relevées dans le journal).
+Imposer `--fcompiler`/`--f77exec`/`--opt` à chaque compilation faisait échouer
+l'édition de liens sur une machine où la commande nue passait : ces options ne
+sont ajoutées que si on les demande — `FC` donné ajoute `--fcompiler`, `--f77exec`
+et `--f90exec`, `FFLAGS` donné passe par `--opt` (en variable d'environnement,
+numpy.distutils remplacerait aussi `-fPIC`). Avec meson, `FC` et `FFLAGS` (défaut
+`-O2`) passent en variables d'environnement, et le dossier de l'interpréteur
+(`CFD_VALIDATION_PYTHON`, `python3` par défaut) passe en tête du `PATH`, là où
+pip a installé meson et ninja. Le script refuse un source non ASCII (f2py ne le lit pas : un accent
 dans un commentaire suffit) et affiche, une fois le module construit, ce que
 f2py a exposé :
 
@@ -98,7 +106,7 @@ gfortran 13) :
 | FFLAGS | µs / appel | validation |
 |---|---|---|
 | `-O0` | 2,0 | — |
-| `-O2` (défaut) | 1,17 | 100 % |
+| `-O2` (défaut sous meson) | 1,17 | 100 % |
 | `-O3 -march=native` | 0,73 | 100 % (4/4, copie de production) |
 | `-O3 -march=native -flto` | 0,74 | — |
 

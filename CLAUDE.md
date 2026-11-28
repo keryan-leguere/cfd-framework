@@ -735,8 +735,10 @@ not part of the Bash framework's runtime:
       `gitignore.exemple` is a template, not active. `PYTHON/`: `construire.sh` (plain bash, user request — `bash construire.sh [NOM [DOSSIER]]`,
       `FFLAGS`/`FC` env; one `python -m numpy.f2py -c` call in a temp dir with **no `--backend`**
       (user request: `--backend meson` failed on their machine) — f2py picks distutils while
-      `numpy.distutils` exists (then `FFLAGS` goes through `--opt`, since as an env var
-      numpy.distutils would also drop `-fPIC`), else meson (needs meson+ninja = extra `[f2py]`, reads
+      `numpy.distutils` exists — then, with neither `FC` nor `FFLAGS` set, the command is the
+      bare `f2py -c -m NOM SOURCES -I…` (user report: forcing `--fcompiler`/`--f77exec`/`--opt`
+      broke the link on their air-gapped machine); `FC` set adds `--fcompiler`/`--f77exec`/`--f90exec`,
+      `FFLAGS` set goes through `--opt` (as an env var numpy.distutils would also drop `-fPIC`) —, else meson (needs meson+ninja = extra `[f2py]`, reads
       `FFLAGS` env); writes `<NOM>.compilation.log` next to the `.so`, also on failure (machine, CPU,
       `-march=native` target, compilers, backend, SHA-256 of sources and module, the *actual*
       compiler flags per source from meson's `compile_commands.json` — meson's release buildtype

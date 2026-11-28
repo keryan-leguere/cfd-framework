@@ -5,7 +5,7 @@
 #   FFLAGS="-O3 -ffast-math" bash construire.sh aerolib_o3  # une autre compilation, sous un autre nom
 #   FC=ifx bash construire.sh aerolib /ailleurs             # autre compilateur, autre dossier
 #
-# Arguments : [NOM [DOSSIER]]. Variables : FFLAGS (défaut -O2), FC (défaut gfortran),
+# Arguments : [NOM [DOSSIER]]. Variables : FFLAGS, FC (défaut gfortran),
 # CFD_VALIDATION_PYTHON (interpréteur qui a numpy, défaut python3).
 #
 # Pour un autre code : modifier DOSSIER_SOURCES (et au besoin MOTIFS, INCLUDES) ci-dessous.
@@ -16,9 +16,13 @@
 # (PyInit_<nom>) : deux compilations à comparer se construisent sous deux noms.
 #
 # Le backend est celui que f2py choisit seul (aucun --backend imposé) : distutils
-# tant que numpy.distutils existe (Python < 3.12), meson sinon. Avec
-# distutils, FFLAGS passe par --opt (en variable d'environnement, numpy.distutils
-# remplacerait aussi -fPIC) ; avec meson, par la variable FFLAGS, que meson lit.
+# tant que numpy.distutils existe (Python < 3.12), meson sinon.
+# Avec distutils, sans FC ni FFLAGS, la commande est la plus simple qui soit,
+# « python -m numpy.f2py -c -m NOM SOURCES -I… » : rien d'autre n'est passé, et
+# numpy.distutils garde ses options (-O3 -funroll-loops pour gfortran). FC donné
+# ajoute --fcompiler/--f77exec/--f90exec ; FFLAGS donné passe par --opt (en variable
+# d'environnement, numpy.distutils remplacerait aussi -fPIC).
+# Avec meson, FC et FFLAGS (défaut -O2) passent en variables d'environnement, que meson lit.
 #
 # Journal : <DOSSIER>/<NOM>.compilation.log — machine, compilateur, options, backend,
 # commandes réellement passées au compilateur, empreintes des sources et du module,
@@ -39,10 +43,10 @@ INCLUDES=("$DOSSIER_SOURCES")                      # dossiers des INCLUDE (-I), 
 NOM="${1:-aerolib}"
 DOSSIER="$(mkdir -p "${2:-$ICI}" && cd "${2:-$ICI}" && pwd)"
 PY="${CFD_VALIDATION_PYTHON:-python3}"
-export FC="${FC:-gfortran}"
-export FFLAGS="${FFLAGS:--O2}"
-# meson et ninja (backend meson) installés par pip vivent à côté de l'interpréteur, pas forcément sur PATH
-export PATH="$(dirname "$(command -v "$PY")"):$PATH"
+# Ce que l'utilisateur a fixé lui-même : sous distutils, rien d'autre n'est ajouté à f2py.
+FC_DONNE="${FC:+oui}"
+FFLAGS_DONNE="${FFLAGS:+oui}"
+FC="${FC:-gfortran}"
 
 [[ -d "$DOSSIER_SOURCES" ]] || { echo "dossier des sources introuvable : $DOSSIER_SOURCES" >&2; exit 1; }
 shopt -s nullglob
@@ -69,6 +73,10 @@ if LC_ALL=C grep -n $'[\x80-\xff]' "${SOURCES[@]}" "${INCLUS[@]}"; then
     exit 1
 fi
 
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+TMP_BUILD="$TMP/f2py"
+
 # -- backend : celui que f2py prendra de lui-même --------------------------------
 if "$PY" -c "import numpy.distutils" >/dev/null 2>&1; then
     BACKEND=distutils
@@ -77,19 +85,32 @@ if "$PY" -c "import numpy.distutils" >/dev/null 2>&1; then
         ifort*|ifx*) FCOMPILER=(--fcompiler=intelem) ;;
         *) FCOMPILER=() ;;
     esac
-    FC_CHEMIN="$(command -v "$FC" || echo "$FC")"
-    OPTIONS_F2PY=(${FCOMPILER[@]+"${FCOMPILER[@]}"} --f77exec="$FC_CHEMIN" --f90exec="$FC_CHEMIN" --opt="$FFLAGS")
-    FFLAGS_ENV="$FFLAGS"; unset FFLAGS
+    OPTIONS_F2PY=()
+    if [[ -n "$FC_DONNE" ]]; then
+        FC_CHEMIN="$(command -v "$FC" || echo "$FC")"
+        OPTIONS_F2PY+=(${FCOMPILER[@]+"${FCOMPILER[@]}"} --f77exec="$FC_CHEMIN" --f90exec="$FC_CHEMIN")
+    fi
+    if [[ -n "$FFLAGS_DONNE" ]]; then
+        OPTIONS_F2PY+=(--opt="$FFLAGS")
+        FFLAGS_ENV="$FFLAGS"
+    else
+        FFLAGS_ENV="(défaut de numpy.distutils)"
+    fi
+    unset FFLAGS
+    BUILD_DIR=()                 # rien à y lire sous distutils : f2py prend son propre dossier
 else
     BACKEND=meson
     OPTIONS_F2PY=()
+    export FC
+    export FFLAGS="${FFLAGS:--O2}"
     FFLAGS_ENV="$FFLAGS"
+    BUILD_DIR=(--build-dir "$TMP_BUILD")   # compile_commands.json : les commandes réelles, pour le journal
+    # meson et ninja installés par pip vivent à côté de l'interpréteur, pas forcément sur PATH
+    export PATH="$(dirname "$(command -v "$PY")"):$PATH"
 fi
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
 JOURNAL="$DOSSIER/$NOM.compilation.log"
-COMMANDE=("$PY" -m numpy.f2py -c --build-dir "$TMP/f2py" ${OPTIONS_F2PY[@]+"${OPTIONS_F2PY[@]}"} -m "$NOM"
+COMMANDE=("$PY" -m numpy.f2py -c ${BUILD_DIR[@]+"${BUILD_DIR[@]}"} ${OPTIONS_F2PY[@]+"${OPTIONS_F2PY[@]}"} -m "$NOM"
           "${SOURCES[@]}" "${INCLUDES[@]/#/-I}")
 
 # Le journal : ce qu'il faut pour refaire la même compilation, ou dire en quoi une autre diffère.
@@ -159,7 +180,9 @@ if entrees:
     print("    " + entrees[0]["command"])
 EOF
         else
-            grep -E "(^| )$(basename "$FC")[^ ]* .* -c " "$TMP/f2py.log" 2>/dev/null | sed 's/^/  /' || echo "  (non trouvées dans la sortie de f2py)"
+            # numpy.distutils annonce chaque compilateur avec ses options : « Fortran f77 compiler: … »
+            grep -E "^(INFO: )?Fortran (f77|f90|fix) compiler:" "$TMP/f2py.log" 2>/dev/null | sed -E 's/^(INFO: )?/  /' | sort -u \
+                || echo "  (non trouvées dans la sortie de f2py)"
         fi
         if [[ -n "$so" ]]; then
             echo
