@@ -956,6 +956,28 @@ def test_cmake_sh_configure_au_besoin() -> None:
     assert 'cmake -S "$ICI" -B "$BUILD"' in texte and "CMakeCache.txt" in texte
 
 
+@pytest.mark.skipif(not (shutil.which("cmake") and shutil.which("make")), reason="cmake ou make absent")
+def test_cmake_python_bavard(tmp_path: Path) -> None:
+    """Retour utilisateur (machine isolée) : « build.make:70: *** missing separator ».
+
+    Un Python servi par un module ou une image écrivait une bannière sur stdout ;
+    prise dans EXT_SUFFIX, elle coupait la règle du module en deux lignes.
+    """
+    bavard = tmp_path / "python"
+    bavard.write_text(f'#!/usr/bin/env bash\necho "Module python chargé"\nexec "{sys.executable}" "$@"\n')
+    bavard.chmod(0o755)
+    build = tmp_path / "build"
+    conf = subprocess.run(["cmake", "-S", str(PROJET), "-B", str(build), "-G", "Unix Makefiles", f"-DPYTHON={bavard}"],
+                          capture_output=True, text=True, check=False)
+    assert conf.returncode == 0, conf.stderr
+    ext = subprocess.run([sys.executable, "-c", "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert f"aerolib{ext}" in conf.stdout
+    simulation = subprocess.run(["make", "-n", "-C", str(build), "modele"], capture_output=True, text=True, check=False)
+    assert simulation.returncode == 0, simulation.stderr
+    assert "missing separator" not in simulation.stderr
+
+
 def test_construire_prend_le_dossier() -> None:
     """Les sources sont celles du dossier, pas une liste : un .f ajouté est compilé sans rien changer."""
     texte = (PYTHON / "construire.sh").read_text()

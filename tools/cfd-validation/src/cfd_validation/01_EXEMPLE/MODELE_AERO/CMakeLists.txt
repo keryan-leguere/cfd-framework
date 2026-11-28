@@ -66,11 +66,26 @@ separate_arguments(_options UNIX_COMMAND "${VALIDATION_OPTIONS}")
 if(NOT PYTHON OR NOT EXISTS "${PYTHON}")
     message(FATAL_ERROR "Python introuvable : -DPYTHON=/chemin/vers/python")
 endif()
+# Le suffixe du module (.cpython-39-x86_64-linux-gnu.so) entre dans le nom d'une règle
+# du Makefile. Un Python servi par un module ou une image peut écrire autre chose sur
+# stdout (bannière, avertissement) : pris tel quel, ce texte coupait la règle en deux
+# lignes (« build.make:70: *** missing separator »). On balise donc la valeur et on
+# ne garde qu'elle.
 execute_process(
-    COMMAND "${PYTHON}" -c "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))"
-    OUTPUT_VARIABLE EXT_SUFFIX OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _rc)
+    COMMAND "${PYTHON}" -c "import sysconfig; print('@EXT_SUFFIX@' + str(sysconfig.get_config_var('EXT_SUFFIX')) + '@')"
+    OUTPUT_VARIABLE _sortie_python RESULT_VARIABLE _rc)
 if(NOT _rc EQUAL 0)
     message(FATAL_ERROR "${PYTHON} ne répond pas")
+endif()
+string(REGEX MATCH "@EXT_SUFFIX@([^@\r\n]*)@" _trouve "${_sortie_python}")
+set(EXT_SUFFIX "${CMAKE_MATCH_1}")
+if(NOT EXT_SUFFIX MATCHES "^\\.[A-Za-z0-9_.-]+$")
+    message(FATAL_ERROR
+        "Suffixe de module illisible depuis ${PYTHON} : « ${EXT_SUFFIX} ».\n"
+        "Sortie complète de l'interpréteur :\n${_sortie_python}")
+endif()
+if(NOT _sortie_python MATCHES "^@EXT_SUFFIX@")
+    message(STATUS "Python écrit autre chose sur stdout avant sa réponse (ignoré pour le suffixe)")
 endif()
 
 function(verifier_module module role)
