@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         docstring=inspect.getdoc(ctx.classe) if ctx.classe else None,
         nom=ctx.nom, version=args.version or getattr(ctx.classe, "VERSION", None),
         parametres=ctx.parametres, defauts_parametres=ctx.defauts_parametres,
-        bornes=ctx.bornes, combinaisons=ctx.combinaisons)
+        bornes=ctx.bornes, combinaisons=ctx.combinaisons,
+        dispersion=ctx.dispersion, convention=ctx.convention, dict_law=ctx.dict_law)
 
     print(sq.titre("PYTHON/modele_<code>.py : début de la classe, jusqu'après les défauts"))
     print("#   imports du fichier : from pathlib import Path ; from typing import Any, ClassVar ;")

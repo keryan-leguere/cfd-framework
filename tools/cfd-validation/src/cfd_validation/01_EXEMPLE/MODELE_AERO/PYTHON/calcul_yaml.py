@@ -9,7 +9,7 @@ Le fichier (voir ``exemple_pdv.yaml``) ::
 
     fonction: calcul_aero              # ou calcul_aero_elementaire (arguments Fortran)
     sortie: SORTIE/exemple_pdv.csv     # relatif au fichier YAML
-    sondes: false                      # true : les sorties sondées (valid_tab_*) en plus
+    sondes: false                      # true : les sorties sondées (valid_tab_*, valid_dsp_*) en plus
     commun:                            # valeurs communes à tous les blocs (facultatif)
       xg_mm: 1050.0
     pdv:                               # un bloc, ou une liste de blocs
@@ -42,8 +42,10 @@ Un lot ajoute la colonne ``tirage`` (numéro) au CSV, et les colonnes bcx …
 fdcmg (biais et facteurs) y sont toujours.
 
 ``sondes`` (booléen, défaut ``false``) : ``true`` ajoute au CSV les sorties
-sondées (COMMON /PROBE/), et le code doit alors en avoir ; ``false`` ne les lit
-pas, ce qui marche aussi sur un code pas encore sondé.
+sondées des COMMON de ``ModeleAero.SONDES`` que le code a (/PROBE/, et
+/PRBDSP/ pour les dispersions) — un bloc absent n'est qu'un avertissement, il
+en faut au moins un ; ``false`` ne les lit pas, ce qui marche aussi sur un code
+pas encore sondé.
 """
 
 from __future__ import annotations
@@ -201,8 +203,12 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         fonction, sortie, df, sondes, tirage = lire_pdv(args.fichier)
-        # sondes demandées : COMMON /PROBE/ exigé ; sinon pas lu du tout
-        modele = ModeleAero(args.module, dossier=args.dossier, sondes=sondes)
+        # sondes demandées : les COMMON de SONDES présents (un absent, /PRBDSP/ d'un code
+        # sans dispersion par exemple : avertissement), au moins un ; sinon aucun lu
+        modele = ModeleAero(args.module, dossier=args.dossier, sondes=None if sondes else False)
+        if sondes and not modele.sondes:
+            raise ErreurModele(f"sondes: true, mais {modele.bibliotheque.__name__} n'a aucun des COMMON de "
+                               f"sondes {', '.join(ModeleAero.SONDES)} — sondes: false")
         df, tirage = appliquer_tirage(modele, df, tirage)
         resultat = getattr(modele, fonction)(df, csv=args.sortie or sortie, tirage=tirage)
     except (ErreurYaml, ErreurModele, OSError, yaml.YAMLError) as erreur:

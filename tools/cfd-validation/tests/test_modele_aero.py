@@ -18,6 +18,7 @@ import itertools
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1394,6 +1395,17 @@ def test_generer_classe_aller_retour(bibliotheques: dict[str, Any], tmp_path: Pa
     assert colle.DOSSIER == ma.ModeleAero.DOSSIER and colle.DEFAUTS_PARAMETRES == ma.ModeleAero.DEFAUTS_PARAMETRES
     assert colle.BORNES == ma.ModeleAero.BORNES and list(colle.BORNES) == list(ma.ModeleAero.BORNES)
     assert colle.COMBINAISONS == ma.ModeleAero.COMBINAISONS and type(colle.BORNES["ipropu"][0]) is int
+    # les dispersions de la classe d'origine suivent le bloc (ModeleF2py, lui, n'en a pas)
+    assert (colle.DISPERSION, colle.CONVENTION, colle.DICT_LAW) == \
+           (ma.ModeleAero.DISPERSION, ma.ModeleAero.CONVENTION, ma.ModeleAero.DICT_LAW)
+    texte = fichier.read_text()
+    for attribut in ("DEFAUTS", "BORNES", "DISPERSION", "DICT_LAW"):  # valeurs alignées en colonne
+        bloc = texte.split(f"    {attribut}: ClassVar")[1].split("\n    }")[0]
+        entrees = [ligne for ligne in bloc.splitlines()[1:] if not ligne.lstrip().startswith("#")]
+        assert len({ligne.index(":") + len(ligne.split(":", 1)[1]) - len(ligne.split(":", 1)[1].lstrip())
+                    for ligne in entrees}) == 1, attribut
+    lois = texte.split("    DICT_LAW: ClassVar")[1].split("\n    }")[0].splitlines()[1:]
+    assert len({ligne.index("'FE_Type'") for ligne in lois}) == 1  # une colonne par clé de loi
 
 
 @avec_compilateur
@@ -1409,9 +1421,11 @@ def test_generer_classe_nouveau_code(bibliotheques: dict[str, Any], tmp_path: Pa
                     "--classe", "ModeleNeuf", "--nom", "NEUF", "--version", "2.1"]) == 0
     assert "35 valeur(s) à renseigner" in capsys.readouterr().err  # 26 défauts + 9 bornes de AERCAL
     texte = fichier.read_text()
-    assert texte.count(gc.sq.A_RENSEIGNER) == 35 and "'ipropu': 0,  # int" in texte
-    assert "'ipropu': (0, 0),  # int  À RENSEIGNER" in texte and "# 'xref': (min, max)" in texte
+    assert texte.count(gc.sq.A_RENSEIGNER) == 35 and re.search(r"'ipropu': +0, +# int", texte)
+    assert re.search(r"'ipropu': +\( *0, +0\), +# int  À RENSEIGNER", texte)  # alignés : espaces en nombre libre
+    assert re.search(r"# 'xref': +\(min, max\)", texte)
     assert "DEFAUTS_PARAMETRES: ClassVar[dict[str, Any]] = {\n    }" in texte  # pas de surcouche : vides
+    assert "DISPERSION" not in texte and "DICT_LAW" not in texte  # code générique : pas de dispersion
     assert "('prbdsp', 'probe')" in texte  # COMMON de scalaires réels : proposé en sondes, les tables non
     colle = _classe_depuis_bloc(texte)
     assert (colle.__name__, colle.NOM, colle.VERSION, colle.PARAMETRES) == ("ModeleNeuf", "NEUF", "2.1", {})
@@ -1879,3 +1893,73 @@ def test_dispersion_faute_fortran_detectee(tmp_path: Path, faute: str, avant: st
     assert res.returncode == 2, res.stdout + res.stderr
     controles = json.loads((tmp_path / "F" / "resume.json").read_text())["controles"]
     assert {c["nom"].split()[0] for c in controles if not c["conforme"]} == en_echec
+
+
+# -- Le générique ne sait rien des dispersions ; le modèle s'en passe ---------------------
+
+
+def test_modele_f2py_ignore_les_dispersions() -> None:
+    """Tirages et dispersions sont l'affaire de ModeleAero : ModeleF2py n'en a ni attribut ni mot."""
+    for nom in ("DISPERSION", "CONVENTION", "DICT_LAW", "avec_tirage", "tirer", "tirage_neutre", "plan_disperse"):
+        assert not hasattr(mf.ModeleF2py, nom), nom
+        assert hasattr(ma.ModeleAero, nom), nom
+    source = (PYTHON / "modele_f2py.py").read_text(encoding="utf-8").lower()
+    assert "dispersion" not in source and "tirage" not in source
+
+
+@avec_compilateur
+def test_modele_sans_dispersion_du_tout(bibliotheques: dict[str, Any]) -> None:
+    """Une surcouche sans AERDSP ni lois : le modèle calcule, tirage= est refusé proprement."""
+    sans = {k: v for k, v in ma.ModeleAero.DEFAUTS.items() if k not in NEUTRE}
+    SansDispersion = type("SansDispersion", (ma.ModeleAero,), {
+        "PHASES_INIT": ("aerini", "aercfg"), "SONDES": ("probe",), "DEFAUTS": sans,
+        "DISPERSION": {}, "DICT_LAW": {}})
+    modele = SansDispersion(bibliotheques["t0"])
+    assert modele.arguments_dispersion == ()
+    df = pd.DataFrame([POINT])
+    assert modele.calcul_aero_elementaire(df)["ierr"].item() == ma.IERR_NOMINAL
+    with pytest.raises(mf.ErreurModele, match="pas de dispersion"):
+        modele.calcul_aero_elementaire(df, tirage={"CX": {"FE": 1.1}})
+    with pytest.raises(mf.ErreurModele, match="DICT_LAW est vide"):
+        modele.tirer(3)
+
+
+@avec_compilateur
+def test_modele_sans_cfd_dispersion(modele: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """cfd-dispersion absent : calcul neutre et tirage donné à la main marchent, tirer() le dit."""
+    monkeypatch.setitem(sys.modules, "cfd_dispersion", None)  # import impossible
+    df = pd.DataFrame([POINT])
+    assert modele.calcul_aero_elementaire(df)["ierr"].item() == ma.IERR_NOMINAL
+    assert modele.calcul_aero_elementaire(df, tirage={"CX": {"Biais": 0.01, "FE": 1.1}})["fcx"].item() == 1.1
+    with pytest.raises(mf.ErreurModele, match="cfd-dispersion n'est pas installé"):
+        modele.tirer(3)
+
+
+@avec_compilateur
+def test_exemples_sans_sonde_de_dispersion(tmp_path: Path) -> None:
+    """Un code sans COMMON /PRBDSP/ : exemples, YAML (sondes: true compris) passent, avec un avertissement."""
+    copie = tmp_path / "sans_prbdsp"
+    shutil.copytree(PROJET, copie, ignore=shutil.ignore_patterns("*.so", "*.log", "SORTIE", "__pycache__", "build"))
+    inc = copie / "SOURCES" / "aero_probe.inc"
+    texte = inc.read_text()
+    inc.write_text(texte[:texte.index("      DOUBLE PRECISION VALID_DSP_CX")])
+    source = copie / "SOURCES" / "aero_modele.f"
+    source.write_text("\n".join(ligne for ligne in source.read_text().splitlines()
+                                if not ligne.lstrip().startswith("VALID_DSP_")) + "\n")
+    res = subprocess.run(["bash", str(copie / "PYTHON" / "construire.sh")], capture_output=True, text=True,
+                         env={**os.environ, "FFLAGS": "-O0", "CFD_VALIDATION_PYTHON": sys.executable})
+    assert res.returncode == 0 and "COMMON /prbdsp/" not in res.stdout, res.stdout + res.stderr
+    env = {**os.environ, "MPLBACKEND": "Agg"}
+    lancer = lambda *a: subprocess.run([sys.executable, *a], cwd=copie / "PYTHON", capture_output=True,  # noqa: E731
+                                       text=True, env=env)
+    res = lancer("exemple_appel.py")
+    assert res.returncode == 0 and "pas de COMMON de sondes prbdsp" in res.stderr, res.stdout + res.stderr
+    assert "valid_dsp" not in res.stdout and "bcx" in res.stdout
+    for yaml_ in ("exemple_pdv.yaml", "exemple_pdv_elementaire.yaml", "exemple_pdv_disperse.yaml"):
+        res = lancer("calcul_yaml.py", yaml_, "--sortie", str(tmp_path / f"{yaml_}.csv"))
+        if "disperse" in yaml_ and importlib.util.find_spec("cfd_dispersion") is None:
+            continue
+        assert res.returncode == 0, res.stdout + res.stderr
+    if importlib.util.find_spec("cfd_dispersion") and importlib.util.find_spec("cfd_plot"):
+        res = lancer("exemple_dispersion.py", "-n", "5", "--sortie", str(tmp_path / "F"), "--jobs", "1")
+        assert res.returncode == 0 and "pas de sonde après dispersion" in res.stdout, res.stdout + res.stderr

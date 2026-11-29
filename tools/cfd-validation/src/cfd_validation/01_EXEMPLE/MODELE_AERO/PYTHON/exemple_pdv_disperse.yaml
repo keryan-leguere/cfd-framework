@@ -14,23 +14,27 @@ fonction: calcul_aero
 
 sortie: SORTIE/exemple_pdv_disperse.csv
 
-# true : valid_tab_* (lu dans la table) et valid_dsp_* (après dispersion) dans le CSV
+# true : les sondes du code dans le CSV — valid_tab_* (lu dans la table) et, si le code
+# a le COMMON /PRBDSP/, valid_dsp_* (après dispersion) ; sans lui, un avertissement
 sondes: true
 
-tirage: {n: 20, graine: 2026, methode: lhs}
+tirage:
+  n:       20
+  graine:  2026
+  methode: lhs
 
 commun:
-  mach: 0.8
-  alpha: 0.0
-  beta: 0.0
-  xg_mm: 1200.0
-  yg_mm: 0.0
-  zg_mm: 0.0
+  mach:       0.8
+  alpha:      0.0
+  beta:       0.0
+  xg_mm:      1200.0
+  yg_mm:      0.0
+  zg_mm:      0.0
   propulsion: true
-  dm: 5.0
-  dn: 0.0
+  dm:         5.0
+  dn:         0.0
 
 pdv:
   - nom: polaire_alpha
-    mach: [0.8, 1.2]
+    mach:  [0.8, 1.2]
     alpha: {de: -10, a: 10, pas: 2}

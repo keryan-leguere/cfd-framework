@@ -47,10 +47,10 @@ SONDES: dict[str, tuple[str, str]] = {c: (f"valid_tab_{c.lower()}", f"valid_dsp_
 #: dérapage non nul (CY, CL, CN), propulsion allumée (ΔCX propulsion), braquages
 #: non nuls (ΔCm gouvernes).
 POINTS_DE_VOL: dict[str, dict[str, Any]] = {
-    "P1": {"mach": 0.8, "alpha": 4.0, "beta": 3.0, "xg": 1.15, "yg": 0.0, "zg": 0.0, "ipropu": 1, "dm": 5.0, "dn": 2.0},
-    "P2": {"mach": 1.2, "alpha": -6.0, "beta": -2.0, "xg": 1.25, "yg": 0.0, "zg": 0.0, "ipropu": 1, "dm": -8.0, "dn": 0.0},
-    "P3": {"mach": 1.6, "alpha": 10.0, "beta": 6.0, "xg": 1.10, "yg": 0.0, "zg": 0.0, "ipropu": 1, "dm": 10.0, "dn": -5.0},
-    "P4": {"mach": 0.5, "alpha": -2.0, "beta": -5.0, "xg": 1.20, "yg": 0.0, "zg": 0.0, "ipropu": 1, "dm": -3.0, "dn": 4.0},
+    "P1": {"mach": 0.8, "alpha":  4.0, "beta":  3.0, "xg": 1.15, "yg": 0.0, "zg": 0.0, "ipropu": 1, "dm":  5.0, "dn":  2.0},
+    "P2": {"mach": 1.2, "alpha": -6.0, "beta": -2.0, "xg": 1.25, "yg": 0.0, "zg": 0.0, "ipropu": 1, "dm": -8.0, "dn":  0.0},
+    "P3": {"mach": 1.6, "alpha": 10.0, "beta":  6.0, "xg": 1.10, "yg": 0.0, "zg": 0.0, "ipropu": 1, "dm": 10.0, "dn": -5.0},
+    "P4": {"mach": 0.5, "alpha": -2.0, "beta": -5.0, "xg": 1.20, "yg": 0.0, "zg": 0.0, "ipropu": 1, "dm": -3.0, "dn":  4.0},
 }
 
 #: Taille du lot. Le même lot est rejoué à chaque point de vol (plan croisé) : 500
@@ -73,8 +73,8 @@ ALPHA: float = 0.05
 #: l'opération en FMA (-march=native sur un processeur qui en a) change le dernier
 #: bit : déclarer alors rtol = 2.3e-16 (1 ULP) avec sa justification.
 REPONSE: dict[str, Any] = {
-    "rtol": 0.0,
-    "atol": 0.0,
+    "rtol":          0.0,
+    "atol":          0.0,
     "justification": "même opération B + F·c, même ordre, en double précision : identité bit à bit attendue",
 }
 

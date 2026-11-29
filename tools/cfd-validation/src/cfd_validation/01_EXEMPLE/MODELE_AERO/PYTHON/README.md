@@ -152,7 +152,8 @@ Deux couches, deux fichiers.
 **`ModeleF2py`** (`modele_f2py.py`) est générique et ne connaît rien du modèle
 aéro. Il charge le module, lit les signatures, appelle les phases et lit les
 sondes. **Il ne garde aucune valeur d'argument** : pas de constante cachée dans
-l'objet, tout vient du DataFrame.
+l'objet, tout vient du DataFrame. Il ne connaît pas non plus les dispersions ni
+les tirages : c'est l'affaire de la surcouche (§ 4), qui peut ne pas en avoir.
 
 1. les arguments de chaque phase sont **lus dans la docstring f2py**
    (`aerolib.aercal.__doc__`), en minuscules, dans l'ordre ;
@@ -293,8 +294,10 @@ python ../OUTILS/generer_yaml_calcul_aero.py --module aerolib --depuis modele_ae
 Sans `--ecraser`, un fichier existant qui diffère n'est pas remplacé (code 1) ;
 `--sortie FICHIER` écrit ailleurs.
 
-`sondes: true` ajoute les sorties sondées et **exige** le COMMON de sondes
-(erreur, code 1, sur un code pas encore sondé) ; `sondes: false` (défaut) ne les
+`sondes: true` ajoute les sorties sondées des COMMON de `ModeleAero.SONDES` que
+le code a : un bloc absent (`/PRBDSP/` d'un code sans dispersion) n'est qu'un
+avertissement, mais il en faut au moins un (erreur, code 1, sur un code pas
+encore sondé) ; `sondes: false` (défaut) ne les
 lit pas du tout, ce qui marche sur tout code. Toute autre valeur que
 `true`/`false` est refusée. Une plage,
 une fonction ou une clé de premier niveau mal écrites sont refusées avec leur
@@ -324,9 +327,16 @@ ModeleAero.DICT_LAW     # les lois, format cfd-dispersion : {coeff: {Biais_Type,
                         #   FE_Type, FE_M, FE_ET}} — ET est une DEMI-ÉTENDUE (σ = ET/2 en gaussienne)
 ```
 
-**Par défaut, rien n'est dispersé** : les `DEFAUTS` de AERDSP sont le tirage
-neutre (B = 0, F = 1, ce que rend `tirage_neutre()` — un test le vérifie), et
-un calcul sans tirage n'importe même pas cfd-dispersion. Le tirage se fait
+Tout ce qui touche aux dispersions est dans `modele_aero.py` : `ModeleF2py`, le
+générique, n'en sait rien (un test le vérifie).
+
+**Rien n'est obligatoire.** Par défaut, rien n'est dispersé : les `DEFAUTS` de
+AERDSP sont le tirage neutre (B = 0, F = 1, ce que rend `tirage_neutre()` — un
+test le vérifie), et un calcul sans tirage n'importe même pas cfd-dispersion.
+Le COMMON `/PRBDSP/` est une sonde comme une autre : un code qui ne l'a pas
+calcule, exemples et YAML compris, avec un avertissement (seul le test 06 de
+la validation l'exige). Une sous-classe avec `DISPERSION = {}` et `DICT_LAW =
+{}` n'a plus de dispersion du tout ; `tirage=` y est alors refusé. Le tirage se fait
 **hors du modèle**, et se passe par l'argument facultatif `tirage=` des deux
 calculs :
 
@@ -393,7 +403,12 @@ près, loi délivrée) est le test 06, `../VALIDATION/06_DISPERSION/`.
    que f2py expose. Suivent `BORNES`, le domaine `(min, max)` de chaque
    argument (un argument de calcul sans bornes reçoit `(v, v)` marqué `À
    RENSEIGNER`, un argument d'init reste en commentaire), puis `COMBINAISONS`,
-   les valeurs que `--combinaisons` combine par défaut dans la validation. Les méthodes (`vers_elementaire`, `completer_sorties`…) se
+   les valeurs que `--combinaisons` combine par défaut dans la validation. Avec
+   `--depuis` une classe qui en déclare (le modèle aéro), suivent `DISPERSION`,
+   `CONVENTION` et `DICT_LAW` ; sans, rien : un code générique n'a pas de
+   dispersion. Chaque dictionnaire est **aligné en colonnes** (clés, valeurs,
+   commentaires ; une colonne par clé de loi dans `DICT_LAW`), pour qu'une valeur
+   se change à la main sans chercher. Les méthodes (`vers_elementaire`, `completer_sorties`…) se
    placent dessous ; `--sortie FICHIER` écrit aussi le bloc dans un fichier.
    `generer_yaml_elementaire.py` **écrit** `exemple_pdv_elementaire.yaml`
    (arguments Fortran) ; une fois la classe écrite et ses `PARAMETRES` déclarés,

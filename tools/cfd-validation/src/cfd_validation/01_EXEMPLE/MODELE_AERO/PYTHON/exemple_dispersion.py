@@ -41,15 +41,23 @@ MACHS = (0.8, 1.2)
 ALPHAS = np.arange(-10.0, 10.0 + 0.5, 1.0)
 #: Le reste du point : dérapage et braquages non nuls, propulsion allumée, pour que
 #: CY, CN, ΔCX propulsion et ΔCm gouvernes soient tous lus, donc tous dispersés.
-POINT = {"beta": 2.0, "xg_mm": 1150.0, "yg_mm": 0.0, "zg_mm": 0.0, "propulsion": True, "dm": 5.0, "dn": 0.0}
+POINT = {
+    "beta":       2.0,
+    "xg_mm":      1150.0,
+    "yg_mm":      0.0,
+    "zg_mm":      0.0,
+    "propulsion": True,
+    "dm":         5.0,
+    "dn":         0.0,
+}
 #: Libellé de la courbe nominale : le hook retrouve la courbe à décorer par lui.
 SERIE = "Modèle nominal"
 #: Les grandeurs tracées : colonne → (nom, symbole mathtext).
 GRANDEURS = {
-    "cx": ("Coefficient axial", r"$C_X$"),
-    "cz": ("Coefficient normal", r"$C_Z$"),
+    "cx": ("Coefficient axial",      r"$C_X$"),
+    "cz": ("Coefficient normal",     r"$C_Z$"),
     "cm": ("Coefficient de tangage", r"$C_m$"),
-    "cn": ("Coefficient de lacet", r"$C_n$"),
+    "cn": ("Coefficient de lacet",   r"$C_n$"),
 }
 
 
@@ -60,27 +68,48 @@ def polaire() -> pd.DataFrame:
 
 
 def un_point(modele: ModeleAero, lot: list[Any]) -> None:
-    """1. Un point en arguments Fortran : neutre, puis le premier tirage du lot."""
-    point = pd.DataFrame([{"mach": 0.8, "alpha": 4.0, "beta": 2.0, "xg": 1.15, "yg": 0.0, "zg": 0.0,
-                           "ipropu": 1, "dm": 5.0, "dn": 0.0}])
+    """1. Un point en arguments Fortran : neutre, puis le premier tirage du lot.
+
+    Les sondes avant (``valid_tab_*``) et après (``valid_dsp_*``) dispersion ne
+    sont montrées que si le module les a : sans COMMON /PRBDSP/ (ou /PROBE/),
+    on voit le tirage et les sorties, rien de plus.
+    """
+    point = pd.DataFrame([{
+        "mach":   0.8,
+        "alpha":  4.0,
+        "beta":   2.0,
+        "xg":     1.15,
+        "yg":     0.0,
+        "zg":     0.0,
+        "ipropu": 1,
+        "dm":     5.0,
+        "dn":     0.0,
+    }])
     neutre = modele.calcul_aero_elementaire(point)                    # sans tirage : neutre
     disperse = modele.calcul_aero_elementaire(point, tirage=lot[0])   # un tirage, toutes les lignes
-    print("1. un point (mach 0.8, alpha 4°), tirage 0 — sondes de table, avant et après AERDSP :")
-    print(f"   {'coeff':6s} {'biais':>9s} {'FE':>8s} {'table':>10s} {'dispersé':>10s} {'B + F·table':>11s}")
+    sondes = all(f"valid_{q}_{c.lower()}" in disperse for q in ("tab", "dsp") for c in modele.DISPERSION)
+    print("1. un point (mach 0.8, alpha 4°), tirage 0"
+          + (" — sondes de table, avant et après AERDSP :" if sondes else
+             " (pas de sonde après dispersion, COMMON /PRBDSP/, dans ce module : le tirage seul) :"))
+    entete = f"   {'coeff':6s} {'biais':>9s} {'FE':>8s}"
+    print(entete + (f" {'table':>10s} {'dispersé':>10s} {'B + F·table':>11s}" if sondes else ""))
     for coeff, (arg_b, arg_f) in modele.DISPERSION.items():
-        tab = disperse[f"valid_tab_{coeff.lower()}"].item()
         b = disperse[arg_b].item() if arg_b else 0.0
         f = disperse[arg_f].item()
-        print(f"   {coeff:6s} {b:9.5f} {f:8.5f} {tab:10.6f} "
-              f"{disperse[f'valid_dsp_{coeff.lower()}'].item():10.6f} {b + f * tab:11.6f}")
+        ligne = f"   {coeff:6s} {b:9.5f} {f:8.5f}"
+        if sondes:
+            tab = disperse[f"valid_tab_{coeff.lower()}"].item()
+            ligne += f" {tab:10.6f} {disperse[f'valid_dsp_{coeff.lower()}'].item():10.6f} {b + f * tab:11.6f}"
+        print(ligne)
     print("   sorties  " + "  ".join(f"{c}: {neutre[c].item():.5f} → {disperse[c].item():.5f}"
                                    for c in ("cx", "cz", "cm")))
-    exact = all(
-        disperse[f"valid_dsp_{c.lower()}"].item()
-        == (disperse[b].item() if b else 0.0) + disperse[f].item() * disperse[f"valid_tab_{c.lower()}"].item()
-        for c, (b, f) in modele.DISPERSION.items()
-    )
-    print(f"   sonde après dispersion = B + F·sonde de table, au bit près : {'oui' if exact else 'NON'}")
+    if sondes:
+        exact = all(
+            disperse[f"valid_dsp_{c.lower()}"].item()
+            == (disperse[b].item() if b else 0.0) + disperse[f].item() * disperse[f"valid_tab_{c.lower()}"].item()
+            for c, (b, f) in modele.DISPERSION.items()
+        )
+        print(f"   sonde après dispersion = B + F·sonde de table, au bit près : {'oui' if exact else 'NON'}")
     sans = modele.calcul_aero_elementaire(point, tirage=modele.tirage_neutre())
     identique = all(sans[c].item() == neutre[c].item() for c in ("cx", "cy", "cz", "cl", "cm", "cn"))
     print(f"   tirage_neutre() = pas de tirage, au bit près : {'oui' if identique else 'NON'}\n")

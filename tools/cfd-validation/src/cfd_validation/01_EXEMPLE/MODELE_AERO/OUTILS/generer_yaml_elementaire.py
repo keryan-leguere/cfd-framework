@@ -36,7 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     ctx = sq.preparer(args)
     if isinstance(ctx, int):
         return ctx
-    texte = sq.yaml_elementaire(ctx.init, ctx.calcul, ctx.valeurs, nom=ctx.nom_affiche, sondes=bool(ctx.sondes))
+    texte = sq.yaml_elementaire(ctx.init, ctx.calcul, ctx.valeurs, nom=ctx.nom_affiche, sondes=bool(ctx.sondes),
+                                dispersion=bool(ctx.dispersion))
     a_renseigner = texte.count(sq.A_RENSEIGNER)
     if a_renseigner:
         print(f"{a_renseigner} valeur(s) à renseigner (marquées « {sq.A_RENSEIGNER} »)", file=sys.stderr)

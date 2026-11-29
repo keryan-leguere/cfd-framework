@@ -52,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"✗ {args.depuis} : {probleme}", file=sys.stderr)
         print("rien d'écrit", file=sys.stderr)
         return 1
-    texte = sq.yaml_calcul_aero(ctx.init, ctx.parametres, ctx.defauts_parametres, ctx.valeurs, nom=ctx.nom_affiche)
+    texte = sq.yaml_calcul_aero(ctx.init, ctx.parametres, ctx.defauts_parametres, ctx.valeurs, nom=ctx.nom_affiche,
+                               dispersion=bool(ctx.dispersion))
     a_renseigner = texte.count(sq.A_RENSEIGNER)
     if a_renseigner:
         print(f"{a_renseigner} valeur(s) à renseigner (marquées « {sq.A_RENSEIGNER} »)", file=sys.stderr)

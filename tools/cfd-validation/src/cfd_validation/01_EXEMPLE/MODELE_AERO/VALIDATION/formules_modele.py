@@ -39,9 +39,26 @@ GRAINE = 2026
 #: Les dispersions (AERDSP) aussi : biais et facteurs tirés partout, pour que chaque
 #: formule soit vérifiée avec la valeur dispersée, pas seulement au tirage neutre.
 DOMAINE_INIT: dict[str, tuple[Any, Any]] = {
-    "xref": (1.1, 1.3), "yref": (-0.02, 0.02), "zref": (-0.02, 0.02), "lref": (0.15, 0.25), "biaicx": (-0.01, 0.01),
-    "bcx": (-0.02, 0.02), "bcz": (-0.02, 0.02), "bcm": (-0.02, 0.02), "bcn": (-0.02, 0.02),
-    **{f: (0.8, 1.2) for f in ("fcx", "fcy", "fcz", "fcl", "fcm", "fcn", "fdcxp", "fdcmg")},
+    # aerini, aercfg
+    "xref":   ( 1.10, 1.30),
+    "yref":   (-0.02, 0.02),
+    "zref":   (-0.02, 0.02),
+    "lref":   ( 0.15, 0.25),
+    "biaicx": (-0.01, 0.01),
+    # aerdsp : biais
+    "bcx":    (-0.02, 0.02),
+    "bcz":    (-0.02, 0.02),
+    "bcm":    (-0.02, 0.02),
+    "bcn":    (-0.02, 0.02),
+    # aerdsp : facteurs
+    "fcx":    ( 0.80, 1.20),
+    "fcy":    ( 0.80, 1.20),
+    "fcz":    ( 0.80, 1.20),
+    "fcl":    ( 0.80, 1.20),
+    "fcm":    ( 0.80, 1.20),
+    "fcn":    ( 0.80, 1.20),
+    "fdcxp":  ( 0.80, 1.20),
+    "fdcmg":  ( 0.80, 1.20),
 }
 #: AERDSP : coefficient → (biais | None, facteur, sonde lue dans la table, sonde après dispersion).
 DISPERSIONS: dict[str, tuple[str | None, str, str, str]] = {

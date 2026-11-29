@@ -85,31 +85,52 @@ def _litteral(v: Any) -> str:
     return repr(float(v)) if isinstance(v, float) else repr(v)
 
 
+def aligner(entrees: list[Any], retrait: str = "        ") -> list[str]:
+    """Les lignes d'un dictionnaire, **alignées** : les valeurs dans une colonne, les
+    commentaires dans une autre — pour qu'on change une valeur à la main sans chercher.
+
+    ``entrees`` : ``(clé, valeur, commentaire)`` — clé et valeur déjà écrites
+    (``repr``), la virgule est ajoutée — ou une chaîne, ligne de commentaire.
+    """
+    paires = [e for e in entrees if not isinstance(e, str)]
+    lk = max((len(k) + 1 for k, _, _ in paires), default=0)
+    lv = max((len(v) + 1 for _, v, c in paires if c), default=0)
+    lignes = []
+    for e in entrees:
+        if isinstance(e, str):
+            lignes.append(f"{retrait}{e}")
+            continue
+        k, v, c = e
+        debut = f"{retrait}{k + ':':<{lk}} "
+        lignes.append(f"{debut}{v + ',':<{lv}}  # {c}" if c else f"{debut}{v},")
+    return lignes
+
+
 def _lignes_defauts(attribut: str, signatures: list[Signature], valeurs: dict[str, Any],
                     deja: set[str], commentaire: str) -> tuple[list[str], int]:
-    """``ATTRIBUT = {...}`` groupé par phase ; rend les lignes et le nombre de valeurs à renseigner."""
-    lignes = [f"    #: {commentaire}", f"    {attribut}: ClassVar[dict[str, Any]] = {{"]
+    """``ATTRIBUT = {...}`` groupé par phase, aligné ; rend les lignes et le nombre de valeurs à renseigner."""
+    entrees: list[Any] = []
     manquantes = 0
     for s in signatures:
-        lignes.append(f"        # {s}")
+        entrees.append(f"# {s}")
         for a in s.entrees:
             if a.nom in deja:
-                lignes.append(f"        # {a.nom} : déjà dans une phase précédente")
+                entrees.append(f"# {a.nom} : déjà dans une phase précédente")
                 continue
             deja.add(a.nom)
             if a.optionnel:
-                lignes.append(f"        # {a.nom} : dimension déduite par f2py, pas de valeur")
+                entrees.append(f"# {a.nom} : dimension déduite par f2py, pas de valeur")
                 continue
             if a.tableau:
-                lignes.append(f"        # {a.nom} : tableau ({a.type}), pas de colonne possible")
+                entrees.append(f"# {a.nom} : tableau ({a.type}), pas de colonne possible")
                 continue
             if a.nom in valeurs:
                 v, note = valeurs[a.nom], ""
             else:
                 v, note = _valeur_par_type(a), f"  {A_RENSEIGNER}"
                 manquantes += 1
-            lignes.append(f"        {a.nom!r}: {_litteral(v)},  # {_type(a)}{note}")
-    lignes.append("    }")
+            entrees.append((repr(a.nom), _litteral(v), f"{_type(a)}{note}"))
+    lignes = [f"    #: {commentaire}", f"    {attribut}: ClassVar[dict[str, Any]] = {{", *aligner(entrees), "    }"]
     return lignes, manquantes
 
 
@@ -127,31 +148,76 @@ def _lignes_domaine(init: list[Signature], calcul: Signature, valeurs: dict[str,
               "    #: en N valeurs régulières, bornes comprises.",
               "    BORNES: ClassVar[dict[str, tuple[Any, Any]]] = {"]
     manquantes, vus = 0, set()
+    rangs: list[tuple[Any, ...]] = []  # (nom, bas, haut, commentaire) | (ligne,)
     for s, est_calcul in [*((s, False) for s in init), (calcul, True)]:
-        lignes.append(f"        # {s}")
+        rangs.append((f"# {s}",))
         for a in s.entrees:
             if a.nom in vus or a.optionnel or a.tableau:
                 continue
             vus.add(a.nom)
             if a.nom in bornes:
                 bas, haut = bornes[a.nom]
-                lignes.append(f"        {a.nom!r}: ({_litteral(bas)}, {_litteral(haut)}),  # {_type(a)}")
+                rangs.append((a.nom, _litteral(bas), _litteral(haut), _type(a)))
             elif est_calcul:
                 v = valeurs.get(a.nom, _valeur_par_type(a))
                 v = int(v) if a.entier else float(v)
-                lignes.append(f"        {a.nom!r}: ({_litteral(v)}, {_litteral(v)}),  # {_type(a)}  {A_RENSEIGNER}")
+                rangs.append((a.nom, _litteral(v), _litteral(v), f"{_type(a)}  {A_RENSEIGNER}"))
                 manquantes += 1
             else:
-                lignes.append(f"        # {a.nom!r}: (min, max),  # {_type(a)}, phase d'init : facultatif")
+                rangs.append((None, a.nom, _type(a)))  # en commentaire, aligné plus bas
+    # (min, max) aligné à droite dans chaque colonne : les bornes se lisent en colonne
+    lb = max((len(r[1]) for r in rangs if len(r) == 4), default=0)
+    lh = max((len(r[2]) for r in rangs if len(r) == 4), default=0)
+    lk = max((len(repr(r[1] if r[0] is None else r[0])) + 1 for r in rangs if len(r) > 1), default=0)
+
+    def rang(r: tuple[Any, ...]) -> Any:
+        if len(r) == 1:
+            return r[0]
+        if r[0] is None:  # argument d'init sans bornes : la ligne à décommenter
+            return f"# {repr(r[1]) + ':':<{lk}} (min, max),  # {r[2]}, phase d'init : facultatif"
+        return (repr(r[0]), f"({r[1]:>{lb}}, {r[2]:>{lh}})", r[3])
+
+    lignes += aligner([rang(r) for r in rangs])
     lignes += ["    }",
                "    #: Combinaisons par défaut de la validation (``--combinaisons`` seul) : valeurs",
                "    #: dans ``BORNES``, en nombre libre par argument.",
                "    COMBINAISONS: ClassVar[dict[str, list[Any]]] = {"]
-    lignes += [f"        {k!r}: [{', '.join(_litteral(x) for x in v)}]," for k, v in combinaisons.items()]
+    lignes += aligner([(repr(k), f"[{', '.join(_litteral(x) for x in v)}]", "") for k, v in combinaisons.items()])
     if not combinaisons:
         lignes.append('        # "alpha": [-5.0, 0.0, 5.0],  aucune : --combinaisons seul ne combine rien')
     lignes.append("    }")
     return lignes, manquantes
+
+
+def _lignes_dispersion(dispersion: dict[str, tuple[str | None, str]], convention: str,
+                       lois: dict[str, dict[str, Any]]) -> list[str]:
+    """``DISPERSION``, ``CONVENTION`` et ``DICT_LAW`` — seulement pour une classe qui en a
+    (le modèle aéro) : ``ModeleF2py`` n'en sait rien, la surcouche qui les déclare les traite.
+    ``DICT_LAW`` est écrit en table, une colonne par clé, pour changer une loi à la main."""
+    lb = max((len(repr(b)) for b, _ in dispersion.values()), default=0)
+    lignes = [
+        "    # -- dispersions : propres à la surcouche (ModeleF2py n'en sait rien) ---------",
+        "",
+        "    #: Coefficient dispersé → (argument biais, argument facteur) ; None : facteur seul.",
+        "    DISPERSION: ClassVar[dict[str, tuple[str | None, str]]] = {",
+        *aligner([(repr(c), f"({repr(b) + ',':<{lb + 1}} {f!r})", "") for c, (b, f) in dispersion.items()]),
+        "    }",
+        "    #: La relation que le code applique (CONVENTIONS de cfd-dispersion).",
+        f"    CONVENTION: ClassVar[str] = {convention!r}",
+        "    #: Lois au format cfd-dispersion ; ET est une demi-étendue (σ = ET/2 en gaussienne).",
+        "    DICT_LAW: ClassVar[dict[str, dict[str, float]]] = {",
+    ]
+    cles = list(dict.fromkeys(k for loi in lois.values() for k in loi))
+    # une cellule par clé, virgule comprise, complétée à la largeur de sa colonne
+    cellules = {c: [f"{k!r}: {_litteral(loi[k])}" for k in cles if k in loi] for c, loi in lois.items()}
+    largeurs = [max((len(cases[i]) + 1 for cases in cellules.values() if i < len(cases)), default=0)
+                for i in range(len(cles))]
+    lc = max((len(repr(c)) + 1 for c in lois), default=0)
+    for c, cases in cellules.items():
+        corps = " ".join(f"{x + ',':<{w}}" for x, w in zip(cases[:-1], largeurs)) + (" " if len(cases) > 1 else "")
+        lignes.append(f"        {repr(c) + ':':<{lc}} {{{corps}{cases[-1] if cases else ''}}},")
+    lignes.append("    }")
+    return lignes
 
 
 def nom_de_classe(nom_module: str) -> str:
@@ -180,9 +246,14 @@ def bloc_classe(nom_module: str, init: list[Signature], calcul: Signature, sonde
                 parametres: dict[str, str] | None = None,
                 defauts_parametres: dict[str, Any] | None = None,
                 bornes: dict[str, Any] | None = None,
-                combinaisons: dict[str, Any] | None = None) -> tuple[str, int]:
+                combinaisons: dict[str, Any] | None = None,
+                dispersion: dict[str, tuple[str | None, str]] | None = None,
+                convention: str = "lineaire",
+                dict_law: dict[str, dict[str, Any]] | None = None) -> tuple[str, int]:
     """Le bloc à coller dans la classe : de la ligne ``class`` jusqu'après les défauts,
-    domaine (``BORNES``) et combinaisons de la validation (``COMBINAISONS``) compris.
+    domaine (``BORNES``) et combinaisons de la validation (``COMBINAISONS``) compris,
+    puis les dispersions (``DISPERSION``, ``CONVENTION``, ``DICT_LAW``) si la classe
+    d'origine en a — rien sinon : un code générique n'a pas de dispersion.
 
     Rend le texte et le nombre de valeurs à renseigner.
     """
@@ -207,14 +278,14 @@ def bloc_classe(nom_module: str, init: list[Signature], calcul: Signature, sonde
         "",
         "    #: Paramètres de la surcouche (calcul_aero) et leur sens.",
         "    PARAMETRES: ClassVar[dict[str, str]] = {",
-        *(f"        {k!r}: {v!r}," for k, v in (parametres or {}).items()),
+        *aligner([(repr(k), repr(v), "") for k, v in (parametres or {}).items()]),
         *([] if parametres else ['        # "nom": "sens (unité)",  à remplir si la classe a une surcouche']),
         "    }",
         "    #: Les PARAMETRES au point de DEFAUTS_CALCUL : jamais utilisées pour calculer ;",
         "    #: le point de référence du YAML de calcul_aero (exemple_pdv.yaml).",
         "    DEFAUTS_PARAMETRES: ClassVar[dict[str, Any]] = {",
-        *(f"        {p!r}: {_litteral(v)},  # {(parametres or {})[p]}" + (f"  {A_RENSEIGNER}" if manque else "")
-          for p, (v, manque) in v_param.items()),
+        *aligner([(repr(p), _litteral(v), (parametres or {})[p] + (f"  {A_RENSEIGNER}" if manque else ""))
+                  for p, (v, manque) in v_param.items()]),
         "    }",
         "",
     ]
@@ -226,7 +297,9 @@ def bloc_classe(nom_module: str, init: list[Signature], calcul: Signature, sonde
         "Phase de calcul : jamais utilisées pour calculer ; le point de la validation.")
     l_dom, m_dom = _lignes_domaine(init, calcul, valeurs, dict(bornes or {}), dict(combinaisons or {}))
     m_param = sum(manque for _, manque in v_param.values())
-    return "\n".join([*lignes, *l_init, "", *l_calc, "", *l_dom]) + "\n", m_init + m_calc + m_param + m_dom
+    l_disp = ["", *_lignes_dispersion(dispersion, convention, dict(dict_law or {}))] if dispersion else []
+    return ("\n".join([*lignes, *l_init, "", *l_calc, "", *l_dom, *l_disp]) + "\n",
+            m_init + m_calc + m_param + m_dom)
 
 
 # --------------------------------------------------------------------------
@@ -266,16 +339,22 @@ def _plage(v: Any) -> str:
 
 
 def _yaml(entete: list[str], script: str, fonction: str, csv: str, sondes: bool,
-          commun: list[tuple[str, Any, str]], facultatifs: list[tuple[str, Any, str]]) -> str:
+          commun: list[tuple[str, Any, str]], facultatifs: list[tuple[str, Any, str]],
+          dispersion: bool = False) -> str:
     """Le fichier : en-tête, fonction, sortie, sondes, commun, puis deux blocs d'exemple.
 
     ``commun`` / ``facultatifs`` : ``(clé, valeur, commentaire)`` ; les facultatifs
-    (arguments des phases d'init) sont en commentaire.
+    (arguments des phases d'init) sont en commentaire. Valeurs et commentaires
+    alignés en colonnes. ``dispersion`` : la classe a des dispersions, la clé
+    ``tirage`` est écrite (neutre).
     """
-    largeur = max([len(f"  {c}: {_yaml_valeur(v)}") for c, v, _ in commun]
-                  + [len(f"  # {c}: {_yaml_valeur(v)}") for c, v, _ in facultatifs] or [0]) + 2
+    lk = max([len(c) + 1 for c, _, _ in [*commun, *facultatifs]] or [0])
+    def tete(c: str, v: Any, prefixe: str = "") -> str:  # « # » compensé : valeurs dans une colonne
+        return f"  {prefixe}{c + ':':<{lk + 2 - len(prefixe)}} {_yaml_valeur(v)}"
+    largeur = max([len(tete(c, v)) for c, v, _ in commun]
+                  + [len(tete(c, v, "# ")) for c, v, _ in facultatifs] or [0]) + 2
     def ligne(c: str, v: Any, note: str, prefixe: str = "") -> str:
-        texte = f"  {prefixe}{c}: {_yaml_valeur(v)}"
+        texte = tete(c, v, prefixe)
         return f"{texte:<{largeur}}# {note}" if note else texte
 
     lignes = [*entete, "#", *_SYNTAXE, f"# (généré par OUTILS/{script} — valeurs et plages à ajuster)",
@@ -287,10 +366,10 @@ def _yaml(entete: list[str], script: str, fonction: str, csv: str, sondes: bool,
               "# Sorties sondées (COMMON de sondes) dans le CSV : true ou false",
               f"sondes: {_yaml_valeur(sondes)}",
               "",
-              "# Dispersions (DISPERSION de la classe) : neutre, un lot {n: 20, graine: 1} tiré",
-              "# dans DICT_LAW, ou un tirage {CX: {Biais: b, FE: f}} (voir exemple_pdv_disperse.yaml)",
-              "tirage: neutre",
-              "",
+              *(["# Dispersions (DISPERSION de la classe) : neutre, un lot {n: 20, graine: 1} tiré",
+                 "# dans DICT_LAW, ou un tirage {CX: {Biais: b, FE: f}} (voir exemple_pdv_disperse.yaml)",
+                 "tirage: neutre",
+                 ""] if dispersion else []),
               "# Valeurs communes à tous les blocs ; un bloc peut les surcharger",
               "commun:",
               *(ligne(c, v, n) for c, v, n in commun)]
@@ -323,7 +402,7 @@ def _init_facultatifs(init: list[Signature], valeurs: dict[str, Any]) -> list[tu
 
 
 def yaml_elementaire(init: list[Signature], calcul: Signature, valeurs: dict[str, Any], *,
-                     nom: str, sondes: bool) -> str:
+                     nom: str, sondes: bool, dispersion: bool = False) -> str:
     """Le YAML de ``calcul_aero_elementaire`` : les arguments Fortran de la phase de calcul,
     au point de ``DEFAUTS_CALCUL`` (``valeurs``) ; ceux des phases d'init en commentaire."""
     commun = []
@@ -342,11 +421,11 @@ def yaml_elementaire(init: list[Signature], calcul: Signature, valeurs: dict[str
         "# donnés (dans « commun » ou dans un bloc), ils priment.",
     ]
     return _yaml(entete, "generer_yaml_elementaire.py", "calcul_aero_elementaire", YAML_ELEMENTAIRE.replace(".yaml", ".csv"), sondes,
-                 commun, _init_facultatifs(init, valeurs))
+                 commun, _init_facultatifs(init, valeurs), dispersion)
 
 
 def yaml_calcul_aero(init: list[Signature], parametres: dict[str, str], defauts_parametres: dict[str, Any],
-                     valeurs: dict[str, Any], *, nom: str) -> str:
+                     valeurs: dict[str, Any], *, nom: str, dispersion: bool = False) -> str:
     """Le YAML de ``calcul_aero`` : les ``PARAMETRES`` de la classe, au point de
     ``DEFAUTS_PARAMETRES`` ; les arguments des phases d'init en commentaire."""
     commun = [(p, v, parametres[p] + (f"  {A_RENSEIGNER}" if manque else ""))
@@ -359,7 +438,7 @@ def yaml_calcul_aero(init: list[Signature], parametres: dict[str, str], defauts_
         f"# classe. En arguments Fortran tels quels : {YAML_ELEMENTAIRE}.",
     ]
     return _yaml(entete, "generer_yaml_calcul_aero.py", "calcul_aero", YAML_CALCUL_AERO.replace(".yaml", ".csv"), False,
-                 commun, _init_facultatifs(init, valeurs))
+                 commun, _init_facultatifs(init, valeurs), dispersion)
 
 
 def ecrire_yaml(chemin: Path, texte: str, *, ecraser: bool) -> bool:
@@ -495,6 +574,19 @@ class Contexte:
     @property
     def combinaisons(self) -> dict[str, Any]:
         return dict(getattr(self.classe, "COMBINAISONS", None) or {})
+
+    # Dispersions : seulement si la classe d'origine en déclare (ModeleF2py n'en a pas).
+    @property
+    def dispersion(self) -> dict[str, tuple[str | None, str]]:
+        return dict(getattr(self.classe, "DISPERSION", None) or {})
+
+    @property
+    def convention(self) -> str:
+        return str(getattr(self.classe, "CONVENTION", "lineaire"))
+
+    @property
+    def dict_law(self) -> dict[str, dict[str, Any]]:
+        return {c: dict(v) for c, v in (getattr(self.classe, "DICT_LAW", None) or {}).items()}
 
 
 def preparer(args: argparse.Namespace) -> Contexte | int:

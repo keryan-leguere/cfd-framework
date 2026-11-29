@@ -50,21 +50,6 @@ n'en change qu'un (0 le retire). À la construction : clés qui ne sont pas des
 arguments, min > max, défaut ou combinaison hors bornes, valeur non entière
 pour un argument entier, tout est refusé.
 
-**Dispersions** (facultatives, déclarées par la sous-classe) : biais et
-facteurs d'échelle **tirés hors du modèle** (cfd-dispersion) et passés par une
-phase d'init. ``DISPERSION = {coeff: (argument biais | None, argument facteur)}``
-dit quel argument reçoit quoi (``None`` : le code n'a pas de biais pour ce
-coefficient), ``CONVENTION`` la relation que le code applique (``"lineaire"`` :
-``c' = biais + FE · c``) et ``DICT_LAW`` les lois, au format de cfd-dispersion
-(``{coeff: {Biais_Type, Biais_M, Biais_ET, FE_Type, FE_M, FE_ET}}``). Les
-valeurs de ``DEFAUTS`` de ces arguments doivent être le **tirage neutre** :
-sans tirage, le modèle ne disperse rien. ``avec_tirage(df, tirage)`` pose les
-colonnes d'un tirage (un seul pour toutes les lignes, ou une liste, un par
-ligne), ``tirer(n)`` tire un lot dans ``DICT_LAW``, ``tirage_neutre()`` rend le
-tirage qui ne change rien, ``plan_disperse(df, lot)`` croise des points de vol
-avec un lot. cfd-dispersion (OpenTURNS) n'est importé que par ces trois
-dernières : un appel sans tirage n'en a pas besoin.
-
 L'état Fortran (variables SAVE, COMMON) est **global au processus** : deux
 objets sur la même bibliothèque partagent le même état. La dernière
 initialisation faite sur chaque bibliothèque est suivie au niveau du module,
@@ -276,11 +261,6 @@ class ModeleF2py:
     # Domaine de chaque entrée, (min, max), et combinaisons par défaut de la validation.
     BORNES: ClassVar[Mapping[str, tuple[Any, Any]]] = {}
     COMBINAISONS: ClassVar[Mapping[str, Sequence[Any]]] = {}
-    # Dispersions (voir le module) : coefficient → (argument biais | None, argument facteur),
-    # convention appliquée par le code, lois au format cfd-dispersion.
-    DISPERSION: ClassVar[Mapping[str, tuple[str | None, str]]] = {}
-    CONVENTION: ClassVar[str] = "lineaire"
-    DICT_LAW: ClassVar[Mapping[str, Mapping[str, float]]] = {}
 
     def __init__(
         self,
@@ -313,27 +293,6 @@ class ModeleF2py:
                     f"des phases {phase} ({', '.join(admis) or 'aucun'})"
                 )
         self._verifier_domaine()
-        self._verifier_dispersion()
-
-    def _verifier_dispersion(self) -> None:
-        """DISPERSION contre les arguments d'init et leurs défauts, DICT_LAW contre DISPERSION."""
-        classe = type(self).__name__
-        intrus = sorted(set(self.arguments_dispersion) - set(self.arguments_init))
-        if intrus:
-            raise ErreurModele(f"{classe}.DISPERSION : {', '.join(intrus)} n'est pas un argument des phases "
-                               f"d'init ({', '.join(self.arguments_init) or 'aucun'})")
-        sans_defaut = [n for n in self.arguments_dispersion if n not in self.DEFAUTS]
-        if sans_defaut:
-            raise ErreurModele(f"{classe}.DEFAUTS : pas de valeur neutre pour {', '.join(sans_defaut)} "
-                               "(arguments de DISPERSION)")
-        inconnus = sorted(set(self.DICT_LAW) - set(self.DISPERSION))
-        if inconnus:
-            raise ErreurModele(f"{classe}.DICT_LAW : {', '.join(inconnus)} absent(s) de DISPERSION "
-                               f"({', '.join(self.DISPERSION) or 'aucun'})")
-        for coeff, loi in self.DICT_LAW.items():
-            if self.DISPERSION[coeff][0] is None and not _biais_nul(loi):
-                raise ErreurModele(f"{classe}.DICT_LAW[{coeff!r}] : un biais est demandé, le code n'en a pas "
-                                   "pour ce coefficient (facteur seul) — Biais_Type 1, ou M = ET = 0")
 
     def _verifier_domaine(self) -> None:
         """BORNES et COMBINAISONS contre les arguments du module et contre les défauts."""
@@ -527,114 +486,6 @@ class ModeleF2py:
                 df[nom] = df[nom].fillna(self.DEFAUTS[nom]) if nom in df.columns else self.DEFAUTS[nom]
         return df
 
-    # -- dispersions --------------------------------------------------------
-
-    @property
-    def arguments_dispersion(self) -> tuple[str, ...]:
-        """Les arguments d'init de ``DISPERSION``, biais puis facteur, coefficient après coefficient."""
-        return tuple(n for b, f in self.DISPERSION.values() for n in (b, f) if n is not None)
-
-    def colonnes_tirage(self, tirage: Mapping[str, Mapping[str, float]]) -> dict[str, float]:
-        """Un tirage ``{coeff: {"Biais": b, "FE": f}}`` → ``{argument: valeur}`` pour **tous** les arguments de dispersion.
-
-        Un coefficient absent du tirage reste neutre (``DEFAUTS``). Refusés : un
-        coefficient hors ``DISPERSION``, un biais non nul là où le code n'a qu'un
-        facteur, un tirage fait dans une autre convention que ``CONVENTION``.
-        """
-        classe = type(self).__name__
-        conv = getattr(tirage, "convention", None)
-        nom_conv = getattr(conv, "nom", conv)
-        if nom_conv is not None and nom_conv != self.CONVENTION:
-            raise ErreurModele(f"tirage en convention {nom_conv!r}, le code applique {self.CONVENTION!r}")
-        inconnus = sorted(set(tirage) - set(self.DISPERSION))
-        if inconnus:
-            raise ErreurModele(f"tirage : {', '.join(inconnus)} n'est pas dispersé par {classe} "
-                               f"(DISPERSION : {', '.join(self.DISPERSION)})")
-        args = {n: float(self.DEFAUTS[n]) for n in self.arguments_dispersion}
-        for coeff, composantes in tirage.items():
-            arg_biais, arg_fe = self.DISPERSION[coeff]
-            biais = float(composantes.get("Biais", 0.0))
-            if arg_biais is None:
-                if biais != 0.0:
-                    raise ErreurModele(f"tirage[{coeff!r}] : biais {biais!r}, le code n'a qu'un facteur "
-                                       "d'échelle pour ce coefficient")
-            else:
-                args[arg_biais] = biais
-            if "FE" in composantes:
-                args[arg_fe] = float(composantes["FE"])
-        return args
-
-    def avec_tirage(self, entrees: pd.DataFrame, tirage: Any = None) -> pd.DataFrame:
-        """Les colonnes de dispersion d'un tirage ajoutées à ``entrees`` (``None`` : rien ne change).
-
-        ``tirage`` : un seul tirage (``Tirage`` de cfd-dispersion ou dict
-        ``{coeff: {"Biais", "FE"}}``) pour toutes les lignes, ou une **liste**,
-        un par ligne — une colonne ``tirage`` (numéro du tirage, sinon son rang)
-        est alors ajoutée si elle n'y est pas. Une colonne de dispersion déjà
-        présente est refusée : deux sources pour la même valeur.
-        """
-        if tirage is None:
-            return entrees
-        deja = [n for n in self.arguments_dispersion if n in entrees.columns]
-        if deja:
-            raise ErreurModele(f"colonne(s) de dispersion déjà présente(s) : {', '.join(deja)} — "
-                               "donner le tirage par tirage= ou par les colonnes, pas les deux")
-        df = entrees.copy()
-        if isinstance(tirage, Mapping):
-            for nom, valeur in self.colonnes_tirage(tirage).items():
-                df[nom] = valeur
-            return df
-        lot = list(tirage)
-        if len(lot) != len(df):
-            raise ErreurModele(f"{len(lot)} tirage(s) pour {len(df)} ligne(s) : un par ligne, "
-                               "ou un seul pour toutes (plan_disperse croise points et tirages)")
-        lignes = [self.colonnes_tirage(t) for t in lot]
-        for nom in self.arguments_dispersion:
-            df[nom] = pd.Series([ligne[nom] for ligne in lignes], index=df.index, dtype="float64")
-        if "tirage" not in df.columns:
-            numeros = [getattr(t, "numero", None) for t in lot]
-            df["tirage"] = pd.Series([i if n is None else n for i, n in enumerate(numeros)],
-                                     index=df.index, dtype="int64")
-        return df
-
-    @classmethod
-    def lois(cls) -> Any:
-        """``DICT_LAW`` lu par cfd-dispersion (``charger_lois``) : un ``JeuDeLois``."""
-        if not cls.DICT_LAW:
-            raise ErreurModele(f"{cls.__name__}.DICT_LAW est vide : aucune loi à tirer")
-        return _dispersion().charger_lois({c: dict(v) for c, v in cls.DICT_LAW.items()})
-
-    @classmethod
-    def tirer(cls, n: int, *, graine: int | None = None, methode: str = "mc") -> list[Any]:
-        """Un lot de ``n`` tirages des lois ``DICT_LAW`` (``tirer_lot`` de cfd-dispersion, numérotés 0 … n−1)."""
-        return list(_dispersion().tirer_lot(cls.lois(), n, graine=graine, convention_=cls.CONVENTION,
-                                            methode=methode))
-
-    @classmethod
-    def tirage_neutre(cls) -> Any:
-        """Le tirage qui ne disperse rien, résolu par cfd-dispersion depuis ``CONVENTION``."""
-        return _dispersion().tirage_neutre(cls.lois(), convention_=cls.CONVENTION)
-
-    def plan_disperse(self, entrees: pd.DataFrame, lot: Sequence[Any]) -> pd.DataFrame:
-        """Chaque ligne de ``entrees`` rejouée pour chaque tirage du lot (tirage en boucle externe).
-
-        Rend les lignes de ``entrees`` × le lot, avec les colonnes de dispersion
-        et ``tirage`` : le même tirage à tous les points, ce que cfd-dispersion
-        attend d'un plan croisé (``unique_par=("tirage",)`` à la validation).
-        Tirage en boucle externe : les phases d'init ne sont rappelées qu'au
-        changement de tirage.
-        """
-        lot = list(lot)
-        if not lot:
-            raise ErreurModele("plan_disperse : lot vide")
-        blocs = []
-        for rang, tirage in enumerate(lot):
-            bloc = self.avec_tirage(entrees.reset_index(drop=True), tirage)
-            numero = getattr(tirage, "numero", None)
-            bloc["tirage"] = rang if numero is None else numero
-            blocs.append(bloc)
-        return pd.concat(blocs, ignore_index=True)
-
     def decrire(self) -> str:
         """Les phases telles que f2py les expose."""
         lignes = [f"Bibliothèque {self.bibliotheque.__name__}"]
@@ -749,21 +600,6 @@ class ModeleF2py:
         if csv is not None:
             ecrire_csv(sortie, csv)
         return sortie
-
-
-def _biais_nul(loi: Mapping[str, float]) -> bool:
-    """Une loi de biais qui ne rend que zéro : type 1 (nulle), ou M = 0 et ET = 0."""
-    return int(loi.get("Biais_Type", 1)) == 1 or (float(loi.get("Biais_M", 0.0)) == 0.0
-                                                  and float(loi.get("Biais_ET", 0.0)) == 0.0)
-
-
-def _dispersion() -> ModuleType:
-    """cfd-dispersion, importé seulement quand on tire : un calcul sans tirage n'en a pas besoin."""
-    try:
-        return importlib.import_module("cfd_dispersion")
-    except ImportError as erreur:
-        raise ErreurModele("cfd-dispersion n'est pas installé (pip install -e tools/cfd-dispersion) : "
-                           "il faut pour tirer des lois ; un calcul sans tirage s'en passe") from erreur
 
 
 def ecrire_csv(df: pd.DataFrame, chemin: str | Path) -> Path:
