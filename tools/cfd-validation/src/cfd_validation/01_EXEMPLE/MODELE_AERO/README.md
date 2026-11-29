@@ -13,10 +13,10 @@ hors grille par axe (saturation en Mach, extrapolation linéaire en α et β).
 MODELE_AERO/
 ├── SOURCES/               le code livré (Fortran 77, format fixe, ASCII)
 │   ├── aero_dim.inc         dimensions et COMMON des tables
-│   ├── aero_probe.inc       COMMON /PROBE/ : sondes de validation
+│   ├── aero_probe.inc       COMMON /PROBE/ et /PRBDSP/ : sondes avant et après dispersion
 │   ├── aero_tables.f        BLOCK DATA : les tables en dur (généré)
 │   ├── aero_interp.f        interpolation 1D / 2D / 5D avec saturation
-│   └── aero_modele.f        AERO : ENTRY AERINI (init), AERCFG (biais sur CX), AERCAL (calcul)
+│   └── aero_modele.f        AERO : ENTRY AERINI (init), AERCFG (biais sur CX), AERDSP (dispersions), AERCAL
 ├── DOC/
 │   └── 01_SOURCES.md        ce que font les sources, conventions, codes d'erreur
 ├── PYTHON/                encapsulation f2py (voir PYTHON/README.md)
@@ -24,20 +24,31 @@ MODELE_AERO/
 │   ├── modele_f2py.py       classe générique ModeleF2py
 │   ├── modele_aero.py       ModeleAero : ce qui est propre à ce code
 │   ├── exemple_appel.py
-│   ├── calcul_yaml.py       points de vol d'un fichier YAML → CSV
-│   └── exemple_pdv.yaml
+│   ├── exemple_dispersion.py  tirages hors du modèle (cfd-dispersion), polaires en faisceau (batch_plot)
+│   ├── calcul_yaml.py       points de vol d'un fichier YAML → CSV (clé « tirage » : dispersions)
+│   └── exemple_pdv*.yaml
 ├── VALIDATION/            tests cfd-validation, par l'encapsulation (un répertoire par test)
-│   ├── RUN_VALIDATION.sh    lance tous les tests, puis le récapitulatif SORTIE/RECAP.txt
+│   ├── RUN_VALIDATION.sh    lance chaque test dans son répertoire, puis le récapitulatif SORTIE/RECAP.txt
 │   ├── recapituler.py
 │   ├── tables_modele.py     les tables du modèle, leurs polaires, déclarées une fois pour tous les tests
+│   ├── formules_modele.py   les formules du code (dispersion, reconstruction, transport) et ses symétries
+│   ├── dispersion_modele.py les dispersions à valider (lois reprises de la classe, sondes, points de vol)
+│   ├── controle_dispersion.py  les six contrôles du test 06
 │   ├── 01_LECTURE_TABLES/   chaque nœud de chaque table, relu par le code
 │   ├── 02_BORNES_TABLES/    au-delà des bornes : sature ou extrapole comme demandé ?
 │   ├── 03_INTERPOLATION_TABLES/  entre les nœuds : interpolation multilinéaire ? + polaires
-│   └── 04_INTEGRATION/      CSV d'un autre environnement (REFERENCE/), rejoués et comparés
+│   ├── 04_FORMULES/         le code calcule-t-il ses formules, respecte-t-il ses symétries ?
+│   ├── 05_INTEGRATION/      CSV d'un autre environnement (REFERENCE/), rejoués et comparés
+│   └── 06_DISPERSION/       lois tirées et appliquées, réponse au tirage au bit près, loi délivrée
 ├── VALIDATION_PRODUCTION/ les mêmes tests sans option pour les fausser (--defaut) : à livrer
 ├── OUTILS/
 │   ├── generer_tables.py    régénère SOURCES/aero_tables.f
-│   ├── generer_squelettes.py  blocs à coller pour un nouveau code (classe, défauts, YAML), et leur vérification
+│   ├── generer_classe.py  début de la classe d'un seul tenant (jusqu'aux défauts), et sa vérification
+│   ├── generer_yaml_elementaire.py  écrit PYTHON/exemple_pdv_elementaire.yaml (arguments Fortran)
+│   ├── generer_yaml_calcul_aero.py  écrit PYTHON/exemple_pdv.yaml (paramètres de calcul_aero)
+│   ├── generer_libelles.py  bloc LIBELLES de VALIDATION/tables_modele.py, à coller
+│   ├── domaines_validite.py  domaines de validité des tables, dans les arguments du calcul (figures)
+│   ├── squelettes.py      ce que partagent les trois générateurs
 │   └── nettoyer.cmake       efface les sorties (cibles nettoyer, nettoyer_tout)
 ├── CMakeLists.txt         les commandes de base en un point d'entrée (facultatif)
 ├── cmake.sh               une cible CMake en une commande (configure build/ au besoin)
@@ -52,6 +63,8 @@ cd PYTHON
 bash construire.sh            # gfortran + f2py → aerolib*.so + aerolib.compilation.log
 python exemple_appel.py       # un point, un DataFrame de 180 cas
 python calcul_yaml.py exemple_pdv.yaml   # points de vol en YAML → SORTIE/exemple_pdv.csv
+python calcul_yaml.py exemple_pdv_disperse.yaml   # la même chose, × 20 tirages des dispersions
+python exemple_dispersion.py  # tirage hors du modèle, polaires dispersées (cfd-dispersion + cfd-plot)
 cd ../VALIDATION
 bash RUN_VALIDATION.sh        # tous les tests, puis « TOUT EST À 100 % » ou non
 cd ../VALIDATION_PRODUCTION
@@ -83,7 +96,7 @@ utilisables sans lui.
 ```bash
 cmake -B build                       # une fois : choisit Python, vérifie gfortran, numpy (meson, ninja si besoin)
 cmake --build build                  # construit PYTHON/aerolib*.so
-cmake --build build -t validation    # les quatre tests, puis SORTIE/RECAP.txt
+cmake --build build -t validation    # les six tests, puis SORTIE/RECAP.txt
 cmake --build build -t validation_production   # idem avec VALIDATION_PRODUCTION/
 cmake --build build -t nettoyer      # efface SORTIE/ et __pycache__/ (nettoyer_tout : et les *.so)
 cmake --build build -t aide          # toutes les cibles et les réglages
@@ -102,13 +115,38 @@ bash cmake.sh validation             # n'importe quelle cible, ou plusieurs
 Les réglages restent ceux de `build/` : `cmake -B build -DFFLAGS="-O3 -march=native"`
 une fois, puis `bash cmake.sh` comme d'habitude.
 
-Autres cibles : `exemple`, `pdv` (points de vol d'un YAML → CSV, `-DPDV_YAML=…`), `lecture`, `bornes`, `interpolation` (un test
+Autres cibles : `exemple`, `domaines` (ci-dessous), `pdv` (points de vol d'un YAML → CSV, `-DPDV_YAML=…`), `lecture`, `bornes`, `interpolation`, `formules`, `integration` (un test
 seul), `verifier_tables`, `tables`. Réglages : `-DPYTHON=…` (défaut
 `$CFD_VALIDATION_PYTHON`, sinon le venv actif, sinon `python3`), `-DFC=…`,
 `-DFFLAGS=…`, `-DMODELE_NOM=…`, `-DVALIDATION_JOBS=4`,
 `-DVALIDATION_OPTIONS="--sans-figures"`. Avec CMake ≥ 3.21, les presets
 raccourcissent : `cmake --preset defaut`, `cmake --build --preset validation` ;
 le preset `o3` construit `aerolib_o3` (`-O3 -ffast-math`) dans `build-o3/`.
+
+## Domaines de validité
+
+```bash
+python OUTILS/domaines_validite.py     # → SORTIE/DOMAINES/ (cible CMake « domaines »)
+```
+
+Tout vient des déclarations de `VALIDATION/tables_modele.py` (grilles, consignes,
+`fixes`, `vers_entrees`) et des `BORNES` de `ModeleAero`. Chaque table est
+ramenée aux arguments de AERCAL : directement (`mach`), via un axe (`alpha_rad` →
+`alpha`, `abeta` → `beta`, consignes réorientées), par des axes couplés
+(`alphat`, `phia` → `alpha`, `beta`) ou fixée (DCXP à `ipropu` = 1). Les
+dépendances sont mesurées, pas supposées ; DCXB et DCXB_NEG, deux moitiés d'une
+même sonde, sont réunies.
+
+- Terminal et `domaines.csv` : par argument, les BORNES, le **domaine commun**
+  (toutes les tables dans leur grille) et les tables qui le limitent — ici Mach
+  [0.4, 1.8], par DCXP, quand les BORNES vont de 0.3 à 2.
+- `01_synthese.svg` : un bandeau par argument.
+- `02_remplissage_<arg>.svg` : une ligne par table (grille, nœuds, consigne
+  hachurée au-delà), l'histogramme des nœuds dessous.
+- `03_plan_alpha_beta.svg` : la grille polaire de DCMG dans le plan (α, β). Le
+  domaine commun 1D ne suffit pas pour une table couplée : α et β sont chacun dans
+  la grille, pas leur produit — les coins du rectangle (~5 %) sont hors de αT ≤ 20°,
+  hachurés et chiffrés.
 
 `gitignore.exemple` ne s'applique pas tel quel : le copier en `.gitignore` à la
 racine d'un projet du même genre.

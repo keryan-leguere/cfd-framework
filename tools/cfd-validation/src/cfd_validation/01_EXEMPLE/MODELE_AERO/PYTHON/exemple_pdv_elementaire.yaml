@@ -1,28 +1,61 @@
-# Points de vol en arguments Fortran : python calcul_yaml.py exemple_pdv_elementaire.yaml
+# Points de vol de MODELE_AERO en arguments Fortran : python calcul_yaml.py exemple_pdv_elementaire.yaml
 #
-# Les arguments de AERCAL, dans les conventions du code : CDG xg, yg, zg en m,
-# axes corps FRD ; ipropu 0/1. Ceux des phases d'init (xref, yref, zref, lref,
-# biaicx) sont facultatifs : absents, ce sont les valeurs de ModeleAero.DEFAUTS ;
-# donnés, ils priment (ici lref dans le second bloc).
+# Les arguments de AERCAL, dans les conventions du code, tous obligatoires.
+# Ceux des phases d'init sont facultatifs : absents, ce sont les DEFAUTS de la classe ;
+# donnés (dans « commun » ou dans un bloc), ils priment.
+#
+# Chaque bloc de « pdv » est le produit croisé de ses clés (la dernière varie
+# le plus vite), les blocs sont mis bout à bout. Une clé vaut :
+#   un scalaire            beta: 0
+#   une liste              mach: [0.8, 1.2]
+#   une plage, avec pas    alpha: {de: 0, a: 10, pas: 2}   -> 0, 2, 4, 6, 8, 10
+#   une plage, en n points alpha: {de: 0, a: 10, n: 5}     -> 0, 2.5, 5, 7.5, 10
+# (généré par OUTILS/generer_yaml_elementaire.py — valeurs et plages à ajuster)
 fonction: calcul_aero_elementaire
-sortie: SORTIE/exemple_pdv_elementaire.csv
-sondes: true          # les lectures de table brutes (valid_tab_*) en plus
 
+# CSV de sortie, relatif à ce fichier
+sortie: SORTIE/exemple_pdv_elementaire.csv
+
+# Sorties sondées (COMMON de sondes) dans le CSV : true ou false
+sondes: true
+
+# Dispersions (DISPERSION de la classe) : neutre, un lot {n: 20, graine: 1} tiré
+# dans DICT_LAW, ou un tirage {CX: {Biais: b, FE: f}} (voir exemple_pdv_disperse.yaml)
+tirage: neutre
+
+# Valeurs communes à tous les blocs ; un bloc peut les surcharger
 commun:
-  beta: 0.0
-  xg: 1.05
-  yg: 0.0
-  zg: 0.0
-  ipropu: 0
-  dm: 0.0
-  dn: 0.0
+  mach: 0.8      # float
+  alpha: 0.0     # float
+  beta: 0.0      # float
+  xg: 1.2        # float
+  yg: 0.0        # float
+  zg: 0.0        # float
+  ipropu: 0      # int
+  dm: 0.0        # float
+  dn: 0.0        # float
+  # facultatifs (phases d'init) : absents, ce sont les DEFAUTS de la classe
+  # xref: 1.2    # aerini, float
+  # yref: 0.0    # aerini, float
+  # zref: 0.0    # aerini, float
+  # lref: 0.2    # aerini, float
+  # biaicx: 0.0  # aercfg, float
+  # bcx: 0.0     # aerdsp, float
+  # fcx: 1.0     # aerdsp, float
+  # fcy: 1.0     # aerdsp, float
+  # bcz: 0.0     # aerdsp, float
+  # fcz: 1.0     # aerdsp, float
+  # fcl: 1.0     # aerdsp, float
+  # bcm: 0.0     # aerdsp, float
+  # fcm: 1.0     # aerdsp, float
+  # bcn: 0.0     # aerdsp, float
+  # fcn: 1.0     # aerdsp, float
+  # fdcxp: 1.0   # aerdsp, float
+  # fdcmg: 1.0   # aerdsp, float
 
 pdv:
-  - nom: balayage_alpha
-    mach: [0.8, 1.2]
-    alpha: {de: 0, a: 10, pas: 2}
+  - nom: point_de_reference       # les valeurs de « commun » seules
 
-  - nom: autre_longueur_de_reference
-    mach: 0.9
-    alpha: 5.0
-    lref: 0.25
+  - nom: balayage_mach
+    mach: {de: 0.4, a: 1.2, n: 5}
+    alpha: {de: -1.0, a: 1.0, n: 5}

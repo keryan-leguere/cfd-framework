@@ -10,8 +10,10 @@ PYTHON/
 ├── modele_aero.py    ModeleAero : la surcouche propre à ce code (conversions, sorties en plus)
 ├── exemple_appel.py  paramètres standard, arguments Fortran, une constante qui varie
 ├── calcul_yaml.py    points de vol d'un fichier YAML → CSV
-├── exemple_pdv.yaml  un fichier de points de vol commenté (paramètres standard)
-└── exemple_pdv_elementaire.yaml  le même en arguments Fortran, init par défaut, avec sondes
+├── exemple_dispersion.py  tirages hors du modèle, polaires dispersées (batch_plot + hook)
+├── exemple_pdv.yaml  points de vol en paramètres standard (calcul_aero) — généré
+├── exemple_pdv_elementaire.yaml  le même point en arguments Fortran, avec sondes — généré
+└── exemple_pdv_disperse.yaml  une polaire × un lot de 20 tirages, sondes avant/après dispersion
 ```
 
 ## 1. Construire le module
@@ -128,7 +130,7 @@ Pistes, de la plus sûre à la plus risquée :
    ne reçoit pas l'option) ; à réessayer sur un code où les sous-programmes
    chauds sont dans des fichiers différents.
 5. **`-ffast-math` / `-Ofast`** : réordonne les calculs, donc plus de
-   bit-à-bit garanti (la référence de `04_INTEGRATION` en est l'exemple : jusqu'à
+   bit-à-bit garanti (la référence de `05_INTEGRATION` en est l'exemple : jusqu'à
    64 ULP sur Cm). Avec gfortran < 13, il lie en plus `crtfastmath.o`, qui passe
    **tout le processus Python** en flush-to-zero : numpy et le reste en sont
    affectés. À réserver à une compilation sous un autre nom, comparée à la
@@ -273,8 +275,23 @@ vite ; les blocs sont mis bout à bout ; `commun` complète chaque bloc, qui peu
 le surcharger. Les noms de clés sont ceux de la fonction appelée. Les
 arguments des phases d'init (`xref … lref`, `biaicx`) sont facultatifs **avec
 les deux fonctions** : absents, ou absents d'un bloc seulement, ils prennent
-`ModeleAero.DEFAUTS` sur ces lignes (`exemple_pdv_elementaire.yaml` : arguments
-Fortran sans init, `lref` donné dans un seul bloc).
+`ModeleAero.DEFAUTS` sur ces lignes (les deux exemples les laissent en
+commentaire).
+
+Les deux exemples sont **générés** depuis la classe, un script chacun —
+`OUTILS/generer_yaml_calcul_aero.py` écrit `exemple_pdv.yaml` depuis `PARAMETRES`
+/ `DEFAUTS_PARAMETRES`, `OUTILS/generer_yaml_elementaire.py` écrit
+`exemple_pdv_elementaire.yaml` depuis les arguments f2py et `DEFAUTS_CALCUL` — et
+partent du même point : ils donnent les mêmes coefficients (testé). Après un
+changement de la classe :
+
+```bash
+python ../OUTILS/generer_yaml_elementaire.py --module aerolib --depuis modele_aero:ModeleAero --ecraser
+python ../OUTILS/generer_yaml_calcul_aero.py --module aerolib --depuis modele_aero:ModeleAero --ecraser
+```
+
+Sans `--ecraser`, un fichier existant qui diffère n'est pas remplacé (code 1) ;
+`--sortie FICHIER` écrit ailleurs.
 
 `sondes: true` ajoute les sorties sondées et **exige** le COMMON de sondes
 (erreur, code 1, sur un code pas encore sondé) ; `sondes: false` (défaut) ne les
@@ -284,7 +301,74 @@ une fonction ou une clé de premier niveau mal écrites sont refusées avec leur
 emplacement (`pdv[0].alpha : …`), code 1. Depuis `MODELE_AERO/` : `cmake --build
 build -t pdv` (fichier : `-DPDV_YAML=…`).
 
-## 4. Pour un autre code
+## 4. Dispersions : tirées hors du modèle, appliquées par AERDSP
+
+Le modèle a une phase d'init de plus, **AERDSP**, qui reçoit des biais et des
+facteurs d'échelle **déjà tirés** et les applique à chaque valeur lue dans une
+table, juste après sa sonde, avant les incréments et le transport des moments :
+
+| coefficient | arguments | dispersion |
+|---|---|---|
+| CX, CZ, CM, CN | `bcx, fcx` … `bcn, fcn` | `c' = B + F · c` |
+| CY, CL | `fcy`, `fcl` | `c' = F · c` (facteur seul) |
+| ΔCX propulsion, ΔCm gouvernes | `fdcxp`, `fdcmg` | `c' = F · c` (facteur seul) |
+
+C'est la convention `lineaire` de cfd-dispersion (`biais + FE · c`). La
+valeur lue est sondée avant (`valid_tab_*`, COMMON /PROBE/) et après
+(`valid_dsp_*`, COMMON /PRBDSP/). Dans la classe :
+
+```python
+ModeleAero.DISPERSION   # {"CX": ("bcx", "fcx"), …, "CY": (None, "fcy"), …} : qui reçoit quoi
+ModeleAero.CONVENTION   # "lineaire"
+ModeleAero.DICT_LAW     # les lois, format cfd-dispersion : {coeff: {Biais_Type, Biais_M, Biais_ET,
+                        #   FE_Type, FE_M, FE_ET}} — ET est une DEMI-ÉTENDUE (σ = ET/2 en gaussienne)
+```
+
+**Par défaut, rien n'est dispersé** : les `DEFAUTS` de AERDSP sont le tirage
+neutre (B = 0, F = 1, ce que rend `tirage_neutre()` — un test le vérifie), et
+un calcul sans tirage n'importe même pas cfd-dispersion. Le tirage se fait
+**hors du modèle**, et se passe par l'argument facultatif `tirage=` des deux
+calculs :
+
+```python
+modele = ModeleAero()
+lot = modele.tirer(50, graine=2026)              # 50 tirages des lois DICT_LAW (cfd-dispersion)
+modele.calcul_aero(df)                           # neutre
+modele.calcul_aero(df, tirage=lot[0])            # un tirage pour toutes les lignes
+modele.calcul_aero(df, tirage=lot[:len(df)])     # une liste : un tirage par ligne (+ colonne « tirage »)
+modele.calcul_aero(modele.plan_disperse(df, lot))  # chaque ligne × chaque tirage (plan croisé)
+modele.calcul_aero(df, tirage={"CX": {"Biais": 0.005, "FE": 1.05}, "CY": {"FE": 0.95}})  # à la main
+modele.calcul_aero_elementaire(df_avec_bcx_fcx…)  # ou les colonnes bcx … fdcmg elles-mêmes
+```
+
+Un coefficient absent du tirage reste neutre. Refusés, avec le message : un
+coefficient hors `DISPERSION`, un biais non nul sur un coefficient à facteur
+seul, un tirage fait dans une autre convention, des colonnes bcx … fdcmg
+données **et** un `tirage=`, une liste qui n'a pas une entrée par ligne. Une
+loi de `DICT_LAW` hors `DISPERSION`, ou avec un biais là où le code n'en a pas,
+est refusée dès la construction de l'objet.
+
+En YAML, la clé `tirage` (voir `exemple_pdv_disperse.yaml`) :
+
+```yaml
+tirage: neutre                                 # le défaut
+tirage: {n: 20, graine: 2026, methode: lhs}    # un lot tiré dans DICT_LAW, croisé avec les points
+tirage: {CX: {Biais: 0.005, FE: 1.05}, CY: {FE: 0.95}}   # un tirage donné, à tous les points
+```
+
+`exemple_dispersion.py` (cible CMake `exemple_dispersion`) montre la chaîne
+complète : un point neutre puis dispersé, sondes avant/après ; un lot × une
+polaire en alpha × deux Mach par `calcul_aero` ; puis `cfd_plot.batch_plot` sur
+la polaire **neutre** (les courbes) avec `hook_dispersion_tableau(lot)` en
+`on_before_save` (faisceau, enveloppe, ±kσ), et la planche « un panneau par
+Mach ». Point à retenir : `serie=` du hook est le **libellé** (`label`) de la
+courbe nominale, pas la clé du `configuration_dict` — sinon le hook ne trouve
+pas la courbe et laisse la figure nue, sans erreur.
+
+La validation des dispersions (lois tirées, lois appliquées, réponse au bit
+près, loi délivrée) est le test 06, `../VALIDATION/06_DISPERSION/`.
+
+## 5. Pour un autre code
 
 1. après chaque `ENTRY` (ou en tête de chaque `SUBROUTINE` appelée de
    l'extérieur), une ligne `Cf2py intent(in)`, et une ligne `Cf2py intent(out)`
@@ -294,23 +378,42 @@ build -t pdv` (fichier : `-DPDV_YAML=…`).
    d'arguments à la main** : une fois le module construit,
 
    ```bash
-   python ../OUTILS/generer_squelettes.py --module moncode           # liste les routines
-   python ../OUTILS/generer_squelettes.py --module moncode --calcul moncal --init monini moncfg
+   python ../OUTILS/generer_classe.py --module moncode           # liste les routines
+   python ../OUTILS/generer_classe.py --module moncode --calcul moncal --init monini moncfg \
+       --classe ModeleMonCode --nom MONCODE --version 2.1
+   python ../OUTILS/generer_yaml_elementaire.py --module moncode --calcul moncal --init monini moncfg
    ```
 
-   imprime l'en-tête de la classe (`BIBLIOTHEQUE`, `PHASES_INIT`,
-   `PHASE_CALCUL`, `SONDES` — un COMMON de scalaires réels est proposé en
-   sondes), `DEFAUTS` et `DEFAUTS_CALCUL` avec **une ligne par argument**, dans
-   l'ordre et avec le type que f2py expose, et un fichier YAML de points de vol
-   complet. Les valeurs à remplir valent 0 ou 0.0 selon le type et sont
-   marquées `À RENSEIGNER` (leur nombre est affiché : un 0 oublié passe pour une
-   valeur). `--sortie DIR` écrit aussi `classe.py` et `pdv.yaml`.
+   `generer_classe.py` imprime **le début de la classe d'un seul tenant**, à
+   coller en une fois : de la ligne `class ModeleMonCode(ModeleF2py):` jusqu'après
+   les défauts — docstring, `BIBLIOTHEQUE`, `DOSSIER`, `PHASES_INIT`,
+   `PHASE_CALCUL`, `SONDES` (un COMMON de scalaires réels est proposé en sondes),
+   `NOM`, `VERSION`, `PARAMETRES`, `DEFAUTS_PARAMETRES`, puis `DEFAUTS` et
+   `DEFAUTS_CALCUL` avec **une ligne par argument**, dans l'ordre et avec le type
+   que f2py expose. Suivent `BORNES`, le domaine `(min, max)` de chaque
+   argument (un argument de calcul sans bornes reçoit `(v, v)` marqué `À
+   RENSEIGNER`, un argument d'init reste en commentaire), puis `COMBINAISONS`,
+   les valeurs que `--combinaisons` combine par défaut dans la validation. Les méthodes (`vers_elementaire`, `completer_sorties`…) se
+   placent dessous ; `--sortie FICHIER` écrit aussi le bloc dans un fichier.
+   `generer_yaml_elementaire.py` **écrit** `exemple_pdv_elementaire.yaml`
+   (arguments Fortran) ; une fois la classe écrite et ses `PARAMETRES` déclarés,
+   `generer_yaml_calcul_aero.py --depuis modele_moncode:ModeleMonCode` **écrit**
+   `exemple_pdv.yaml` (pour `calcul_aero`). Un fichier existant qui diffère n'est
+   remplacé qu'avec `--ecraser`. Les valeurs à remplir valent 0 ou 0.0 selon le
+   type et sont marquées `À RENSEIGNER` (leur nombre est affiché : un 0 oublié
+   passe pour une valeur).
    `--depuis modele_moncode:MonCode` part d'une classe existante (ses phases et
    ses valeurs, après une modification du Fortran par exemple) et la **vérifie**
    contre le module : phase absente, clé hors de sa phase, argument sans valeur,
    réel donné à un entier, sondes oubliées — code 1 si quelque chose cloche.
    La liste des COMMON clôt la sortie : ce sont les `lire("bloc.var")` des tables
    de `VALIDATION/tables_modele.py`.
+   Une fois les tables déclarées, `generer_libelles.py` imprime le bloc
+   `LIBELLES` de `tables_modele.py` (`--tables` pour un autre fichier, `--module`
+   pour un autre module) : une clé par axe et par table des déclarations, la
+   valeur du bloc existant quand la clé y est déjà, sinon `0` marqué `À
+   RENSEIGNER` avec, en commentaire, la description de la table ou le sens de
+   l'axe d'après `PARAMETRES`. Les clés qui ne servent plus restent en commentaire.
 
 
 ```python

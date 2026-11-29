@@ -1,6 +1,9 @@
 """Des colonnes d'une table aux entrées du modèle : le point qu'on injecte.
 
-Partagé par les tests de lecture et de bornes de table. Pour chaque point (une
+Partagé par les trois tests de table (lecture, bornes, interpolation), comme
+les **combinaisons** : chaque point rejoué pour le produit des valeurs des
+entrées que la table ne pilote pas (``appeler_combine``), et l'attribution d'un
+échec à l'une d'elles (``Combinable.dependances``). Pour chaque point (une
 ligne de ``axes_df``, une colonne par axe de la table), dans cet ordre :
 
 1. les ``defauts`` — leurs clés sont la liste des entrées du modèle ;
@@ -11,7 +14,8 @@ ligne de ``axes_df``, une colonne par axe de la table), dans cet ordre :
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import itertools
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,7 +24,17 @@ import pandas as pd
 
 from cfd_validation.data.tables import ErreurTable, TableReference
 
-__all__ = ["Appel", "appeler", "piloter", "verifier_defauts"]
+__all__ = [
+    "Appel",
+    "AppelCombine",
+    "Combinable",
+    "appeler",
+    "appeler_combine",
+    "piloter",
+    "produit_combinaisons",
+    "verifier_combinaisons",
+    "verifier_defauts",
+]
 
 
 def _colonne(valeurs: Any, n: int, quoi: str) -> np.ndarray:
@@ -98,13 +112,161 @@ def appeler(
     base = {**defauts, **table.fixes}
     n = len(axes_df)
     entrees = pd.DataFrame({k: (pilote[k] if k in pilote else np.full(n, base[k])) for k in defauts})
+    return Appel(entrees=entrees, code=_evaluer(table, evaluer, entrees), pilotees=pilotees)
+
+
+# ---------------------------------------------------------------------------
+# Combinaisons
+# ---------------------------------------------------------------------------
+
+
+def verifier_combinaisons(defauts: Mapping[str, Any], combinaisons: Mapping[str, Iterable[Any]] | None) -> dict[str, tuple[Any, ...]]:
+    """``{entrée: valeurs}`` en tuples ; une entrée hors des défauts, ou sans valeur, est refusée."""
+    propres: dict[str, tuple[Any, ...]] = {}
+    for k, v in (combinaisons or {}).items():
+        if k not in defauts:
+            raise ErreurTable(f"combinaisons : {k} n'est pas une entrée du vecteur de défauts")
+        valeurs = tuple(v) if not isinstance(v, (str, bytes)) and isinstance(v, Iterable) else (v,)
+        if not valeurs:
+            raise ErreurTable(f"combinaisons : aucune valeur pour {k}")
+        propres[k] = valeurs
+    return propres
+
+
+def produit_combinaisons(
+    table: TableReference, combinaisons: Mapping[str, tuple[Any, ...]], pilotees: Sequence[str], base: Mapping[str, Any]
+) -> tuple[list[dict[str, Any]], tuple[str, ...], bool]:
+    """``(liste, ignorées, défauts_hors_produit)`` ; la combinaison 0 est toujours celle des défauts.
+
+    Le produit des valeurs des entrées libres reste **complet** : si les défauts en
+    sont un élément, il devient la combinaison 0 ; sinon la combinaison 0 s'y
+    ajoute. Un produit amputé d'un élément ferait varier, sous l'attribution, le
+    taux d'échec d'une entrée sans effet.
+    """
+    libres = [k for k in combinaisons if k not in pilotees and k not in table.fixes]
+    ignorees = tuple(k for k in combinaisons if k not in libres)
+    if not libres:
+        return [{}], ignorees, False
+    produit = [dict(zip(libres, v)) for v in itertools.product(*(combinaisons[k] for k in libres))]
+    for i, c in enumerate(produit):
+        if all(base[k] == v for k, v in c.items()):
+            return [c, *produit[:i], *produit[i + 1:]], ignorees, False
+    return [{}, *produit], ignorees, True
+
+
+@dataclass(frozen=True)
+class AppelCombine:
+    """Les points de ``axes_df`` rejoués pour chaque combinaison : bloc 0 = défauts, puis le produit.
+
+    ``numero[i]`` est la combinaison de la ligne ``i`` ; les points d'un bloc sont
+    dans l'ordre de ``axes_df``, d'où ``np.tile`` pour répéter ce qui n'en dépend pas.
+    """
+
+    entrees: pd.DataFrame
+    code: np.ndarray
+    pilotees: tuple[str, ...]
+    numero: np.ndarray
+    combinaisons: tuple[Mapping[str, Any], ...]
+    ignorees: tuple[str, ...]
+    defauts_hors_produit: bool
+
+
+def _evaluer(table: TableReference, evaluer: Callable[[pd.DataFrame], pd.DataFrame], entrees: pd.DataFrame) -> np.ndarray:
     sortie = evaluer(entrees.copy())
     if not isinstance(sortie, pd.DataFrame):
         raise ErreurTable(f"table {table.nom} : l'évaluateur doit rendre un DataFrame, reçu {type(sortie).__name__}")
-    if len(sortie) != n:
-        raise ErreurTable(f"table {table.nom} : l'évaluateur rend {len(sortie)} lignes pour {n} points")
+    if len(sortie) != len(entrees):
+        raise ErreurTable(f"table {table.nom} : l'évaluateur rend {len(sortie)} lignes pour {len(entrees)} points")
     if table.sonde not in sortie.columns:
         colonnes = ", ".join(map(str, list(sortie.columns)[:30]))
         raise ErreurTable(f"table {table.nom} : sonde « {table.sonde} » absente de la sortie de l'évaluateur ({colonnes})")
-    code = pd.to_numeric(sortie[table.sonde], errors="coerce").to_numpy(dtype=np.float64)
-    return Appel(entrees=entrees, code=code, pilotees=pilotees)
+    return pd.to_numeric(sortie[table.sonde], errors="coerce").to_numpy(dtype=np.float64)
+
+
+def appeler_combine(
+    table: TableReference,
+    evaluer: Callable[[pd.DataFrame], pd.DataFrame],
+    defauts: Mapping[str, Any],
+    axes_df: pd.DataFrame,
+    combinaisons: Mapping[str, tuple[Any, ...]],
+) -> AppelCombine:
+    """Comme ``appeler``, chaque point rejoué pour chaque combinaison ; toujours un seul appel."""
+    pilote, pilotees = piloter(table, defauts, axes_df)
+    base = {**defauts, **table.fixes}
+    liste, ignorees, hors_produit = produit_combinaisons(table, combinaisons, pilotees, base)
+    n = len(axes_df)
+    blocs = [pd.DataFrame({k: (pilote[k] if k in pilote else np.full(n, c.get(k, base[k]))) for k in defauts})
+             for c in liste]
+    entrees = pd.concat(blocs, ignore_index=True)
+    return AppelCombine(
+        entrees=entrees, code=_evaluer(table, evaluer, entrees), pilotees=pilotees,
+        numero=np.repeat(np.arange(len(liste)), n), combinaisons=tuple(liste),
+        ignorees=ignorees, defauts_hors_produit=hors_produit,
+    )
+
+
+class Combinable:
+    """Ce que les bilans de table tirent de leurs combinaisons ; sans champ (mixin de dataclass).
+
+    Le bilan porte ``resultats`` (colonnes ``combinaison``, ``conforme`` et une par
+    entrée injectée), ``combinaisons`` et ``defauts_hors_produit``.
+    """
+
+    resultats: pd.DataFrame
+    combinaisons: tuple[Mapping[str, Any], ...]
+    defauts_hors_produit: bool
+
+    @property
+    def entrees_combinees(self) -> tuple[str, ...]:
+        """Les entrées que les combinaisons font varier, dans l'ordre de déclaration."""
+        return tuple(dict.fromkeys(k for c in self.combinaisons for k in c))
+
+    def decrire_combinaison(self, numero: int) -> str:
+        """``défauts`` (et ses valeurs combinées) pour la combinaison 0, ``beta=5, ipropu=1`` sinon."""
+        c = self.combinaisons[numero]
+        texte = ", ".join(f"{k}={v:g}" if isinstance(v, float) else f"{k}={v}" for k, v in c.items())
+        if numero == 0:
+            return f"défauts ({texte})" if texte else "défauts"
+        return texte
+
+    def echecs_par_combinaison(self) -> pd.Series:
+        """Nombre d'échecs par combinaison (combinaisons sans échec omises)."""
+        e = self.resultats.loc[~self.resultats["conforme"].to_numpy(dtype=bool)]
+        return e.groupby("combinaison").size() if len(e) else pd.Series(dtype=np.int64)
+
+    def dependances(self) -> dict[str, dict[Any, tuple[int, int]]]:
+        """Entrées combinées dont dépend le résultat : ``{entrée: {valeur: (échecs, appels)}}``.
+
+        Le plan est un produit complet : une entrée sans effet a le **même** taux
+        d'échec pour chacune de ses valeurs. Une entrée dont le taux varie d'une
+        valeur à l'autre est celle dont le code dépend (sonde placée après
+        l'incrément propulsif : échecs pour ``ipropu = 1`` seulement).
+        """
+        r = self.resultats
+        conforme = r["conforme"].to_numpy(dtype=bool)
+        if conforme.all() or len(self.combinaisons) < 2:
+            return {}
+        # Sur le produit complet seulement : des défauts hors produit (xg = 1.2 contre
+        # {1.0, 1.4}) n'apparaîtraient qu'une fois et prendraient un taux propre sans
+        # rien dire de l'entrée.
+        dans = (r["combinaison"] > 0).to_numpy() if self.defauts_hors_produit else np.ones(len(r), dtype=bool)
+        produit = r.loc[dans]
+        echec = ~conforme[dans]
+        liees: dict[str, dict[Any, tuple[int, int]]] = {}
+        for k in self.entrees_combinees:
+            valeurs = produit[k].to_numpy()
+            par_valeur = {v.item() if isinstance(v, np.generic) else v: (int(echec[valeurs == v].sum()), int((valeurs == v).sum()))
+                          for v in pd.unique(valeurs)}
+            taux = {round(e / n, 12) for e, n in par_valeur.values() if n}
+            if len(taux) > 1:
+                liees[k] = par_valeur
+        return liees
+
+    def resume_combinaisons(self) -> dict[str, Any]:
+        """Les clés communes des ``resume()`` : nombre, ignorées, dépendances."""
+        return {
+            "combinaisons": len(self.combinaisons),
+            "combinaisons_ignorees": list(getattr(self, "combinaisons_ignorees", ())),
+            "dependances": {k: {str(v): {"echecs": e, "appels": n} for v, (e, n) in d.items()}
+                            for k, d in self.dependances().items()},
+        }

@@ -1,5 +1,6 @@
 C----------------------------------------------------------------------
-C     AERO_PROBE.INC -- sondes de validation (COMMON /PROBE/)
+C     AERO_PROBE.INC -- sondes de validation (COMMON /PROBE/ et
+C                       COMMON /PRBDSP/)
 C
 C     Apres chaque lecture de table, AERCAL recopie la valeur
 C     interpolee dans VALID_TAB_<TABLE>, avant toute autre operation
@@ -10,6 +11,10 @@ C
 C     Une sonde que l'appel n'a pas atteinte garde sa valeur
 C     precedente : l'appelant la remet a zero ou a NaN avant l'appel
 C     (VALID_TAB_DCXP n'est ecrite que si IPROPU = 1).
+C
+C     COMMON /PRBDSP/ : la meme valeur apres dispersion (AERDSP),
+C     VALID_DSP_<TABLE> = B + F * VALID_TAB_<TABLE>, celle qui entre
+C     dans la reconstruction des coefficients.
 C----------------------------------------------------------------------
       DOUBLE PRECISION VALID_TAB_CX, VALID_TAB_CZ, VALID_TAB_CM
       DOUBLE PRECISION VALID_TAB_CY, VALID_TAB_CL, VALID_TAB_CN
@@ -19,3 +24,9 @@ C----------------------------------------------------------------------
      &               VALID_TAB_CY, VALID_TAB_CL, VALID_TAB_CN,
      &               VALID_TAB_DCXP, VALID_TAB_DCMG,
      &               VALID_TAB_DCZR, VALID_TAB_DCXB
+      DOUBLE PRECISION VALID_DSP_CX, VALID_DSP_CZ, VALID_DSP_CM
+      DOUBLE PRECISION VALID_DSP_CY, VALID_DSP_CL, VALID_DSP_CN
+      DOUBLE PRECISION VALID_DSP_DCXP, VALID_DSP_DCMG
+      COMMON /PRBDSP/ VALID_DSP_CX, VALID_DSP_CZ, VALID_DSP_CM,
+     &                VALID_DSP_CY, VALID_DSP_CL, VALID_DSP_CN,
+     &                VALID_DSP_DCXP, VALID_DSP_DCMG

@@ -31,6 +31,7 @@ from typing import Any
 import pandas as pd
 from rich.console import Console
 
+from cfd_validation.data.lecture import ecrire_csv
 from cfd_validation.data.specification import (
     Specification,
     SpecTolerance,
@@ -165,9 +166,9 @@ def valider_integration(
                 console.print(f"[yellow]{erreur}[/] — rapport, journal et CSV sont écrits quand même.")
 
     lignes_csv = dossier / "lignes.csv"
-    res.lignes.to_csv(lignes_csv, index=False)
+    ecrire_csv(res.lignes, lignes_csv)
     ecarts_csv = dossier / "ecarts.csv"
-    res.ecarts.to_csv(ecarts_csv, index=False)
+    ecrire_csv(res.ecarts, ecarts_csv)
     pieces += [lignes_csv, ecarts_csv]
 
     journal = dossier / NOM_JOURNAL

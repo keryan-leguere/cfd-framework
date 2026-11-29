@@ -33,7 +33,10 @@ from cfd_validation.report.lecture_tables import (
     LIGNES_MAX_TERMINAL,
     _point,
     _v,
+    ajouter_combinaisons,
+    dependances_combinaisons,
     ecrire_journal_rich,
+    lignes_ignorees,
 )
 
 __all__ = ["ecrire_journal_interpolation", "rendre_interpolation_tables"]
@@ -72,6 +75,7 @@ def _specification(res: ResultatInterpolationTables, complet: bool) -> list[Rend
               + ", ".join(f"{f:g}" for f in res.fractions) + " ; les autres axes sur tous leurs nœuds")
     g.add_row("Centres", "le centre de chaque maille, tous les axes à t = 0.5 (couplage entre axes)"
               if res.centres else Text("non demandés", style=theme.DISCRET))
+    ajouter_combinaisons(g, res.combinaisons, "chaque point")
     g.add_row("Attendu", "l'interpolation multilinéaire de la table, Σ Π (1 − t | t)·V sur les coins de la maille")
     g.add_row("Observé", "linéaire ; palier (le code rend un coin de la maille) ; indiscernable (maille plate) ; "
                          "ni l'un ni l'autre")
@@ -90,7 +94,8 @@ def _specification(res: ResultatInterpolationTables, complet: bool) -> list[Rend
         if origine == ORIGINE_DEFAUT:
             texte.append("  (tolérance par défaut)", style=theme.DISCRET)
         notes.add_row(f"({numero})", texte)
-    blocs: list[RenderableType] = [g, Text(""), tol_table, Text(""), notes]
+    blocs: list[RenderableType] = [g, Text(""), tol_table, Text(""), notes,
+                                   *lignes_ignorees(res.tables, res.combinaisons)]
     if complet:
         for b in res.tables:
             if b.table.description:
@@ -120,13 +125,18 @@ def _mailles(noms: Sequence[str]) -> str:
 def _echecs_table(b: BilanInterpolation, lignes_max: int | None) -> list[RenderableType]:
     e = b.echecs()
     montres = e if lignes_max is None else e.head(lignes_max)
-    t = _table("Groupe", "Maille", "Point", "attendu", "code", "écart", "Statut",
-               droite=(3, 4, 5), insecables=(0, 6))
+    combine = len(b.combinaisons) > 1
+    t = _table("Groupe", "Maille", *(["Comb."] if combine else []), "Point", "attendu", "code", "écart", "Statut",
+               droite=tuple(i + combine for i in (3, 4, 5)) + ((2,) if combine else ()), insecables=(0, 6 + combine))
     for _, ligne in montres.iterrows():
-        t.add_row(str(ligne["groupe"]), str(ligne["maille"]), _point(ligne, b.table.noms_axes),
+        t.add_row(str(ligne["groupe"]), str(ligne["maille"]), *([str(int(ligne["combinaison"]))] if combine else []),
+                  _point(ligne, b.table.noms_axes),
                   _valeur(ligne["valeur_ATTENDUE"], 8), _valeur(ligne["valeur_CODE"], 8), formater(ligne["ecart"]),
                   Text(str(ligne["statut"]).lower().replace("_", " "), style=theme.ERREUR))
     blocs: list[RenderableType] = []
+    if combine:
+        blocs += dependances_combinaisons(b, complet=lignes_max is None, sujet="L'interpolation",
+                                          faute="interpolation fausse")
     for g in b.groupes:
         if not g.conforme:
             blocs.append(Text.assemble(

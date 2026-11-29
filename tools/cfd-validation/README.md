@@ -98,7 +98,8 @@ donne, par groupe, l'**observé** : « attendu linéaire, observé palier ».
 Le test trace aussi les **polaires** par `cfd_plot.batch_plot` : la courbe du
 code le long de chaque axe, de 10 % avant la première borne à 10 % après la
 dernière, les nœuds de la table par-dessus, les zones hors bornes grisées avec
-leur consigne, et une figure superposée par abscisse (`fold` « overlay »).
+leur consigne, une figure superposée (`fold` « overlay ») et une planche côte à côte (`fold`
+« subplot ») par abscisse, chaque courbe du code étiquetée sur elle-même.
 Elles montrent les trois tests de table d'un coup d'œil.
 
 ```python
@@ -114,9 +115,33 @@ res = valider_interpolation_tables(
 
 `tracer_polaires_tables(...)` trace les polaires seules, sans verdict.
 
+## Test des formules
+
+Le code calcule-t-il ce que dit sa spécification ? Chaque `Formule` dit ce
+qu'une sortie doit valoir en fonction de ce que rend le code — entrées, sondes
+(les valeurs lues dans les tables), autres sorties ; chaque `Symetrie`, comment
+le code se comporte au point miroir. Le code est appelé sur des points tirés en
+hypercube latin dans le domaine ; un échec est attribué aux entrées sur
+lesquelles il se concentre (« l'échec dépend de ipropu, V = 1 »).
+
+```python
+from cfd_validation import Formule, Symetrie, tirer_points, valider_formules
+
+res = valider_formules(
+    [Formule("CX", "cx", expression="CX = CX_tab + ΔCX_β + biais",
+             attendu=lambda d: d["valid_tab_cx"] + d["valid_tab_dcxb"] + d["biaicx"])],
+    evaluer=modele.calcul_aero_elementaire,
+    points=pd.DataFrame(tirer_points({"alpha": (-20.0, 20.0), "beta": (-10.0, 10.0), ...}, 2000)),
+    symetries=[Symetrie("latérale", {"beta": -1, "yg": -1, "dn": -1},
+                        parites={"cy": -1, "cl": -1, "cn": -1, "cx": 1, "cz": 1, "cm": 1},
+                        rtol=1e-12, atol=1e-14, justification="maille symétrique : quelques ULP")],
+    sortie="FORMULES",
+)
+```
+
 Exemple complet sur un code Fortran encapsulé par f2py :
 `src/cfd_validation/01_EXEMPLE/MODELE_AERO/` (`VALIDATION/01_LECTURE_TABLES/`, `02_BORNES_TABLES/`,
-`03_INTERPOLATION_TABLES/`, tous les tests par `bash VALIDATION/RUN_VALIDATION.sh`).
+`03_INTERPOLATION_TABLES/`, `04_FORMULES/`, `05_INTEGRATION/`, tous les tests par `bash VALIDATION/RUN_VALIDATION.sh`).
 
 ## Documentation
 
@@ -131,6 +156,8 @@ Exemple complet sur un code Fortran encapsulé par f2py :
   points hors bornes, oracle, comportement observé, pièces, figure ;
 - `00_DOC/05_INTERPOLATION_TABLES.md` : points dans les mailles, centres,
   oracle, comportement observé, polaires (`batch_plot`, superposition), pièces ;
+- `00_DOC/06_FORMULES.md` : formules et symétries, points, oracle, tolérances,
+  attribution, pièces, figures ;
 - `src/cfd_validation/01_EXEMPLE/MODELE_AERO/` : un code Fortran 77 encapsulé par f2py et sa
   validation — l'exemple recopié par `cfd-validation exemple` ;
 - `tests/EXEMPLE_INTEGRATION/` : le test d'intégration sur tables factices (`bash RUN_EXEMPLE.sh`),

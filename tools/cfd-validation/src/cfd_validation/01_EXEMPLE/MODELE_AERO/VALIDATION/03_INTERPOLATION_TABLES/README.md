@@ -38,8 +38,13 @@ leurs nœuds), la courbe du code de 10 % de l'étendue avant la première borne 
 
 Une figure par condition, plus une figure **superposée** par abscisse
 (`fold` « overlay » de `batch_plot`, dossier `SUPERPOSITION/`) : une couleur par
-valeur de l'axe superposé, trait pour le code, points pour la table. Tout en
-SVG, profil « paper ».
+valeur de l'axe superposé, trait pour le code, points pour la table ; et une
+planche **côte à côte** (`fold` « subplot », dossier `COTE_A_COTE/`) : une case
+par valeur, échelles communes. Chaque courbe du code porte son nom sur
+elle-même (« Code », ou la valeur de la condition sur la figure superposée) :
+lisible en noir et blanc sans passer par la légende. Tout en SVG, profil
+« paper ». `--sans-superposition` / `--sans-cote-a-cote` retirent l'un ou
+l'autre regroupement.
 
 Les polaires à tracer sont déclarées dans `../tables_modele.py` (`POLAIRES`) :
 toutes par défaut, ce qui va en 2D (14 courbes pour une 7 × 7) mais pas en 5D
@@ -51,7 +56,7 @@ Les pièces vont dans `SORTIE/<scénario>/` (ou le dossier passé par `--sortie`
 - `resume.json` ;
 - `RESULTATS/` : par table, un appel par ligne, avec `groupe`, `maille`,
   `fraction`, `valeur_ATTENDUE`, `valeur_CODE`, `ecart` et `conforme` ;
-- `POLAIRES/<TABLE>/POLAIRE_<AXE>/…` : les polaires et leurs superpositions.
+- `POLAIRES/<TABLE>/POLAIRE_<AXE>/…` : les polaires, superpositions et planches côte à côte.
 
 Le mécanisme est décrit dans `00_DOC/05_INTERPOLATION_TABLES.md`, à la racine
 de `cfd-validation`.

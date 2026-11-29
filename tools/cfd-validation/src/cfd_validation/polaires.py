@@ -38,6 +38,7 @@ def tracer_polaires_tables(
     libelles: Libelles | None = None,
     ecart: float = 0.10,
     superposer: bool = True,
+    cote_a_cote: bool = True,
     courbes_max: int = COURBES_MAX,
     formats: Sequence[str] = FORMATS_TABLES,
     n_jobs: int = 1,
@@ -48,7 +49,10 @@ def tracer_polaires_tables(
     tous) ; ``libelles`` : nom affiché et unité de chaque axe ou table ;
     ``ecart`` : prolongement au-delà des bornes, en fraction de l'étendue ;
     ``superposer`` : ajoute la figure de toutes les conditions d'un axe
-    (``fold`` « overlay » de ``batch_plot``) ; ``n_jobs`` : processus de tracé.
+    (``fold`` « overlay » de ``batch_plot``) ; ``cote_a_cote`` : la même famille,
+    une case par condition sur une planche (``fold`` « subplot ») ; ``n_jobs`` :
+    processus de tracé.
     """
     calculees = calculer_polaires(tables, evaluer, defauts, polaires, ecart=ecart, courbes_max=courbes_max)
-    return tracer_polaires(calculees, sortie, libelles=libelles, superposer=superposer, formats=formats, n_jobs=n_jobs)
+    return tracer_polaires(calculees, sortie, libelles=libelles, superposer=superposer,
+                           cote_a_cote=cote_a_cote, formats=formats, n_jobs=n_jobs)

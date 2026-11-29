@@ -27,7 +27,7 @@ dans le même ordre d'opérations : quelques ULP).
 from __future__ import annotations
 
 import itertools
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -48,7 +48,12 @@ from cfd_validation.engine.environnement import (
     capturer_environnement,
     empreinte_table,
 )
-from cfd_validation.engine.injection import appeler, verifier_defauts
+from cfd_validation.engine.injection import (
+    Combinable,
+    appeler_combine,
+    verifier_combinaisons,
+    verifier_defauts,
+)
 from cfd_validation.engine.lecture_tables import Evaluateur
 
 __all__ = [
@@ -125,14 +130,21 @@ class BilanGroupe:
 
 
 @dataclass(frozen=True)
-class BilanInterpolation:
-    """Le résultat d'une table : une ligne de ``resultats`` par appel du code."""
+class BilanInterpolation(Combinable):
+    """Le résultat d'une table : une ligne de ``resultats`` par appel du code.
+
+    Avec des combinaisons, chaque point de chaque groupe est rejoué pour chacune
+    (colonne ``combinaison``, 0 = les défauts) : un groupe compte tous ses appels.
+    """
 
     table: TableReference
     resultats: pd.DataFrame
     groupes: tuple[BilanGroupe, ...]
     entrees_pilotees: tuple[str, ...]
     empreinte: Empreinte
+    combinaisons: tuple[Mapping[str, Any], ...] = ({},)
+    combinaisons_ignorees: tuple[str, ...] = ()
+    defauts_hors_produit: bool = False
 
     @property
     def nom(self) -> str:
@@ -176,6 +188,7 @@ class BilanInterpolation:
             "sonde": t.sonde,
             "inversion": t.vers_entrees is not None,
             "fixes": {k: _json(v) for k, v in t.fixes.items()},
+            **self.resume_combinaisons(),
             "sha256_table": self.empreinte.sha256,
             "groupes": [
                 {
@@ -210,6 +223,7 @@ class ResultatInterpolationTables:
     centres: bool
     tables: tuple[BilanInterpolation, ...]
     fichiers: tuple[Path, ...] = field(default=())
+    combinaisons: Mapping[str, tuple[Any, ...]] = field(default_factory=dict)
 
     @property
     def conforme(self) -> bool:
@@ -262,6 +276,7 @@ class ResultatInterpolationTables:
             "defauts": {k: _json(v) for k, v in self.defauts.items()},
             "fractions": list(self.fractions),
             "centres": self.centres,
+            "combinaisons": {k: [_json(x) for x in v] for k, v in self.combinaisons.items()},
             "appels": self.n_appels,
             "tables": [b.resume() for b in self.tables],
             "motifs_non_conformite": self.motifs_non_conformite,
@@ -355,7 +370,7 @@ def tolerance_interpolation(table: TableReference) -> Tolerance:
 
 def _verifier_table(
     table: TableReference, evaluer: Evaluateur, defauts: Mapping[str, Any],
-    fractions: Sequence[float], centres: bool,
+    fractions: Sequence[float], centres: bool, combinaisons: Mapping[str, tuple[Any, ...]],
 ) -> BilanInterpolation:
     verifier_defauts(table, defauts)
     groupes = groupes_table(table, centres)
@@ -371,14 +386,19 @@ def _verifier_table(
         blocs.append(pts)
         tous_indices.append(indices)
         tous_poids.append(poids)
-    cles = pd.concat(blocs, ignore_index=True)
-    axes_df = cles[list(table.noms_axes)].reset_index(drop=True)
-    appel = appeler(table, evaluer, defauts, axes_df)
+    une = pd.concat(blocs, ignore_index=True)
+    axes_df = une[list(table.noms_axes)].reset_index(drop=True)
+    appel = appeler_combine(table, evaluer, defauts, axes_df, combinaisons)
     code = appel.code
+    n_comb = len(appel.combinaisons)
+    # Les points d'une combinaison à l'autre sont les mêmes : la table aussi, donc l'oracle.
+    cles = pd.concat([une] * n_comb, ignore_index=True)
+    cles.insert(3, "combinaison", appel.numero)
 
     d = len(table.noms_axes)
     # Dans la grille, la règle de bord ne joue pas ; « extrapole » laisse t tel quel.
-    attendu = interpoler(table.valeurs, table.grilles, axes_df.to_numpy(dtype=np.float64), [(EXTRAPOLE, EXTRAPOLE)] * d)
+    attendu = np.tile(interpoler(table.valeurs, table.grilles, axes_df.to_numpy(dtype=np.float64),
+                                 [(EXTRAPOLE, EXTRAPOLE)] * d), n_comb)
     tol = tolerance_interpolation(table)
 
     resultats = cles.drop(columns="num_groupe").copy()
@@ -400,7 +420,7 @@ def _verifier_table(
         statut = e.statut[dans]
         mailles = resultats.loc[dans, "maille"].to_numpy()
         en_echec = statut >= st.ECART
-        coins = _coins(table, tous_indices[numero], tous_poids[numero])
+        coins = np.tile(_coins(table, tous_indices[numero], tous_poids[numero]), (n_comb, 1))
         bilans.append(BilanGroupe(
             groupe=g, tolerance=tol, n_points=int(dans.sum()), n_mailles=len(set(mailles)),
             n_identiques=int((statut == st.IDENTIQUE).sum()), n_toleres=int((statut == st.TOLERE).sum()),
@@ -413,6 +433,8 @@ def _verifier_table(
     return BilanInterpolation(
         table=table, resultats=resultats, groupes=tuple(bilans),
         entrees_pilotees=appel.pilotees, empreinte=empreinte_table(table.table_plate()),
+        combinaisons=appel.combinaisons, combinaisons_ignorees=appel.ignorees,
+        defauts_hors_produit=appel.defauts_hors_produit,
     )
 
 
@@ -423,6 +445,7 @@ def verifier_interpolation(
     *,
     fractions: Sequence[float] = FRACTIONS_DEFAUT,
     centres: bool = True,
+    combinaisons: Mapping[str, Iterable[Any]] | None = None,
     identifiant: str = IDENTIFIANT_DEFAUT,
     description: str | None = None,
     metadonnees: Mapping[str, Any] | None = None,
@@ -430,7 +453,9 @@ def verifier_interpolation(
     """Appelle le code entre les nœuds de chaque table ; aucun fichier n'est écrit.
 
     ``fractions`` : positions dans chaque maille des points des groupes par axe ;
-    ``centres`` : ajoute le groupe des centres de maille (tables d'au moins deux axes).
+    ``centres`` : ajoute le groupe des centres de maille (tables d'au moins deux axes) ;
+    ``combinaisons`` (``{entrée: valeurs}``) : chaque point rejoué pour toutes les
+    combinaisons des entrées que la table ne pilote pas, comme au test de lecture.
     """
     if not tables:
         raise ErreurTable("aucune table à vérifier")
@@ -448,12 +473,14 @@ def verifier_interpolation(
             raise ErreurTable(f"deux tables nommées {vus[t.nom.lower()]!r} et {t.nom!r}")
         vus[t.nom.lower()] = t.nom
     defauts = dict(defauts)
-    bilans = tuple(_verifier_table(t, evaluer, defauts, fractions, centres) for t in tables)
+    propres = verifier_combinaisons(defauts, combinaisons)
+    bilans = tuple(_verifier_table(t, evaluer, defauts, fractions, centres, propres) for t in tables)
     return ResultatInterpolationTables(
         identifiant=identifiant,
         description=description or DESCRIPTION_DEFAUT,
         environnement=capturer_environnement(),
         metadonnees={str(k): str(v) for k, v in (metadonnees or {}).items()},
         defauts=defauts, fractions=tuple(fractions), centres=centres, tables=bilans,
+        combinaisons=propres,
     )
 

@@ -1,7 +1,7 @@
 C----------------------------------------------------------------------
-C     AERO_MODELE.F -- modele aerodynamique factice, trois phases
+C     AERO_MODELE.F -- modele aerodynamique factice, quatre phases
 C
-C     Une seule unite de programme, trois points d'entree (ENTRY) :
+C     Une seule unite de programme, quatre points d'entree (ENTRY) :
 C
 C       CALL AERINI(XREF, YREF, ZREF, LREF)
 C            initialisation : constantes du calcul, controle des tables.
@@ -14,6 +14,13 @@ C       CALL AERCFG(BIAICX)
 C            configuration : biais ajoute a CX (0 tant que AERCFG
 C            n'a pas ete appele). Pas de code de retour.
 C
+C       CALL AERDSP(BCX, FCX, FCY, BCZ, FCZ, FCL, BCM, FCM, BCN, FCN,
+C                   FDCXP, FDCMG)
+C            dispersions : biais (B..) et facteurs d'echelle (F..)
+C            DEJA TIRES par l'appelant (le modele ne tire rien).
+C            Neutre (B = 0, F = 1) tant que AERDSP n'a pas ete
+C            appele. Pas de code de retour.
+C
 C       CALL AERCAL(MACH, ALPHA, BETA, XG, YG, ZG, IPROPU, DM, DN,
 C                   CX, CY, CZ, CL, CM, CN, IERR)
 C            calcul des 6 coefficients en un point de vol.
@@ -25,6 +32,19 @@ C       LREF              longueur de reference des moments       (m)
 C     Entree de AERCFG
 C       BIAICX            biais additif sur CX, applique apres la
 C                         propulsion et avant le transport          (-)
+C     Entrees de AERDSP (convention lineaire : c' = B + F * c)
+C       BCX, FCX    CX de la table de base        biais et facteur
+C       FCY         CY de la table de base        facteur seul
+C       BCZ, FCZ    CZ de la table de base        biais et facteur
+C       FCL         CL de la table de base        facteur seul
+C       BCM, FCM    CM de la table de base        biais et facteur
+C       BCN, FCN    CN de la table de base        biais et facteur
+C       FDCXP       increment propulsif de CX     facteur seul
+C       FDCMG       increment de CM des gouvernes facteur seul
+C     Chaque valeur est dispersee juste apres sa sonde VALID_TAB_*
+C     (valeur lue dans la table) ; la valeur dispersee est recopiee
+C     dans VALID_DSP_* (COMMON /PRBDSP/), puis entre dans la
+C     reconstruction (increments, biais, transport).
 C     Entrees de AERCAL
 C       MACH        nombre de Mach                              (-)
 C       ALPHA       incidence                                   (deg)
@@ -60,12 +80,13 @@ C
 C     Les lignes "Cf2py" sont des commentaires pour un compilateur
 C     Fortran ; f2py les lit pour savoir quels arguments sont des
 C     entrees et lesquels des sorties (fonctions Python rendues :
-C     aerini(xref, yref, zref, lref), aercfg(biaicx),
+C     aerini(xref, yref, zref, lref), aercfg(biaicx), aerdsp(...),
 C     cx, cy, cz, cl, cm, cn, ierr = aercal(mach, ..., dn)).
 C
 C     Sondes de validation : chaque valeur lue dans une table est
 C     recopiee dans COMMON /PROBE/ (aero_probe.inc) juste apres sa
-C     lecture, sous le nom VALID_TAB_<TABLE>.
+C     lecture, sous le nom VALID_TAB_<TABLE> ; chaque valeur dispersee
+C     dans COMMON /PRBDSP/, sous le nom VALID_DSP_<TABLE>.
 C----------------------------------------------------------------------
       SUBROUTINE AERO
       IMPLICIT NONE
@@ -75,6 +96,8 @@ C
 C     Arguments des points d'entree
       INTEGER IERR, IPROPU
       DOUBLE PRECISION XREF, YREF, ZREF, LREF, BIAICX
+      DOUBLE PRECISION BCX, FCX, FCY, BCZ, FCZ, FCL, BCM, FCM, BCN, FCN
+      DOUBLE PRECISION FDCXP, FDCMG
       DOUBLE PRECISION MACH, ALPHA, BETA, XG, YG, ZG, DM, DN
       DOUBLE PRECISION CX, CY, CZ, CL, CM, CN
 C
@@ -82,10 +105,14 @@ C     Etat conserve entre les phases
       LOGICAL INIT
       DOUBLE PRECISION SXREF, SYREF, SZREF, ULREF, SBIACX
       SAVE INIT, SXREF, SYREF, SZREF, ULREF, SBIACX
+      DOUBLE PRECISION SBCX, SFCX, SFCY, SBCZ, SFCZ, SFCL
+      DOUBLE PRECISION SBCM, SFCM, SBCN, SFCN, SFDCXP, SFDCMG
+      SAVE SBCX, SFCX, SFCY, SBCZ, SFCZ, SFCL
+      SAVE SBCM, SFCM, SBCN, SFCN, SFDCXP, SFDCMG
 C
 C     Locales
       INTEGER IS, ISAT
-      DOUBLE PRECISION RX, RY, RZ, DCMG, DCZR, DCXB, VG(5)
+      DOUBLE PRECISION RX, RY, RZ, DCMG, DCZR, DCXB, DCXP, VG(5)
       INTEGER IEXG(5)
       DOUBLE PRECISION DEG, ARAD, BRAD, CALFT, ALFT, PHIA
       PARAMETER (DEG = 57.295779513082321D0)
@@ -102,6 +129,10 @@ C
 C     Consignes de la table des gouvernes : Mach, alphaT, phiA, DM, DN
       DATA IEXG / ISATU, IEXTR, ISATU, ISATU, ISATU /
       DATA SXREF, SYREF, SZREF, ULREF, SBIACX / 5 * 0.0D0 /
+C     Dispersions neutres par defaut
+      DATA SBCX, SBCZ, SBCM, SBCN / 4 * 0.0D0 /
+      DATA SFCX, SFCY, SFCZ, SFCL, SFCM, SFCN / 6 * 1.0D0 /
+      DATA SFDCXP, SFDCMG / 2 * 1.0D0 /
 C
 C     Appel direct de AERO : sans objet
       WRITE (*, '(A)') ' AERO : appeler AERINI, AERCFG puis AERCAL'
@@ -138,7 +169,29 @@ C
       RETURN
 C
 C======================================================================
-C     Phase 3 : calcul
+C     Phase 3 : dispersions (biais et facteurs deja tires)
+C======================================================================
+      ENTRY AERDSP(BCX, FCX, FCY, BCZ, FCZ, FCL, BCM, FCM, BCN, FCN,
+     &             FDCXP, FDCMG)
+Cf2py intent(in) BCX, FCX, FCY, BCZ, FCZ, FCL, BCM, FCM, BCN, FCN
+Cf2py intent(in) FDCXP, FDCMG
+C
+      SBCX = BCX
+      SFCX = FCX
+      SFCY = FCY
+      SBCZ = BCZ
+      SFCZ = FCZ
+      SFCL = FCL
+      SBCM = BCM
+      SFCM = FCM
+      SBCN = BCN
+      SFCN = FCN
+      SFDCXP = FDCXP
+      SFDCMG = FDCMG
+      RETURN
+C
+C======================================================================
+C     Phase 4 : calcul
 C======================================================================
       ENTRY AERCAL(MACH, ALPHA, BETA, XG, YG, ZG, IPROPU, DM, DN,
      &             CX, CY, CZ, CL, CM, CN, IERR)
@@ -160,31 +213,44 @@ C
          RETURN
       END IF
 C
-C     1. Coefficients au point de reference
+C     1. Coefficients au point de reference, chacun disperse juste
+C        apres sa sonde : c' = B + F * c (AERDSP)
       ISAT = 0
       CX = INTE2D(TMACH, NM, ISATU, TALPHA, NA, IEXTR, TCX, NM,
      &            MACH, ALPHA, IS)
       VALID_TAB_CX = CX
+      CX = SBCX + SFCX * CX
+      VALID_DSP_CX = CX
       ISAT = MAX(ISAT, IS)
       CZ = INTE2D(TMACH, NM, ISATU, TALPHA, NA, IEXTR, TCZ, NM,
      &            MACH, ALPHA, IS)
       VALID_TAB_CZ = CZ
+      CZ = SBCZ + SFCZ * CZ
+      VALID_DSP_CZ = CZ
       ISAT = MAX(ISAT, IS)
       CM = INTE2D(TMACH, NM, ISATU, TALPHA, NA, IEXTR, TCM, NM,
      &            MACH, ALPHA, IS)
       VALID_TAB_CM = CM
+      CM = SBCM + SFCM * CM
+      VALID_DSP_CM = CM
       ISAT = MAX(ISAT, IS)
       CY = INTE2D(TMACH, NM, ISATU, TBETA,  NB, IEXTR, TCY, NM,
      &            MACH, BETA,  IS)
       VALID_TAB_CY = CY
+      CY = SFCY * CY
+      VALID_DSP_CY = CY
       ISAT = MAX(ISAT, IS)
       CL = INTE2D(TMACH, NM, ISATU, TBETA,  NB, IEXTR, TCL, NM,
      &            MACH, BETA,  IS)
       VALID_TAB_CL = CL
+      CL = SFCL * CL
+      VALID_DSP_CL = CL
       ISAT = MAX(ISAT, IS)
       CN = INTE2D(TMACH, NM, ISATU, TBETA,  NB, IEXTR, TCN, NM,
      &            MACH, BETA,  IS)
       VALID_TAB_CN = CN
+      CN = SBCN + SFCN * CN
+      VALID_DSP_CN = CN
       ISAT = MAX(ISAT, IS)
 C
 C     1b. Increment de CZ de la voilure : table en RADIANS, l'angle
@@ -206,7 +272,9 @@ C
 C     2. Propulsion : increment de CX fonction du Mach seul
       IF (IPROPU .EQ. 1) THEN
          VALID_TAB_DCXP = INTE1D(TMACHP, TDCXP, NP, MACH, ISATU, IS)
-         CX = CX + VALID_TAB_DCXP
+         DCXP = SFDCXP * VALID_TAB_DCXP
+         VALID_DSP_DCXP = DCXP
+         CX = CX + DCXP
          ISAT = MAX(ISAT, IS)
       END IF
 C
@@ -232,6 +300,8 @@ C        doit y etre independante de phiA)
       DCMG = INTE5D(TMACHG, NMG, TALFT, NAT, TPHIA, NPH, TDMG, NDM,
      &              TDNG, NDN, IEXG, TDCMG, VG, IS)
       VALID_TAB_DCMG = DCMG
+      DCMG = SFDCMG * DCMG
+      VALID_DSP_DCMG = DCMG
       ISAT = MAX(ISAT, IS)
       CM = CM + DCMG
 C

@@ -2,27 +2,32 @@
 """Test d'intégration du modèle aéro (production) : ce code redonne-t-il les résultats obtenus dans un autre environnement ?
 
     cd ../../PYTHON && bash construire.sh     # une fois
-    cd ../VALIDATION_PRODUCTION/04_INTEGRATION
-    python 04_integration.py                   # REFERENCE/*.csv contre le module construit ici
-    python 04_integration.py --reference DIR   # d'autres CSV de référence
+    cd ../VALIDATION_PRODUCTION/05_INTEGRATION
+    python 05_integration.py                   # REFERENCE/*.csv contre le module construit ici
+    python 05_integration.py --reference DIR   # d'autres CSV de référence
 
-Version de production de ``VALIDATION/04_INTEGRATION/04_integration.py`` : le
+Version de production de ``VALIDATION/05_INTEGRATION/05_integration.py`` : le
 code est toujours appelé tel quel, aucune option ne modifie ses sorties.
 
 ``REFERENCE/`` contient les CSV obtenus ailleurs (autre machine, autre
 compilateur, ancienne chaîne de calcul), un fichier par campagne, avec les
 en-têtes de l'outil qui les a écrits. Le script :
 
-1. lit tous les CSV (``cfd_validation.lire_dossier``, relecture exacte) en
-   ramenant chaque en-tête au nom du modèle (``normaliser_colonnes``, le
-   seul morceau propre à ces fichiers) ;
+1. lit tous les CSV (``lire_reference``, relecture exacte) en ramenant
+   chaque en-tête au nom du modèle (``normaliser_colonnes``, le seul morceau
+   propre à ces fichiers). Les colonnes attendues ne sont écrites nulle part :
+   ce sont les arguments de ``calcul_aero_elementaire`` (``colonnes_modele``),
+   lus dans le module f2py — entrées des phases d'init puis du calcul, sorties
+   du calcul. Chaque fichier doit les porter **toutes**, arguments d'init
+   compris et sans case vide : la référence dit à quel point d'init elle a été
+   obtenue, le test ne lui prête jamais un ``DEFAUTS`` ;
 2. rejoue chaque ligne avec le code d'ici
    (``ModeleAero.calcul_aero_elementaire``, entrées de la référence) ;
 3. compare, ligne à ligne et sortie par sortie (``valider_integration``) :
    lignes appariées sur leurs entrées, campagne comprise — un échec se
    rattache donc aussi à son fichier.
 
-Les CSV de l'exemple (copie de ceux de ``VALIDATION/04_INTEGRATION/REFERENCE/``)
+Les CSV de l'exemple (copie de ceux de ``VALIDATION/05_INTEGRATION/REFERENCE/``)
 viennent du même Fortran compilé en ``-O3 -ffast-math`` : quelques ULP
 d'écart, que la tolérance déclarée (et justifiée) absorbe.
 
@@ -31,9 +36,10 @@ Code de retour : 0 conforme, 2 non conforme, 1 erreur (lecture, module absent, o
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import pandas as pd
@@ -43,13 +49,19 @@ sys.path.insert(0, str(ICI.parent))  # VALIDATION_PRODUCTION/ : tables_modele
 
 from tables_modele import PYTHON, ModeleAero, analyseur, charger_modele, metadonnees  # noqa: E402
 
-from cfd_validation import ErreurLecture, lire_dossier, valider_integration  # noqa: E402
+from cfd_validation import ErreurLecture, lire_table, valider_integration  # noqa: E402
 
-#: Colonnes du modèle (arguments Fortran) : les entrées, puis les sorties comparées.
-ENTREES = ["mach", "alpha", "beta", "xg", "yg", "zg", "ipropu", "dm", "dn", "xref", "yref", "zref", "lref", "biaicx"]
-SORTIES = ["cx", "cy", "cz", "cl", "cm", "cn", "ierr"]
-#: Colonne ajoutée par lire_dossier : le fichier (la campagne) de chaque ligne.
+#: Colonne ajoutée à la lecture : le fichier (la campagne) de chaque ligne.
 CAMPAGNE = "campagne"
+
+
+def colonnes_modele(modele: ModeleAero) -> tuple[list[str], list[str]]:
+    """(entrées, sorties) de ``calcul_aero_elementaire``, lues dans le module f2py.
+
+    Entrées : les arguments des phases d'init (xref … lref, biaicx), puis ceux
+    de AERCAL. Sorties : celles de AERCAL (cx … cn, ierr), sans les sondes.
+    """
+    return list(modele.colonnes_entree), list(modele.signature_calcul.noms_sorties)
 
 # -- le helper : en-têtes d'ailleurs → noms du modèle ------------------------------
 
@@ -66,10 +78,10 @@ def nom_type(entete: str) -> str:
     return ALIAS.get(nom, nom)
 
 
-def normaliser_colonnes(df: pd.DataFrame) -> pd.DataFrame:
-    """En-têtes ramenés aux noms du modèle ; refuse une colonne inconnue ou en double."""
+def normaliser_colonnes(df: pd.DataFrame, attendus: Iterable[str]) -> pd.DataFrame:
+    """En-têtes ramenés aux noms du modèle (``attendus``) ; refuse une colonne inconnue ou en double."""
     noms = {c: nom_type(c) for c in df.columns}
-    attendus = set(ENTREES) | set(SORTIES)
+    attendus = set(attendus)
     inconnues = [f"« {c} » → {n}" for c, n in noms.items() if n not in attendus]
     if inconnues:
         raise ErreurLecture(f"colonne(s) sans équivalent dans le modèle : {', '.join(inconnues)} (compléter ALIAS)")
@@ -82,6 +94,37 @@ def normaliser_colonnes(df: pd.DataFrame) -> pd.DataFrame:
         raise ErreurLecture(f"propulsion : valeurs {sorted(set(texte) - set(PROPULSION))} (attendu ON/OFF ou 0/1)")
     df["ipropu"] = texte.map(PROPULSION).astype("int64")
     return df
+
+
+def lire_reference(dossier: Path, entrees: list[str], sorties: list[str]) -> pd.DataFrame:
+    """Tous les ``*.csv`` de ``dossier`` (ordre alphabétique), normalisés et mis bout à bout.
+
+    Chaque fichier porte toutes les ``entrees`` et ``sorties`` (rien ne se
+    complète par défaut, arguments d'init compris), et aucune entrée vide.
+    ``CAMPAGNE`` en tête = le fichier de chaque ligne ; ``attrs["fichiers"]``
+    = ``{nom: sha256}``, repris dans le rapport.
+    """
+    if not dossier.is_dir():
+        raise ErreurLecture(f"dossier introuvable : {dossier}")
+    chemins = sorted(p for p in dossier.glob("*.csv") if p.is_file())
+    if not chemins:
+        raise ErreurLecture(f"aucun fichier *.csv dans {dossier}")
+    morceaux = []
+    for chemin in chemins:
+        df = normaliser_colonnes(lire_table(chemin), [*entrees, *sorties])
+        manquantes = [c for c in (*entrees, *sorties) if c not in df.columns]
+        if manquantes:
+            raise ErreurLecture(f"{chemin.name} : colonne(s) absente(s) : {', '.join(manquantes)} "
+                                "(arguments de calcul_aero_elementaire, init comprise)")
+        vides = [c for c in entrees if df[c].isna().any()]
+        if vides:
+            raise ErreurLecture(f"{chemin.name} : case(s) vide(s) en entrée : {', '.join(vides)}")
+        df = df[[*entrees, *sorties]]
+        df.insert(0, CAMPAGNE, chemin.name)
+        morceaux.append(df)
+    tout = pd.concat(morceaux, ignore_index=True)
+    tout.attrs["fichiers"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in chemins}
+    return tout
 
 
 # -- le test ------------------------------------------------------------------------
@@ -101,8 +144,9 @@ TOLERANCES = {"ierr": {"rtol": 0.0, "atol": 0.0, "justification": "code de retou
 def rejouer(modele: ModeleAero) -> Callable[[pd.DataFrame], pd.DataFrame]:
     """L'évaluateur : les entrées de la référence → les sorties du code d'ici, telles quelles."""
     def evaluer(reference: pd.DataFrame) -> pd.DataFrame:
-        sortie = modele.calcul_aero_elementaire(reference[ENTREES])
-        return pd.concat([reference[[CAMPAGNE]], sortie[[*ENTREES, *SORTIES]]], axis=1)
+        entrees, sorties = colonnes_modele(modele)
+        sortie = modele.calcul_aero_elementaire(reference[entrees])
+        return pd.concat([reference[[CAMPAGNE]], sortie[[*entrees, *sorties]]], axis=1)
 
     return evaluer
 
@@ -116,22 +160,23 @@ def main() -> int:
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer les figures")
     args = p.parse_args()
 
-    try:
-        reference = lire_dossier(args.reference, renommer=normaliser_colonnes, colonne_fichier=CAMPAGNE)
-    except ErreurLecture as erreur:
-        print(f"erreur : {erreur}", file=sys.stderr)
-        return 1
     modele = charger_modele(args.module, args.dossier)
     if modele is None:
+        return 1
+    entrees, sorties = colonnes_modele(modele)
+    try:
+        reference = lire_reference(args.reference, entrees, sorties)
+    except ErreurLecture as erreur:
+        print(f"erreur : {erreur}", file=sys.stderr)
         return 1
     scenario = "nominal"
     test = rejouer(modele)(reference)
     fichiers = {f"référence {nom}": f"sha256 {sha[:16]}…" for nom, sha in reference.attrs["fichiers"].items()}
     res = valider_integration(
         reference, test,
-        entrees=[CAMPAGNE, *ENTREES], sorties=SORTIES,
+        entrees=[CAMPAGNE, *entrees], sorties=sorties,
         rtol=RTOL, atol=ATOL, justification=JUSTIFICATION, tolerances=TOLERANCES,
-        identifiant="VAL-INT-04",
+        identifiant="VAL-INT-05",
         description="Le modèle construit ici redonne, cas par cas, les résultats obtenus dans un autre environnement.",
         metadonnees={**metadonnees(modele, scenario), **fichiers},
         sortie=args.sortie or ICI / "SORTIE" / scenario,

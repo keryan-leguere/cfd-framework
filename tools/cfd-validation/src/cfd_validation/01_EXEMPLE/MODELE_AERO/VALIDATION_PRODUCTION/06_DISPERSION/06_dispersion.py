@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Test des dispersions du modèle aéro (production) : les bonnes lois, et le modèle qui y répond.
+
+    cd ../../PYTHON && bash construire.sh     # une fois
+    cd ../VALIDATION_PRODUCTION/06_DISPERSION
+    python 06_dispersion.py                    # 500 tirages des lois de ModeleAero.DICT_LAW, 4 points de vol
+    python 06_dispersion.py --tirages 2000     # un plus gros lot
+    python 06_dispersion.py --graine 7         # un autre lot
+
+Version de production de ``VALIDATION/06_DISPERSION/06_dispersion.py`` : le
+code est toujours appelé tel quel, aucune option ne modifie ni le tirage ni
+ses sorties. Tout se règle dans ``../dispersion_modele.py`` ; les contrôles sont
+dans ``../controle_dispersion.py``. Nécessite cfd-dispersion (et cfd-plot pour
+les figures).
+
+Code de retour : 0 conforme, 2 non conforme, 1 erreur (module absent, option inconnue).
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ICI = Path(__file__).resolve().parent
+sys.path.insert(0, str(ICI.parent))  # VALIDATION_PRODUCTION/ : tables_modele, dispersion_modele, controle_dispersion
+
+import dispersion_modele as cfg  # noqa: E402
+from tables_modele import PYTHON, analyseur, charger_modele, metadonnees  # noqa: E402
+
+
+def main() -> int:
+    p = analyseur(__doc__.splitlines()[0])
+    p.add_argument("--tirages", type=int, default=cfg.N_TIRAGES, help=f"taille du lot (défaut {cfg.N_TIRAGES})")
+    p.add_argument("--graine", type=int, default=cfg.GRAINE, help=f"graine du lot (défaut {cfg.GRAINE})")
+    p.add_argument("--module", default="aerolib", help="module f2py à tester (défaut aerolib)")
+    p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
+    p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/nominal)")
+    p.add_argument("--sans-figures", action="store_true", help="ne pas tracer les figures")
+    p.add_argument("--jobs", type=int, default=1, help="processus pour les figures (défaut 1)")
+    args = p.parse_args()
+    if args.tirages < 20:
+        print("erreur : --tirages doit valoir au moins 20 (en deçà, rien ne se juge)", file=sys.stderr)
+        return 1
+    try:
+        import controle_dispersion
+    except ImportError as erreur:
+        print(f"{erreur}\n  → pip install -e tools/cfd-dispersion", file=sys.stderr)
+        return 1
+
+    modele = charger_modele(args.module, args.dossier)
+    if modele is None:
+        return 1
+    scenario = "nominal"
+    try:
+        conforme = controle_dispersion.executer(
+            modele,
+            sortie=args.sortie or ICI / "SORTIE" / scenario,
+            identifiant="VAL-DSP-06",
+            scenario=scenario,
+            metadonnees=metadonnees(modele, scenario),
+            n_tirages=args.tirages,
+            graine=args.graine,
+            figures=not args.sans_figures,
+            jobs=args.jobs,
+        )
+    except ValueError as erreur:
+        print(f"erreur : {erreur}", file=sys.stderr)
+        return 1
+    return 0 if conforme else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

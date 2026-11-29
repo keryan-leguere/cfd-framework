@@ -64,6 +64,17 @@ pas de sens pour α ∈ [−20°, 20°] (−22° ? −18° ?), ni pour une borne
 Les autres axes restent sur leurs nœuds : la seule chose qui sort de la grille
 est l'axe de la face, si bien qu'un échec se localise à une face.
 
+**Combinaisons** (`combinaisons={entrée: valeurs}`), comme au test de lecture
+(`03_LECTURE_TABLES.md` §5) : chaque point de chaque face est rejoué pour le
+produit des valeurs des entrées que la table ne pilote pas et qui ne sont pas
+fixées ; la combinaison 0 est celle des défauts. La saturation ou l'extrapolation
+d'une table ne doit dépendre d'aucune de ces entrées ; quand elle en dépend, le
+rapport la nomme (« Le comportement hors bornes dépend de dn »). Le CSV porte la
+colonne `combinaison`, le résumé les mêmes clés que la lecture (`combinaisons`,
+`combinaisons_ignorees`, `dependances`). Dans l'exemple, les valeurs viennent de
+`ModeleAero.COMBINAISONS` / `BORNES` (`--combinaisons [N] [VAR=N]`) : 30 791
+appels avec les combinaisons de la classe, 587 628 avec `--combinaisons 3`.
+
 ## 4. L'oracle et l'observé
 
 **Attendu.** L'interpolation multilinéaire de la table, avec la règle de bord
@@ -138,7 +149,7 @@ from cfd_validation import valider_bornes_tables
 
 res = valider_bornes_tables(
     tables, evaluer=modele.calcul_aero_elementaire, defauts=DEFAUTS,
-    ecart=0.10, ecarts=None, consigne_defaut="sature",
+    ecart=0.10, ecarts=None, consigne_defaut="sature", combinaisons=None,
     identifiant="VAL-TAB-02", metadonnees={...}, sortie="BORNES_TABLES",
 )
 res.conforme, res.motifs_non_conformite, res.tables[0].faces

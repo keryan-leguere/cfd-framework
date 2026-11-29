@@ -21,7 +21,17 @@ Les constantes du calcul sont données une fois, à l'initialisation :
 |----------------------|-------------------------------------------------|-------|
 | `BIAICX`             | biais additif sur `CX` (0 si `AERCFG` n'est jamais appelée) | – |
 
-Ni l'une ni l'autre n'a de code de retour. Puis, à chaque point :
+| Entrées de `AERDSP` | Sens (défaut : tirage neutre)                          | Unité |
+|---------------------|--------------------------------------------------------|-------|
+| `BCX, BCZ, BCM, BCN` | biais de CX, CZ, CM, CN lus dans les tables (0)        | –     |
+| `FCX, FCY, FCZ, FCL, FCM, FCN` | facteurs d'échelle des six coefficients lus (1) | – |
+| `FDCXP, FDCMG`      | facteurs de l'incrément propulsif et des gouvernes (1) | –     |
+
+Biais et facteurs sont **tirés hors du modèle** (cfd-dispersion) ; `AERDSP` les
+garde en `SAVE` et `AERCAL` applique `c' = B + F · c` à chaque valeur lue dans
+une table (CY, CL, ΔCX propulsion et ΔCm gouvernes : facteur seul).
+
+Aucune de ces phases n'a de code de retour. Puis, à chaque point :
 
 | Entrée de `AERCAL` | Sens                                     | Unité |
 |--------------|------------------------------------------|-------|
@@ -54,10 +64,10 @@ diamètre, pour les tables livrées).
 ```
 SOURCES/
 ├── aero_dim.inc     dimensions (PARAMETER), COMMON /AERTAB/ et /AERTB5/ des tables
-├── aero_probe.inc   COMMON /PROBE/ : les sondes de validation VALID_TAB_*
+├── aero_probe.inc   COMMON /PROBE/ et /PRBDSP/ : les sondes VALID_TAB_* et VALID_DSP_*
 ├── aero_tables.f    BLOCK DATA AERTBD : toutes les valeurs, en dur (généré)
 ├── aero_interp.f    CHERCH, INTE1D, INTE2D, INTE5D : recherche de maille, interpolation
-└── aero_modele.f    SUBROUTINE AERO, ENTRY AERINI, AERCFG, AERCAL ; fonction CROISS
+└── aero_modele.f    SUBROUTINE AERO, ENTRY AERINI, AERCFG, AERDSP, AERCAL ; fonction CROISS
 ```
 
 Graphe d'appel :
@@ -65,27 +75,31 @@ Graphe d'appel :
 ```
 AERINI ──► CROISS                       (contrôle des grilles)
 AERCFG                                  (biais sur CX, gardé en SAVE)
+AERDSP                                  (biais et facteurs des dispersions, gardés en SAVE)
 AERCAL ──► INTE2D ──► CHERCH            (6 coefficients, 2 tables chacun en x/y)
        ├─► INTE1D ──► CHERCH            (propulsion, si IPROPU = 1)
        └─► INTE5D ──► CHERCH ×5         (gouvernes, en angles polaires)
               tables lues dans COMMON /AERTAB/ et /AERTB5/, remplies par BLOCK DATA AERTBD
-              chaque valeur lue recopiée dans COMMON /PROBE/ (VALID_TAB_<TABLE>)
+              chaque valeur lue recopiée dans COMMON /PROBE/ (VALID_TAB_<TABLE>),
+              puis dispersée et recopiée dans COMMON /PRBDSP/ (VALID_DSP_<TABLE>)
 ```
 
 `aero_dim.inc` est la seule déclaration des tables : modèle et `BLOCK DATA`
 l'incluent tous deux, si bien que le `COMMON` ne peut pas diverger d'une unité
 à l'autre.
 
-## 3. Trois phases, un seul sous-programme
+## 3. Quatre phases, un seul sous-programme
 
 ```fortran
       CALL AERINI(XREF, YREF, ZREF, LREF)                  ! une fois
       CALL AERCFG(BIAICX)                                  ! une fois (facultatif)
+      CALL AERDSP(BCX, FCX, FCY, BCZ, FCZ, FCL,            ! par tirage (facultatif)
+     &            BCM, FCM, BCN, FCN, FDCXP, FDCMG)
       CALL AERCAL(MACH, ALPHA, BETA, XG, YG, ZG, IPROPU, DM, DN,   ! à chaque point
      &            CX, CY, CZ, CL, CM, CN, IERR)
 ```
 
-`AERINI`, `AERCFG` et `AERCAL` sont trois `ENTRY` de `SUBROUTINE AERO`. Ils partagent les
+`AERINI`, `AERCFG`, `AERDSP` et `AERCAL` sont quatre `ENTRY` de `SUBROUTINE AERO`. Ils partagent les
 variables locales de `AERO`, et ce qui est en `SAVE` survit d'un appel à
 l'autre : c'est ce qui lie les phases.
 
@@ -100,15 +114,20 @@ l'autre : c'est ce qui lie les phases.
 - **Configuration (`AERCFG`)** : garde le biais sur `CX` en `SAVE` (`SBIACX`,
   0 par `DATA` tant qu'elle n'est pas appelée). Indépendante de `AERINI` :
   une réinitialisation ne remet pas le biais à zéro. Pas de code de retour.
+- **Dispersions (`AERDSP`)** : garde en `SAVE` les biais et facteurs d'un
+  tirage fait hors du modèle (`SBCX` … `SFDCMG`). Leur `DATA` est le tirage
+  neutre (B = 0, F = 1) : tant qu'elle n'est pas appelée, rien n'est dispersé.
+  Indépendante des deux autres phases. Pas de code de retour.
 - **Calcul (`AERCAL`)** : refuse de calculer si `INIT` est faux (`IERR = 1`),
   ou si `IPROPU` n'est ni 0 ni 1 (`IERR = 3`) — les six sorties valent alors 0.
   Sinon, dans l'ordre :
-  1. interpolation des six coefficients au point de référence ;
-  2. ajout de l'incrément propulsif à `CX` si `IPROPU = 1` ;
+  1. interpolation des six coefficients au point de référence, chacun
+     dispersé juste après sa sonde : `c' = B + F · c` ;
+  2. ajout de l'incrément propulsif (dispersé : `F · ΔCX`) à `CX` si `IPROPU = 1` ;
   3. ajout du biais de configuration à `CX` (après les sondes : il ne change
      aucune lecture de table) ;
   4. angles polaires (alphaT, phiA) depuis (α, β), lecture de la table des
-     gouvernes et ajout de son incrément à `CM` ;
+     gouvernes et ajout de son incrément (dispersé : `F · ΔCm`) à `CM` ;
   5. transport des moments au CDG (§ 5).
 
   Chaque valeur lue dans une table est recopiée dans sa sonde (§ 8) **avant**
@@ -336,8 +355,9 @@ Cf2py intent(in) BIAICX
 Elles commencent par `C` : pour un compilateur Fortran ce sont des
 commentaires, le code reste compilable tel quel. f2py en tire une fonction
 Python par point d'entrée, `aerini(xref, yref, zref, lref)`, `aercfg(biaicx)` et
-`cx, cy, cz, cl, cm, cn, ierr = aercal(mach, …, dm, dn)`, et expose chaque
-`COMMON` comme un attribut : `aerolib.aertab`, `aerolib.aertb5`, `aerolib.probe`. La suite est dans
+`aerdsp(bcx, fcx, …, fdcmg)`, `cx, cy, cz, cl, cm, cn, ierr = aercal(mach, …, dm, dn)`,
+et expose chaque `COMMON` comme un attribut : `aerolib.aertab`, `aerolib.aertb5`,
+`aerolib.probe`, `aerolib.prbdsp`. La suite est dans
 `PYTHON/README.md`.
 
 Deux contraintes de f2py sur les sources : **ASCII pur** (un accent dans un
@@ -370,3 +390,18 @@ quand `IPROPU = 1`, et aucune quand `AERCAL` sort en erreur (`IERR` 1 ou 3).
 Le Fortran ne la remet pas à zéro ; c'est l'appelant qui le fait avant chaque
 appel (`ModeleF2py` la met à NaN), pour qu'une sonde non atteinte ne garde
 pas la valeur de l'appel précédent.
+
+**Sondes de dispersion.** `COMMON /PRBDSP/` tient la même valeur **après**
+dispersion, `VALID_DSP_<TABLE> = B + F · VALID_TAB_<TABLE>`, pour les huit
+valeurs dispersées (pas `DCZR` ni `DCXB`, qui ne le sont pas) :
+
+```fortran
+      VALID_TAB_CX = CX
+      CX = SBCX + SFCX * CX
+      VALID_DSP_CX = CX
+```
+
+C'est ce que lit le test 06 (`VALIDATION/06_DISPERSION/`) : à chaque appel,
+`VALID_DSP` doit valoir `B + F · VALID_TAB` au bit près, et les (B, F) qu'on en
+identifie doivent suivre les lois tirées. Le test 04 reconstruit les
+coefficients à partir des `VALID_DSP_*`.

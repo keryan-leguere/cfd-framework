@@ -98,10 +98,10 @@ warn_unused_configs = true
 # tests/test_modele_aero.py (mêmes tables, même lanceur, pas de falsification).
 exclude = ["01_EXEMPLE/MODELE_AERO/VALIDATION_PRODUCTION/"]
 
-# cfd-plot est un paquet frère de ce dépôt (voir report/figures.py), pas une
-# publication PyPI : il n'a pas de marqueur py.typed.
+# cfd-plot et cfd-dispersion sont des paquets frères de ce dépôt (voir report/figures.py,
+# l'exemple MODELE_AERO), pas des publications PyPI : ni eux ni OpenTURNS n'ont de py.typed.
 [[tool.mypy.overrides]]
-module = ["cfd_plot", "matplotlib", "matplotlib.*"]
+module = ["cfd_plot", "cfd_plot.*", "cfd_dispersion", "cfd_dispersion.*", "openturns", "matplotlib", "matplotlib.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

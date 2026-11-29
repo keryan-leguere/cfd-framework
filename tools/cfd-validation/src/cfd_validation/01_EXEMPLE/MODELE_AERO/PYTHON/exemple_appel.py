@@ -54,6 +54,13 @@ def main() -> None:
     biais = pd.concat([point] * 2, ignore_index=True).assign(biaicx=[0.0, 0.01])
     print(modele.calcul_aero_elementaire(biais)[["biaicx", "cx", "valid_tab_cx", "cm"]].to_string(index=False))
 
+    print("\n== tirage= (AERDSP) : biais et facteurs tirés hors du modèle, c' = B + F·c")
+    tirage = {"CX": {"Biais": 0.005, "FE": 1.05}, "CY": {"FE": 0.9}}  # le reste : neutre
+    disperse = modele.calcul_aero_elementaire(point, tirage=tirage)
+    print(disperse[["bcx", "fcx", "fcy", "valid_tab_cx", "valid_dsp_cx", "valid_tab_cy", "valid_dsp_cy", "cx", "cy"]]
+          .to_string(index=False))
+    print("  tirages aléatoires des lois ModeleAero.DICT_LAW : modele.tirer(n), voir exemple_dispersion.py")
+
 
 if __name__ == "__main__":
     main()

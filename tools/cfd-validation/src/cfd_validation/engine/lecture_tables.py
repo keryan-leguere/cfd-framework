@@ -20,7 +20,6 @@ atteinte (NaN) est ``NON_FINI`` : elle ne passe jamais pour une lecture juste.
 
 from __future__ import annotations
 
-import itertools
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -41,7 +40,12 @@ from cfd_validation.engine.environnement import (
     capturer_environnement,
     empreinte_table,
 )
-from cfd_validation.engine.injection import piloter
+from cfd_validation.engine.injection import (
+    Combinable,
+    piloter,
+    produit_combinaisons,
+    verifier_combinaisons,
+)
 
 __all__ = [
     "COLONNES_COMPARAISON",
@@ -76,7 +80,7 @@ def _nanmax(x: np.ndarray) -> float:
 
 
 @dataclass(frozen=True)
-class BilanTable:
+class BilanTable(Combinable):
     """Le résultat d'une table : une ligne de ``resultats`` par appel du code."""
 
     table: TableReference
@@ -146,50 +150,6 @@ class BilanTable:
     def echecs(self) -> pd.DataFrame:
         return self.resultats.loc[~self.resultats["conforme"]]
 
-    def decrire_combinaison(self, numero: int) -> str:
-        """``défauts`` (et ses valeurs combinées) pour la combinaison 0, ``beta=5, ipropu=1`` sinon."""
-        c = self.combinaisons[numero]
-        texte = ", ".join(f"{k}={v:g}" if isinstance(v, float) else f"{k}={v}" for k, v in c.items())
-        if numero == 0:
-            return f"défauts ({texte})" if texte else "défauts"
-        return texte
-
-    def echecs_par_combinaison(self) -> pd.Series:
-        """Nombre d'échecs par combinaison (combinaisons sans échec omises)."""
-        e = self.echecs()
-        return e.groupby("combinaison").size() if len(e) else pd.Series(dtype=np.int64)
-
-    @property
-    def entrees_combinees(self) -> tuple[str, ...]:
-        """Les entrées que les combinaisons font varier, dans l'ordre de déclaration."""
-        return tuple(dict.fromkeys(k for c in self.combinaisons for k in c))
-
-    def dependances(self) -> dict[str, dict[Any, tuple[int, int]]]:
-        """Entrées combinées dont dépend la lecture : ``{entrée: {valeur: (échecs, appels)}}``.
-
-        Le plan est un produit complet : une entrée sans effet a le **même** taux
-        d'échec pour chacune de ses valeurs. Une entrée dont le taux varie d'une
-        valeur à l'autre est celle dont la lecture dépend (sonde placée après
-        l'incrément propulsif : échecs pour ``ipropu = 1`` seulement).
-        """
-        if self.conforme or len(self.combinaisons) < 2:
-            return {}
-        # Sur le produit complet seulement : des défauts hors produit (xg = 1.2 contre
-        # {1.0, 1.4}) n'apparaîtraient qu'une fois et prendraient un taux propre sans
-        # rien dire de l'entrée.
-        r = self.resultats
-        produit = r[r["combinaison"] > 0] if self.defauts_hors_produit else r
-        echec = ~produit["conforme"].to_numpy()
-        liees: dict[str, dict[Any, tuple[int, int]]] = {}
-        for k in self.entrees_combinees:
-            valeurs = produit[k].to_numpy()
-            par_valeur = {v.item() if isinstance(v, np.generic) else v: (int(echec[valeurs == v].sum()), int((valeurs == v).sum()))
-                          for v in pd.unique(valeurs)}
-            taux = {round(e / n, 12) for e, n in par_valeur.values() if n}
-            if len(taux) > 1:
-                liees[k] = par_valeur
-        return liees
-
     def resume(self) -> dict[str, Any]:
         t = self.table
         return {
@@ -201,10 +161,7 @@ class BilanTable:
             "inversion": t.vers_entrees is not None,
             "entrees_pilotees": list(self.entrees_pilotees),
             "fixes": {k: _json(v) for k, v in t.fixes.items()},
-            "combinaisons": len(self.combinaisons),
-            "combinaisons_ignorees": list(self.combinaisons_ignorees),
-            "dependances": {k: {str(v): {"echecs": e, "appels": n} for v, (e, n) in d.items()}
-                            for k, d in self.dependances().items()},
+            **self.resume_combinaisons(),
             "tolerance": {
                 "rtol": self.tolerance.rtol,
                 "atol": self.tolerance.atol,
@@ -306,27 +263,6 @@ def _json(v: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _combinaisons(
-    table: TableReference, combinaisons: Mapping[str, tuple[Any, ...]], pilotees: Sequence[str], base: Mapping[str, Any]
-) -> tuple[list[dict[str, Any]], tuple[str, ...], bool]:
-    """``(liste, ignorées, défauts_hors_produit)`` ; la combinaison 0 est toujours celle des défauts.
-
-    Le produit des valeurs des entrées libres reste **complet** : si les défauts en
-    sont un élément, il devient la combinaison 0 ; sinon la combinaison 0 s'y
-    ajoute. Un produit amputé d'un élément ferait varier, sous l'attribution, le
-    taux d'échec d'une entrée sans effet.
-    """
-    libres = [k for k in combinaisons if k not in pilotees and k not in table.fixes]
-    ignorees = tuple(k for k in combinaisons if k not in libres)
-    if not libres:
-        return [{}], ignorees, False
-    produit = [dict(zip(libres, v)) for v in itertools.product(*(combinaisons[k] for k in libres))]
-    for i, c in enumerate(produit):
-        if all(base[k] == v for k, v in c.items()):
-            return [c, *produit[:i], *produit[i + 1:]], ignorees, False
-    return [{}, *produit], ignorees, True
-
-
 def _plan(
     table: TableReference, defauts: Mapping[str, Any], combinaisons: Mapping[str, tuple[Any, ...]]
 ) -> tuple[pd.DataFrame, pd.DataFrame, tuple[str, ...], list[dict[str, Any]], tuple[str, ...], bool]:
@@ -338,7 +274,7 @@ def _plan(
     pilote, pilotees = piloter(table, defauts, axes_df)
 
     base = {**defauts, **table.fixes}
-    liste, ignorees, hors_produit = _combinaisons(table, combinaisons, pilotees, base)
+    liste, ignorees, hors_produit = produit_combinaisons(table, combinaisons, pilotees, base)
     blocs_entrees, blocs_cles = [], []
     for numero, c in enumerate(liste):
         e = pd.DataFrame({k: (pilote[k] if k in pilote else np.full(n, c.get(k, base[k]))) for k in entrees_modele})
@@ -412,15 +348,7 @@ def _verifier(
         vus[cle] = t.nom
     if not defauts:
         raise ErreurTable("vecteur des défauts vide : il donne la valeur de chaque entrée du modèle")
-    propres: dict[str, tuple[Any, ...]] = {}
-    for k, v in combinaisons.items():
-        if k not in defauts:
-            raise ErreurTable(f"combinaisons : {k} n'est pas une entrée du vecteur de défauts")
-        valeurs = tuple(v) if not isinstance(v, (str, bytes)) and isinstance(v, Iterable) else (v,)
-        if not valeurs:
-            raise ErreurTable(f"combinaisons : aucune valeur pour {k}")
-        propres[k] = valeurs
-    return propres
+    return verifier_combinaisons(defauts, combinaisons)
 
 
 def relire_tables(

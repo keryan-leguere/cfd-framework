@@ -24,12 +24,21 @@ from rich.text import Text
 
 from cfd_validation.core.format import formater, pourcentage
 from cfd_validation.core.tolerance import ORIGINE_DEFAUT
+from cfd_validation.engine.injection import Combinable
 from cfd_validation.engine.lecture_tables import BilanTable, ResultatLectureTables
 from cfd_validation.report import theme
 from cfd_validation.report.console import _grille, _table, _titre, _valeur
 from cfd_validation.report.journal import sha256_fichier
 
-__all__ = ["LIGNES_MAX_TERMINAL", "ecrire_journal_rich", "ecrire_journal_tables", "rendre_lecture_tables"]
+__all__ = [
+    "LIGNES_MAX_TERMINAL",
+    "ajouter_combinaisons",
+    "dependances_combinaisons",
+    "ecrire_journal_rich",
+    "ecrire_journal_tables",
+    "lignes_ignorees",
+    "rendre_lecture_tables",
+]
 
 #: Points en échec listés par table au terminal (le journal les liste tous).
 LIGNES_MAX_TERMINAL = 15
@@ -74,10 +83,7 @@ def _identification(res: ResultatLectureTables) -> list[RenderableType]:
 def _specification(res: ResultatLectureTables, complet: bool) -> list[RenderableType]:
     g = _grille()
     g.add_row("Défauts", "  ".join(f"{k}={_v(v)}" for k, v in res.defauts.items()))
-    if res.combinaisons:
-        g.add_row("Combinaisons", "  ".join(f"{k} ∈ {{{', '.join(_v(x) for x in v)}}}" for k, v in res.combinaisons.items()))
-    else:
-        g.add_row("Combinaisons", Text("aucune : chaque nœud est appelé une fois, entrées libres aux défauts", style=theme.DISCRET))
+    ajouter_combinaisons(g, res.combinaisons, "chaque nœud")
     g.add_row("Critère", "|code − table| ≤ atol + rtol·|table| ; la table est l'oracle ; une sonde NaN est un échec")
     g.add_row("Ordre de lecture", "ordre mémoire Fortran (premier indice le plus rapide), celui des DATA")
 
@@ -104,11 +110,7 @@ def _specification(res: ResultatLectureTables, complet: bool) -> list[Renderable
             texte.append("  (critère par défaut)", style=theme.DISCRET)
         notes.add_row(f"({numero})", texte)
     blocs: list[RenderableType] = [g, Text(""), t, Text(""), notes]
-    ignorees = [(b.nom, b.combinaisons_ignorees) for b in res.tables if b.combinaisons_ignorees]
-    if ignorees and res.combinaisons:
-        blocs.append(Text(""))
-        for nom, noms in ignorees:
-            blocs.append(Text(f"{nom} : {', '.join(noms)} non combiné(s) (piloté par la table ou fixé)", style=theme.DISCRET))
+    blocs += lignes_ignorees(res.tables, res.combinaisons)
     if complet:
         for b in res.tables:
             if b.table.description:
@@ -134,7 +136,7 @@ def _echecs_table(b: BilanTable, lignes_max: int | None) -> list[RenderableType]
     e = b.echecs()
     blocs: list[RenderableType] = []
     if len(b.combinaisons) > 1:
-        blocs += _dependances(b, complet=lignes_max is None)
+        blocs += dependances_combinaisons(b, complet=lignes_max is None)
     montres = e if lignes_max is None else e.head(lignes_max)
     t = _table("Nœud", "Comb.", "Point (colonnes de la table)", "valeur_TAB", "valeur_CODE", "écart", "ULP", "Statut",
                droite=(0, 1, 3, 4, 5, 6), insecables=(0, 1, 7))
@@ -154,18 +156,37 @@ def _echecs_table(b: BilanTable, lignes_max: int | None) -> list[RenderableType]
 COMBINAISONS_CITEES = 12
 
 
-def _dependances(b: BilanTable, *, complet: bool) -> list[RenderableType]:
-    """La lecture dépend-elle d'une entrée combinée ? Laquelle, et pour quelles valeurs."""
+def ajouter_combinaisons(g: Table, combinaisons: Any, quoi: str) -> None:
+    """La ligne « Combinaisons » de la spécification, commune aux trois tests de table."""
+    if combinaisons:
+        g.add_row("Combinaisons", "  ".join(f"{k} ∈ {{{', '.join(_v(x) for x in v)}}}" for k, v in combinaisons.items()))
+    else:
+        g.add_row("Combinaisons", Text(f"aucune : {quoi} est appelé une fois, entrées libres aux défauts",
+                                       style=theme.DISCRET))
+
+
+def lignes_ignorees(tables: Sequence[Any], combinaisons: Any) -> list[RenderableType]:
+    """Les entrées combinées qu'une table pilote ou fixe : non combinées pour elle, et dit."""
+    ignorees = [(b.nom, b.combinaisons_ignorees) for b in tables if b.combinaisons_ignorees]
+    if not (ignorees and combinaisons):
+        return []
+    return [Text(""), *(Text(f"{nom} : {', '.join(noms)} non combiné(s) (piloté par la table ou fixé)",
+                             style=theme.DISCRET) for nom, noms in ignorees)]
+
+
+def dependances_combinaisons(b: Combinable, *, complet: bool, sujet: str = "La lecture",
+                             faute: str = "lecture fausse") -> list[RenderableType]:
+    """Le résultat dépend-il d'une entrée combinée ? Laquelle, et pour quelles valeurs."""
     blocs: list[RenderableType] = []
     liees = b.dependances()
     par_comb = b.echecs_par_combinaison()
     if not liees:
         texte = "échecs dès les défauts, au même taux pour chaque valeur de " + ", ".join(b.entrees_combinees)
         blocs.append(Text.assemble(("Combinaisons : ", theme.DISCRET), (texte, theme.ATTENTION),
-                                   (" — lecture fausse, pas dépendance à une autre entrée", theme.DISCRET)))
+                                   (f" — {faute}, pas dépendance à une autre entrée", theme.DISCRET)))
     for k, par_valeur in liees.items():
         detail = "  ".join(f"{k}={_v(v)} : {e}/{n}" for v, (e, n) in par_valeur.items())
-        blocs.append(Text.assemble(("La lecture dépend de ", theme.ERREUR), (k, theme.ERREUR),
+        blocs.append(Text.assemble((f"{sujet} dépend de ", theme.ERREUR), (k, theme.ERREUR),
                                    (" (échecs par valeur)  ", theme.DISCRET), detail))
     if complet and len(par_comb):
         cites = list(zip(par_comb.index.tolist(), par_comb.tolist()))

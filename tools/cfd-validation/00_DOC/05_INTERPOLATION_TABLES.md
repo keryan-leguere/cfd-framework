@@ -41,6 +41,14 @@ pas. Au centre, il lui manque `t·u·(V₁₁ − V₁₀ − V₀₁ + V₀₀)
 `fractions=` change les positions dans la maille ; `centres=False` retire le
 groupe des centres.
 
+**Combinaisons** (`combinaisons={entrée: valeurs}`), comme au test de lecture
+(`03_LECTURE_TABLES.md` §5) : chaque point est rejoué pour le produit des
+valeurs des entrées que la table ne pilote pas ; la combinaison 0 est celle des
+défauts, et le rapport nomme l'entrée dont dépend un échec (« L'interpolation
+dépend de dn »). Les polaires, qualitatives, restent aux défauts. Dans
+l'exemple (`--combinaisons [N] [VAR=N]`, valeurs dans `ModeleAero`) : 289 514
+appels avec les combinaisons de la classe.
+
 Chaque ligne du CSV porte la **maille** de son point, en indices de base 1
 comme le Fortran : `3-4` (entre les nœuds 3 et 4 de l'axe), et pour les centres
 une maille par axe, `2-3 4-5`. Le rapport donne les mailles en échec : une
@@ -114,6 +122,25 @@ couleur par valeur, le trait pour le code, les points pour la table. C'est la
 figure qu'on lit en premier ; les figures par condition servent à regarder de
 près.
 
+**Côte à côte.** Avec `cote_a_cote=True` (défaut), le `fold` « subplot » ajoute
+la même famille sur une planche : une case par valeur de l'axe de condition,
+échelles communes, trois colonnes au plus et neuf cases par planche au-delà
+desquelles la planche est numérotée — `COTE_A_COTE/CM_vs_alpha_by_MACH.svg`.
+Titre de la planche en gras, conditions de chaque case en gris au-dessus d'elle.
+On y compare des formes sans que les courbes se masquent les unes les autres.
+
+**Étiquettes sur les courbes.** Chaque courbe du code porte son nom sur
+elle-même, dans sa couleur et le long de sa pente : « Code » sur les figures
+par condition et côte à côte, la valeur de la condition (« Mach = 0.95 ») sur
+la figure superposée. Elles se lisent sans la légende, imprimées en noir et
+blanc ou par un lecteur qui confond les couleurs ; la légende reste. Placement
+(`_etiqueter`) : entre les bornes (jamais dans une zone grisée), au milieu d'une
+maille plutôt que sur un nœud — un point plus proche que la demi-longueur du
+texte serait masqué —, loin des autres courbes et des étiquettes déjà posées,
+étalées le long de l'axe. L'angle est donné en coordonnées de données
+(`transform_rotates_text`), il reste juste si la mise en page redimensionne les
+axes.
+
 **Quelles polaires.** Par défaut, toutes : chaque axe en abscisse, chaque
 combinaison de nœuds des autres axes. C'est raisonnable en 2D (7 × 7 : 14
 courbes, 16 figures) et déraisonnable en 5D (5⁵ : 3 125 courbes). Au-delà de
@@ -145,7 +172,7 @@ polaires seules, sans test.
 | `interpolation_tables.log` | Le rapport complet : identification, spécification (points, attendu, observé, tolérances justifiées), résultats par groupe, tous les points en échec avec leur maille, les polaires tracées, verdict, SHA-256 de toutes les pièces (polaires comprises). |
 | `resume.json` | Le même, en types JSON, plus `polaires[]`. Les clés `tables[].nom / appels / echecs / conforme` sont celles que lit le récapitulatif de `VALIDATION/`. |
 | `RESULTATS/<NOM>.csv` | Un appel par ligne : `groupe`, `point`, `maille`, `fraction`, colonnes de la table, entrées injectées, `valeur_ATTENDUE`, `valeur_CODE`, `ecart`, `ulp`, `marge`, `statut`, `conforme`. |
-| `POLAIRES/<NOM>/POLAIRE_<AXE>/…` | Les polaires, une par condition, et `SUPERPOSITION/`. SVG, profil « paper ». |
+| `POLAIRES/<NOM>/POLAIRE_<AXE>/…` | Les polaires, une par condition, `SUPERPOSITION/` et `COTE_A_COTE/`. SVG, profil « paper ». |
 
 Au terminal, les polaires se résument en une ligne (« 121 figures ») ; le
 journal les liste toutes.
@@ -179,8 +206,8 @@ from cfd_validation import Polaires, valider_interpolation_tables
 
 res = valider_interpolation_tables(
     tables, evaluer=modele.calcul_aero_elementaire, defauts=DEFAUTS,
-    fractions=(0.25, 0.5, 0.75), centres=True,
-    polaires={"DCMG": Polaires(...)}, libelles=LIBELLES, superposer=True, n_jobs=4,
+    fractions=(0.25, 0.5, 0.75), centres=True, combinaisons=None,
+    polaires={"DCMG": Polaires(...)}, libelles=LIBELLES, superposer=True, cote_a_cote=True, n_jobs=4,
     identifiant="VAL-TAB-03", metadonnees={...}, sortie="INTERPOLATION_TABLES",
 )
 res.conforme, res.motifs_non_conformite, res.tables[0].groupes

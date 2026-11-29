@@ -6,7 +6,7 @@
 # « build is not a directory » / « build n'existe pas » : la première ligne n'a pas
 # été lancée (ou l'a été depuis un autre dossier). bash cmake.sh <cible> fait les deux :
 # configure build/ s'il manque, puis construit la cible, depuis n'importe où.
-#   cmake --build build -t validation        # les quatre tests, puis VALIDATION/SORTIE/RECAP.txt
+#   cmake --build build -t validation        # les six tests, puis VALIDATION/SORTIE/RECAP.txt
 #   cmake --build build -t validation_production   # idem, copie sans option de falsification
 #   cmake --build build -t nettoyer          # efface les sorties (SORTIE/, __pycache__/)
 #   cmake --build build -t aide              # toutes les cibles et les réglages
@@ -42,7 +42,6 @@ endif()
 set(RACINE "${CMAKE_CURRENT_SOURCE_DIR}")
 set(DOSSIER_PYTHON "${RACINE}/PYTHON")
 set(DOSSIER_VALIDATION "${RACINE}/VALIDATION")
-set(SORTIE "${DOSSIER_VALIDATION}/SORTIE")
 
 # -- réglages --------------------------------------------------------------------
 if(DEFINED ENV{CFD_VALIDATION_PYTHON})
@@ -142,6 +141,12 @@ add_custom_target(exemple
     DEPENDS modele
     COMMENT "Un point et un DataFrame de 180 cas (PYTHON/exemple_appel.py)"
     USES_TERMINAL VERBATIM)
+add_custom_target(exemple_dispersion
+    COMMAND "${PYTHON}" exemple_dispersion.py
+    WORKING_DIRECTORY "${DOSSIER_PYTHON}"
+    DEPENDS modele
+    COMMENT "Tirages hors du modèle, polaires dispersées par batch_plot (PYTHON/exemple_dispersion.py)"
+    USES_TERMINAL VERBATIM)
 
 add_custom_target(pdv
     COMMAND "${PYTHON}" calcul_yaml.py "${PDV_YAML}" --module "${MODELE_NOM}"
@@ -150,19 +155,25 @@ add_custom_target(pdv
     COMMENT "Points de vol de ${PDV_YAML} -> CSV (PYTHON/calcul_yaml.py)"
     USES_TERMINAL VERBATIM)
 
+add_custom_target(domaines
+    COMMAND "${PYTHON}" "${RACINE}/OUTILS/domaines_validite.py" --module "${MODELE_NOM}"
+    DEPENDS modele
+    COMMENT "Domaines de validité des tables dans les arguments du calcul -> SORTIE/DOMAINES/"
+    USES_TERMINAL VERBATIM)
+
 # -- valider -----------------------------------------------------------------------
 add_custom_target(validation
     COMMAND ${CMAKE_COMMAND} -E env "CFD_VALIDATION_PYTHON=${PYTHON}"
             bash "${DOSSIER_VALIDATION}/RUN_VALIDATION.sh" --module "${MODELE_NOM}" ${_options}
     DEPENDS modele
-    COMMENT "Les quatre tests, puis VALIDATION/SORTIE/RECAP.txt"
+    COMMENT "Les six tests, puis VALIDATION/SORTIE/RECAP.txt"
     USES_TERMINAL VERBATIM)
 # La copie de production : mêmes tests, aucune option pour en fausser un.
 add_custom_target(validation_production
     COMMAND ${CMAKE_COMMAND} -E env "CFD_VALIDATION_PYTHON=${PYTHON}"
             bash "${RACINE}/VALIDATION_PRODUCTION/RUN_VALIDATION.sh" --module "${MODELE_NOM}" ${_options}
     DEPENDS modele
-    COMMENT "Les quatre tests (copie de production), puis VALIDATION_PRODUCTION/SORTIE/RECAP.txt"
+    COMMENT "Les six tests (copie de production), puis VALIDATION_PRODUCTION/SORTIE/RECAP.txt"
     USES_TERMINAL VERBATIM)
 
 # Un test seul : cible, répertoire, script, options propres.
@@ -170,22 +181,25 @@ add_custom_target(validation_production
 enable_testing()
 add_test(NAME modele COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --target modele)
 set_tests_properties(modele PROPERTIES FIXTURES_SETUP module)
+# Lancé dans le répertoire du test, comme à la main : pièces dans <TEST>/SORTIE/<scénario>/.
 function(test_validation cible repertoire script)
-    set(commande "${PYTHON}" "${DOSSIER_VALIDATION}/${repertoire}/${script}"
-        --module "${MODELE_NOM}" --sortie "${SORTIE}/${repertoire}" ${ARGN} ${_options})
+    set(commande "${PYTHON}" "${script}" --module "${MODELE_NOM}" ${ARGN} ${_options})
     add_custom_target(${cible}
         COMMAND ${commande}
+        WORKING_DIRECTORY "${DOSSIER_VALIDATION}/${repertoire}"
         DEPENDS modele
-        COMMENT "${repertoire} -> VALIDATION/SORTIE/${repertoire}/"
+        COMMENT "${repertoire} -> VALIDATION/${repertoire}/SORTIE/"
         USES_TERMINAL VERBATIM)
     # ctest : code 0 = conforme ; 2 = non conforme, donc échec du test
-    add_test(NAME ${repertoire} COMMAND ${commande})
+    add_test(NAME ${repertoire} COMMAND ${commande} WORKING_DIRECTORY "${DOSSIER_VALIDATION}/${repertoire}")
     set_tests_properties(${repertoire} PROPERTIES LABELS validation FIXTURES_REQUIRED module)
 endfunction()
 test_validation(lecture 01_LECTURE_TABLES 01_lecture_tables.py --combinaisons)
-test_validation(bornes 02_BORNES_TABLES 02_bornes_tables.py)
-test_validation(interpolation 03_INTERPOLATION_TABLES 03_interpolation_tables.py --jobs "${VALIDATION_JOBS}")
-test_validation(integration 04_INTEGRATION 04_integration.py)
+test_validation(bornes 02_BORNES_TABLES 02_bornes_tables.py --combinaisons)
+test_validation(interpolation 03_INTERPOLATION_TABLES 03_interpolation_tables.py --combinaisons --jobs "${VALIDATION_JOBS}")
+test_validation(formules 04_FORMULES 04_formules.py)
+test_validation(integration 05_INTEGRATION 05_integration.py)
+test_validation(dispersion 06_DISPERSION 06_dispersion.py --jobs "${VALIDATION_JOBS}")
 
 # -- tables du BLOCK DATA ------------------------------------------------------------
 add_custom_target(verifier_tables
@@ -213,19 +227,23 @@ set(_aide
     "Cibles (cmake --build ${CMAKE_BINARY_DIR} -t <cible>) :"
     "  modele           construit PYTHON/${MODELE_NOM}${EXT_SUFFIX} et PYTHON/${MODELE_NOM}.compilation.log"
     "  exemple          lance PYTHON/exemple_appel.py"
+    "  exemple_dispersion  lance PYTHON/exemple_dispersion.py (tirages, polaires en faisceau)"
     "  pdv              points de vol d'un YAML -> CSV (PDV_YAML, défaut PYTHON/exemple_pdv.yaml)"
-    "  validation       les quatre tests puis VALIDATION/SORTIE/RECAP.txt"
+    "  domaines         domaines de validité des tables (remplissage, plans) -> SORTIE/DOMAINES/"
+    "  validation       les six tests puis VALIDATION/SORTIE/RECAP.txt"
     "  validation_production  idem avec VALIDATION_PRODUCTION/ (sans option --defaut)"
     "  lecture          test 1 seul : lecture des tables (--combinaisons)"
     "  bornes           test 2 seul : au-delà des bornes"
     "  interpolation    test 3 seul : entre les nœuds, et les polaires"
-    "  integration      test 4 seul : REFERENCE/*.csv d'un autre environnement contre ce code"
+    "  formules         test 4 seul : reconstruction, transport des moments, symétries"
+    "  integration      test 5 seul : REFERENCE/*.csv d'un autre environnement contre ce code"
+    "  dispersion       test 6 seul : lois des dispersions, réponse du modèle (cfd-dispersion)"
     "  verifier_tables  SOURCES/aero_tables.f à jour ?"
     "  tables           régénère SOURCES/aero_tables.f"
     "  nettoyer         efface SORTIE/ et __pycache__/"
     "  nettoyer_tout    idem, et les modules PYTHON/*.so"
     "  clean            efface le module ${MODELE_NOM} et son journal"
-    "ctest --test-dir ${CMAKE_BINARY_DIR} : construit, puis les quatre tests et le contrôle des tables"
+    "ctest --test-dir ${CMAKE_BINARY_DIR} : construit, puis les six tests et le contrôle des tables"
     ""
     "Réglages (cmake -B ${CMAKE_BINARY_DIR} -D<NOM>=<valeur>) :"
     "  PYTHON=${PYTHON}"

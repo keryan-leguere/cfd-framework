@@ -149,6 +149,33 @@ dans une copie compilée à part.
 Coût : le produit des valeurs, multiplié par le nombre de nœuds. Le rapport
 l'annonce (« Comb. », « Appels »).
 
+**Les valeurs viennent de la classe du modèle.** Dans l'exemple, rien n'est
+déclaré dans le script de test : `ModeleAero.BORNES` donne le domaine
+`(min, max)` de chaque argument, des bornes entières désignant un argument
+entier, et `ModeleAero.COMBINAISONS` les valeurs combinées par défaut, en
+nombre libre par argument. Les deux sont vérifiées à la construction du modèle
+(argument inconnu, min > max, défaut ou valeur hors bornes, réel pour un
+entier). L'option de `01_lecture_tables.py` les lit :
+
+| Appel | Valeurs combinées |
+|-------|-------------------|
+| `--combinaisons` | `COMBINAISONS` de la classe |
+| `--combinaisons 3` | chaque argument de `BORNES` en 3 valeurs régulières, bornes comprises : alpha dans [−20, 20] donne −20, 0, 20 ; `ipropu` dans (0, 1) donne 0, 1 |
+| `--combinaisons alpha=5 dm=0` | `COMBINAISONS`, alpha en 5 valeurs, sans dm |
+| `--combinaisons 3 ipropu=0` | tout en 3 valeurs, sauf ipropu, retiré |
+
+Le dossier de sortie suit le choix (`SORTIE/combinaisons_3_alpha5`), et l'en-tête
+du rapport liste les valeurs. Une spécification mal écrite sort en 1, jamais en
+2 (« non conforme »). Avec `--combinaisons 3` sur l'exemple : 827 037 appels,
+CX rejouée pour 3⁶ × 2 = 1 458 combinaisons, conforme, 51 s.
+
+Un niveau impair garde le défaut dans le produit, ce qui permet l'attribution.
+Exemple : la sonde de CN est posée après l'effet de la gouverne de direction,
+`CN + 0,1·DN`. Défauts (`dn = 0`) et `COMBINAISONS` (sans dn) ne voient rien ;
+`--combinaisons dn=3` trouve la faute, sur CN seule, et l'attribue à dn. Avec
+`dn=2` (−20, 20), tout échoue de la même façon : la faute est trouvée, mais le
+rapport conclut « lecture fausse » au lieu de l'attribuer à dn.
+
 ## 6. Critère
 
 `|code − table| ≤ atol + rtol·|table|`, la table étant l'oracle. Par défaut,
@@ -165,7 +192,7 @@ d'intégration (`core/ecarts.py`).
 | `lecture_tables.log` | Le rapport complet, écrit en dernier, avec le SHA-256 de chaque autre pièce. Identification (versions, empreinte du contenu de chaque table), spécification, résultats, **tous** les points en échec, verdict. |
 | `resume.json` | Le même, en types JSON. |
 | `TABLES/<NOM>.csv` | La table de référence à plat : colonnes des axes, `valeur`, en ordre de lecture. |
-| `RESULTATS/<NOM>.csv` | Un appel par ligne : `noeud`, `combinaison`, colonnes de la table, entrées injectées, `valeur_TAB`, `valeur_CODE`, `ecart`, `ulp`, `marge`, `statut`, `conforme`. 17 chiffres significatifs : relu exactement. |
+| `RESULTATS/<NOM>.csv` | Un appel par ligne : `noeud`, `combinaison`, colonnes de la table, entrées injectées, `valeur_TAB`, `valeur_CODE`, `ecart`, `ulp`, `marge`, `statut`, `conforme`. Chaque réel au plus court qui redonne le même double (`0.3`, pas `0.29999999999999999` — le même nombre) : lisible et relu au bit près. |
 | `FIGURES/synthese_tables*.svg` | Un panneau par table, six par page. SVG seul par défaut (`formats=("png", "pdf")` pour d'autres). |
 
 Les coordonnées d'un point en échec tiennent dans **une** colonne

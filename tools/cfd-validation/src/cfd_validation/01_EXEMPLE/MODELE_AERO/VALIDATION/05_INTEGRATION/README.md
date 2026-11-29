@@ -1,12 +1,12 @@
-# 04 — Test d'intégration
+# 05 — Test d'intégration
 
 Le code construit ici redonne-t-il, cas par cas, les résultats obtenus dans un
 **autre environnement** (autre machine, autre compilateur, ancienne chaîne de
 calcul) ?
 
 ```
-04_INTEGRATION/
-├── 04_integration.py       le test
+05_INTEGRATION/
+├── 05_integration.py       le test
 ├── generer_reference.py    fabrique REFERENCE/ pour l'exemple (démonstration seulement)
 └── REFERENCE/              les CSV de l'autre environnement, un par campagne
     ├── campagne_A_incidence.csv    459 lignes, en-têtes « Alpha (deg) »
@@ -15,28 +15,35 @@ calcul) ?
 ```
 
 ```bash
-python 04_integration.py               # conforme : quelques ULP d'écart, dans la tolérance
-python 04_integration.py --defaut      # Cm décalé de 1e-9 à |DM| = 20° : NON CONFORME, attribué à dm
-python 04_integration.py --reference /ailleurs/CSV
+python 05_integration.py               # conforme : quelques ULP d'écart, dans la tolérance
+python 05_integration.py --defaut      # Cm décalé de 1e-9 à |DM| = 20° : NON CONFORME, attribué à dm
+python 05_integration.py --reference /ailleurs/CSV
 ```
 
 ## Ce que fait le script
 
-1. **Lecture** — `cfd_validation.lire_dossier(REFERENCE, renommer=normaliser_colonnes,
-   colonne_fichier="campagne")` : tous les CSV du dossier, relus au bit près,
-   chacun passé au helper de renommage, puis mis bout à bout. Les fichiers
-   doivent avoir les mêmes colonnes une fois renommés, sinon la lecture est
-   refusée en nommant le fichier et les colonnes en cause. La colonne
-   `campagne` garde le fichier d'origine de chaque ligne.
-2. **Le helper** — `normaliser_colonnes` est le seul morceau propre à ces
+1. **Colonnes** — aucune n'est écrite dans le script : `colonnes_modele`
+   les lit dans le module f2py, ce sont celles de `calcul_aero_elementaire`.
+   Entrées : les arguments des phases d'init (`xref`, `yref`, `zref`, `lref`,
+   `biaicx`) puis ceux de AERCAL ; sorties : celles de AERCAL (`cx` … `cn`,
+   `ierr`), sans les sondes. Les arguments d'init sont **impératifs** : une
+   référence dit à quel point d'init elle a été obtenue, le test ne lui prête
+   jamais un `DEFAUTS` de la classe.
+2. **Lecture** — `lire_reference(REFERENCE, entrees, sorties)` : tous les CSV
+   du dossier, relus au bit près (`cfd_validation.lire_table`), chacun passé
+   au helper de renommage, puis mis bout à bout. Un fichier auquel il manque
+   une colonne, ou qui a une case vide en entrée, est refusé (code 1) en
+   nommant le fichier et la colonne. La colonne `campagne` garde le fichier
+   d'origine de chaque ligne.
+3. **Le helper** — `normaliser_colonnes` est le seul morceau propre à ces
    fichiers. `nom_type` retire l'unité entre `()` ou `[]`, passe en
    minuscules, remplace les espaces par `_`, puis applique `ALIAS`
    (`propulsion → ipropu`, `biais_cx → biaicx`, `delta_m → dm`…). La
    propulsion `ON`/`OFF` devient 1/0. Une colonne sans équivalent dans le
    modèle est refusée : on complète `ALIAS`, on ne l'ignore pas en silence.
-3. **Rejeu** — les entrées de la référence passent dans
+4. **Rejeu** — les entrées de la référence passent dans
    `ModeleAero.calcul_aero_elementaire`, le code d'ici.
-4. **Comparaison** — `valider_integration` : lignes appariées sur leurs
+5. **Comparaison** — `valider_integration` : lignes appariées sur leurs
    entrées, `campagne` comprise (un échec se rattache donc aussi à son fichier) ;
    CX … Cn à `|Δ| ≤ 1e-14 + 1e-12·|réf|` (justifié dans le script, à partir
    des écarts mesurés entre les deux compilations), IERR à l'identique. Les

@@ -27,7 +27,10 @@ from cfd_validation.report.lecture_tables import (
     LIGNES_MAX_TERMINAL,
     _point,
     _v,
+    ajouter_combinaisons,
+    dependances_combinaisons,
     ecrire_journal_rich,
+    lignes_ignorees,
 )
 
 __all__ = ["ecrire_journal_bornes", "rendre_bornes_tables"]
@@ -71,6 +74,7 @@ def _specification(res: ResultatBornesTables, complet: bool) -> list[RenderableT
         distance += " ; " + ", ".join(f"{k} : {v * 100:g} %" for k, v in res.ecarts.items())
     g.add_row("Distance", distance)
     g.add_row("Points", "une face par axe et par côté : cet axe hors bornes, les autres sur tous leurs nœuds")
+    ajouter_combinaisons(g, res.combinaisons, "chaque point")
     g.add_row("Consignes", "sature (valeur au bord), extrapole (dernière maille prolongée), "
                            "inatteignable (aucune entrée n'y mène : non testé)")
     g.add_row("Défaut", Text.assemble(f"{res.consigne_defaut} ", ("(*)", theme.ATTENTION),
@@ -104,7 +108,8 @@ def _specification(res: ResultatBornesTables, complet: bool) -> list[RenderableT
         if origine == ORIGINE_DEFAUT:
             texte.append("  (tolérance par défaut)", style=theme.DISCRET)
         notes.add_row(f"({numero})", texte)
-    blocs: list[RenderableType] = [g, Text(""), t, Text(""), tol_table, Text(""), notes]
+    blocs: list[RenderableType] = [g, Text(""), t, Text(""), tol_table, Text(""), notes,
+                                   *lignes_ignorees(res.tables, res.combinaisons)]
     if complet:
         for b in res.tables:
             if b.table.description:
@@ -134,13 +139,19 @@ def _resultats(res: ResultatBornesTables) -> list[RenderableType]:
 def _echecs_table(b: BilanBornes, lignes_max: int | None) -> list[RenderableType]:
     e = b.echecs()
     montres = e if lignes_max is None else e.head(lignes_max)
-    t = _table("Face", "Point (colonnes de la table)", "attendu", "code", "écart", "ULP", "Statut",
-               droite=(2, 3, 4, 5), insecables=(0, 6))
+    combine = len(b.combinaisons) > 1
+    t = _table("Face", *(["Comb."] if combine else []), "Point (colonnes de la table)", "attendu", "code", "écart",
+               "ULP", "Statut", droite=tuple(i + combine for i in (2, 3, 4, 5)) + ((1,) if combine else ()),
+               insecables=(0, 6 + combine))
     for _, ligne in montres.iterrows():
-        t.add_row(str(ligne["face"]), _point(ligne, b.table.noms_axes), _valeur(ligne["valeur_ATTENDUE"], 8),
+        t.add_row(str(ligne["face"]), *([str(int(ligne["combinaison"]))] if combine else []),
+                  _point(ligne, b.table.noms_axes), _valeur(ligne["valeur_ATTENDUE"], 8),
                   _valeur(ligne["valeur_CODE"], 8), formater(ligne["ecart"]), formater(ligne["ulp"]),
                   Text(str(ligne["statut"]).lower().replace("_", " "), style=theme.ERREUR))
     blocs: list[RenderableType] = []
+    if combine:
+        blocs += dependances_combinaisons(b, complet=lignes_max is None, sujet="Le comportement hors bornes",
+                                          faute="consigne non tenue")
     for f in b.faces:
         if not f.conforme:
             blocs.append(Text.assemble((f"{f.face.nom} : ", theme.ERREUR), f"attendu {f.face.consigne}, observé ",

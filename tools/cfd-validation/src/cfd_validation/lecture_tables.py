@@ -34,6 +34,7 @@ from typing import Any
 
 from rich.console import Console
 
+from cfd_validation.data.lecture import ecrire_csv
 from cfd_validation.data.tables import TableReference
 from cfd_validation.engine.lecture_tables import (
     IDENTIFIANT_DEFAUT,
@@ -122,7 +123,7 @@ def valider_lecture_tables(
         for b in res.tables:
             chemin = dossier / sous / f"{_fichier(b.nom)}.csv"
             df = b.table.table_plate() if quoi == "table" else b.resultats
-            df.to_csv(chemin, index=False, float_format="%.17g")
+            ecrire_csv(df, chemin)
             pieces.append(chemin)
     if figures:
         try:

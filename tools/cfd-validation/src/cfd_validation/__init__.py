@@ -35,6 +35,14 @@ d'un coup d'œil ::
 
     from cfd_validation import valider_interpolation_tables
     res = valider_interpolation_tables(tables, evaluer=modele.calcul_aero_elementaire, defauts={...})
+
+Cinquième contrôle : le **test des formules**. Le code calcule-t-il ce que dit sa
+spécification — reconstruction des coefficients, transport des moments — et
+respecte-t-il ses symétries ? ::
+
+    from cfd_validation import Formule, Symetrie, tirer_points, valider_formules
+    res = valider_formules(formules, evaluer=modele.calcul_aero_elementaire,
+                           points=pd.DataFrame(tirer_points(bornes, 2000)), symetries=[...])
 """
 
 from __future__ import annotations
@@ -53,12 +61,16 @@ from cfd_validation.data.tables import ErreurTable, TableReference
 from cfd_validation.engine.bornes_tables import BilanBornes, ResultatBornesTables, verifier_bornes
 from cfd_validation.engine.lecture_tables import BilanTable, ResultatLectureTables, relire_tables
 from cfd_validation.data.polaires import Polaires
-from cfd_validation.data.lecture import ErreurLecture, lire_dossier, lire_table
+from cfd_validation.data.lecture import ErreurLecture, lire_table
 from cfd_validation.engine.interpolation_tables import (
     BilanInterpolation,
     ResultatInterpolationTables,
     verifier_interpolation,
 )
+from cfd_validation.core.tirage import tirer_points
+from cfd_validation.data.formules import ErreurFormule, Formule, Symetrie
+from cfd_validation.engine.formules import BilanControle, ResultatFormules, verifier_formules
+from cfd_validation.formules import valider_formules
 from cfd_validation.integration import valider_integration
 from cfd_validation.interpolation_tables import valider_interpolation_tables
 from cfd_validation.lecture_tables import valider_lecture_tables
@@ -67,29 +79,36 @@ from cfd_validation.polaires import tracer_polaires_tables
 __all__ = [
     "__version__",
     "BilanBornes",
+    "BilanControle",
     "BilanInterpolation",
     "BilanTable",
+    "ErreurFormule",
     "ErreurLecture",
     "ErreurSpecification",
     "ErreurTable",
+    "Formule",
     "ResultatBornesTables",
+    "ResultatFormules",
     "Polaires",
     "ResultatIntegration",
     "ResultatInterpolationTables",
     "ResultatLectureTables",
     "Specification",
+    "Symetrie",
     "TableReference",
     "Tolerance",
     "comparer",
     "construire_specification",
-    "lire_dossier",
     "lire_table",
     "relire_tables",
+    "tirer_points",
     "tracer_polaires_tables",
     "valider_bornes_tables",
+    "valider_formules",
     "valider_integration",
     "valider_interpolation_tables",
     "valider_lecture_tables",
     "verifier_bornes",
+    "verifier_formules",
     "verifier_interpolation",
 ]

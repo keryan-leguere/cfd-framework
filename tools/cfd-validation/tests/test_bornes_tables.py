@@ -274,3 +274,39 @@ def test_figure_svg(tmp_path: Path) -> None:
     assert not res.conforme
     figures = [p.name for p in res.fichiers if p.parent.name == "FIGURES"]
     assert figures == ["synthese_bornes.svg"]
+
+
+# --------------------------------------------------------------------------
+# combinaisons : chaque point rejoué pour les entrées que la table ne pilote pas
+# --------------------------------------------------------------------------
+
+
+def test_combinaisons_revelent_une_dependance() -> None:
+    """Le code n'extrapole y au-delà de 20 qu'avec z = 0 : invisible aux défauts, attribué à z."""
+    decale = lambda df: np.where((df["z"].to_numpy() != 0) & (df["y"].to_numpy() > 20), 1.0, 0.0)  # noqa: E731
+    seul = verifier_bornes([table(bornes=SAT_EXT)], code(SAT_EXT, decale=decale), DEFAUTS)
+    assert seul.conforme and seul.tables[0].combinaisons == ({},)
+    res = verifier_bornes([table(bornes=SAT_EXT)], code(SAT_EXT, decale=decale), DEFAUTS,
+                          combinaisons={"z": [0, 1, 2], "x": [0.0, 2.0]})
+    b = res.tables[0]
+    assert not res.conforme and b.combinaisons == ({"z": 0}, {"z": 1}, {"z": 2})
+    assert b.combinaisons_ignorees == ("x",) and not b.defauts_hors_produit  # x : pilotée par la table
+    assert b.n_valeurs == 3 * seul.tables[0].n_valeurs
+    assert sorted(b.resultats["combinaison"].unique()) == [0, 1, 2]
+    en_echec = [f.face.nom for f in b.faces if not f.conforme]
+    assert en_echec == ["y+"]
+    assert list(b.dependances()) == ["z"] and b.dependances()["z"][0][0] == 0
+    resume = res.resume()
+    assert resume["combinaisons"] == {"z": [0, 1, 2], "x": [0.0, 2.0]}
+    assert resume["tables"][0]["combinaisons"] == 3 and list(resume["tables"][0]["dependances"]) == ["z"]
+    console = Console(record=True, width=80, color_system=None)
+    rendre_bornes_tables(console, res)
+    texte = console.export_text()
+    assert "Le comportement hors bornes dépend de z" in texte and "z ∈ {0, 1, 2}" in texte
+    assert max(len(ligne) for ligne in texte.splitlines()) <= 80
+
+
+def test_combinaisons_refusees() -> None:
+    for combinaisons, motif in (({"q": [1]}, "combinaisons : q"), ({"z": []}, "aucune valeur")):
+        with pytest.raises(ErreurTable, match=motif):
+            verifier_bornes([table(bornes=SAT_EXT)], code(SAT_EXT), DEFAUTS, combinaisons=combinaisons)

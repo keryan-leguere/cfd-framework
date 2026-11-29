@@ -2,14 +2,14 @@
 """Fabrique les CSV de REFERENCE/ comme s'ils venaient d'un autre environnement.
 
     cd ../../PYTHON && FFLAGS="-O3 -ffast-math -march=native" bash construire.sh aerolib_autre
-    cd ../VALIDATION/04_INTEGRATION
+    cd ../VALIDATION/05_INTEGRATION
     python generer_reference.py --module aerolib_autre
 
 Dans la vraie vie, ce script n'existe pas : les CSV arrivent d'ailleurs (une
 autre machine, un autre compilateur, l'ancienne chaîne de calcul), avec leurs
 propres noms de colonnes. Ici on les fabrique pour l'exemple, avec le même code
 compilé autrement (``-O3 -ffast-math``), et on les écrit avec des en-têtes
-« étrangers » que ``04_integration.py`` doit ramener aux noms du modèle :
+« étrangers » que ``05_integration.py`` doit ramener aux noms du modèle :
 
 - campagne A : outil d'export n° 1, unités entre parenthèses (``Alpha (deg)``) ;
 - campagnes B et C : outil n° 2, en majuscules, unités entre crochets
@@ -34,23 +34,28 @@ sys.path.insert(0, str(ICI.parent))  # VALIDATION/ : tables_modele
 
 from tables_modele import DEFAUTS, PYTHON, charger_modele  # noqa: E402
 
+#: Arguments de AERDSP (biais et facteurs des dispersions), dans l'ordre de la phase.
+DISPERSION = ["bcx", "fcx", "fcy", "bcz", "fcz", "fcl", "bcm", "fcm", "bcn", "fcn", "fdcxp", "fdcmg"]
 #: Constantes d'init de l'autre environnement : celles de la validation.
-# biaicx 0.005 : la valeur des CSV livrés dans REFERENCE/ (le défaut du modèle est 0)
-INIT = {**{k: DEFAUTS[k] for k in ("xref", "yref", "zref", "lref")}, "biaicx": 0.005}
-ENTREES = ["mach", "alpha", "beta", "xg", "yg", "zg", "ipropu", "dm", "dn", "xref", "yref", "zref", "lref", "biaicx"]
+# biaicx 0.005 : la valeur des CSV livrés dans REFERENCE/ (le défaut du modèle est 0) ;
+# dispersions au tirage neutre (B = 0, F = 1) : une campagne de référence ne disperse pas.
+INIT = {**{k: DEFAUTS[k] for k in ("xref", "yref", "zref", "lref")}, "biaicx": 0.005,
+        **{k: DEFAUTS[k] for k in DISPERSION}}
+ENTREES = ["mach", "alpha", "beta", "xg", "yg", "zg", "ipropu", "dm", "dn", "xref", "yref", "zref", "lref", "biaicx",
+           *DISPERSION]
 SORTIES = ["cx", "cy", "cz", "cl", "cm", "cn", "ierr"]
 
 #: Noms d'en-tête de chaque outil d'export, pour chaque colonne du modèle.
 OUTIL_1 = {
     "mach": "Mach", "alpha": "Alpha (deg)", "beta": "Beta (deg)", "xg": "Xg (m)", "yg": "Yg (m)", "zg": "Zg (m)",
     "ipropu": "Propulsion", "dm": "DM (deg)", "dn": "DN (deg)", "xref": "Xref (m)", "yref": "Yref (m)",
-    "zref": "Zref (m)", "lref": "Lref (m)", "biaicx": "Biais CX",
+    "zref": "Zref (m)", "lref": "Lref (m)", "biaicx": "Biais CX", **{k: k.capitalize() for k in DISPERSION},
     "cx": "CX", "cy": "CY", "cz": "CZ", "cl": "Cl", "cm": "Cm", "cn": "Cn", "ierr": "IERR",
 }
 OUTIL_2 = {
     "mach": "MACH", "alpha": "ALPHA [deg]", "beta": "BETA [deg]", "xg": "XG [m]", "yg": "YG [m]", "zg": "ZG [m]",
     "ipropu": "PROPULSION", "dm": "DELTA_M [deg]", "dn": "DELTA_N [deg]", "xref": "XREF [m]", "yref": "YREF [m]",
-    "zref": "ZREF [m]", "lref": "LREF [m]", "biaicx": "BIAIS_CX",
+    "zref": "ZREF [m]", "lref": "LREF [m]", "biaicx": "BIAIS_CX", **{k: k.upper() for k in DISPERSION},
     "cx": "CX", "cy": "CY", "cz": "CZ", "cl": "CL", "cm": "CM", "cn": "CN", "ierr": "IERR",
 }
 

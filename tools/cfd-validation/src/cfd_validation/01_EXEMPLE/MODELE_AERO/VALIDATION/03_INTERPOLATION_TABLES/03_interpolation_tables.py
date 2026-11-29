@@ -5,6 +5,8 @@
     cd ../VALIDATION/03_INTERPOLATION_TABLES
     python 03_interpolation_tables.py               # les 11 déclarations, ¼ ½ ¾ de chaque maille + centres, polaires
     python 03_interpolation_tables.py --jobs 4      # polaires tracées sur 4 processus
+    python 03_interpolation_tables.py --combinaisons  # + chaque point rejoué pour les COMBINAISONS de la classe
+    python 03_interpolation_tables.py --combinaisons 3 # chaque entrée de BORNES en 3 valeurs (polaires : aux défauts)
     python 03_interpolation_tables.py --defaut      # CM relu en palier (simulé) : NON CONFORME
 
 Les tables, leurs polaires et les libellés des axes sont déclarés dans
@@ -38,10 +40,13 @@ from tables_modele import (  # noqa: E402
     LIBELLES,
     POLAIRES,
     PYTHON,
+    ErreurModele,
     ModeleAero,
     charger_modele,
     declarer_tables,
+    lire_combinaisons,
     metadonnees,
+    option_combinaisons,
 )
 
 from cfd_validation import valider_interpolation_tables  # noqa: E402
@@ -76,24 +81,35 @@ def main() -> int:
     p.add_argument("--jobs", type=int, default=1, help="processus pour tracer les polaires (-1 : tous)")
     p.add_argument("--sans-superposition", action="store_true",
                    help="ne pas tracer les figures superposées (fold « overlay » de batch_plot)")
+    p.add_argument("--sans-cote-a-cote", action="store_true",
+                   help="ne pas tracer les planches côte à côte (fold « subplot » de batch_plot)")
+    option_combinaisons(p)
     p.add_argument("--module", default="aerolib", help="module f2py à tester (défaut aerolib)")
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
     p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/<scénario>)")
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer les polaires")
     args = p.parse_args()
 
+    try:
+        valeurs, scenario_comb = lire_combinaisons(args)
+    except ErreurModele as erreur:  # avant tout chargement : une erreur d'appel, pas un verdict
+        print(f"erreur : {erreur}", file=sys.stderr)
+        return 1
     modele = charger_modele(args.module, args.dossier)
     if modele is None:
         return 1
-    scenario = "defaut" if args.defaut else "nominal"
+    parties = (["defaut"] if args.defaut else []) + ([scenario_comb] if scenario_comb else [])
+    scenario = "_".join(parties) or "nominal"
     res = valider_interpolation_tables(
         declarer_tables(modele),
         evaluer=cm_en_palier(modele) if args.defaut else modele.calcul_aero_elementaire,
         defauts=DEFAUTS,
         fractions=args.fractions,
+        combinaisons=valeurs,
         polaires=POLAIRES,
         libelles=LIBELLES,
         superposer=not args.sans_superposition,
+        cote_a_cote=not args.sans_cote_a_cote,
         n_jobs=args.jobs,
         identifiant="VAL-TAB-03",
         metadonnees=metadonnees(modele, scenario),

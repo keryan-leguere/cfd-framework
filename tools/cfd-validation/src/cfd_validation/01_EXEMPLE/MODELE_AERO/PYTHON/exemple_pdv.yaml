@@ -1,4 +1,8 @@
-# Points de vol du modèle aéro : python calcul_yaml.py exemple_pdv.yaml
+# Points de vol de MODELE_AERO en paramètres standard : python calcul_yaml.py exemple_pdv.yaml
+#
+# Les PARAMETRES de calcul_aero, convertis par vers_elementaire, tous obligatoires.
+# Les arguments des phases d'init sont facultatifs : absents, ce sont les DEFAUTS de la
+# classe. En arguments Fortran tels quels : exemple_pdv_elementaire.yaml.
 #
 # Chaque bloc de « pdv » est le produit croisé de ses clés (la dernière varie
 # le plus vite), les blocs sont mis bout à bout. Une clé vaut :
@@ -6,43 +10,52 @@
 #   une liste              mach: [0.8, 1.2]
 #   une plage, avec pas    alpha: {de: 0, a: 10, pas: 2}   -> 0, 2, 4, 6, 8, 10
 #   une plage, en n points alpha: {de: 0, a: 10, n: 5}     -> 0, 2.5, 5, 7.5, 10
-
-# calcul_aero : paramètres standard (ModeleAero.PARAMETRES, CDG en mm axes FLU,
-# propulsion booléenne).
-# calcul_aero_elementaire : les arguments Fortran tels quels (voir exemple_pdv_elementaire.yaml).
-# Dans les deux cas, les arguments des phases d'init (xref, yref, zref, lref de
-# AERINI, biaicx de AERCFG) sont facultatifs : absents, ModeleAero.DEFAUTS.
+# (généré par OUTILS/generer_yaml_calcul_aero.py — valeurs et plages à ajuster)
 fonction: calcul_aero
 
 # CSV de sortie, relatif à ce fichier
 sortie: SORTIE/exemple_pdv.csv
 
-# Sorties sondées (valid_tab_cx …, COMMON /PROBE/) dans le CSV : true ou false
-# (défaut false ; false marche aussi sur un code pas encore sondé)
+# Sorties sondées (COMMON de sondes) dans le CSV : true ou false
 sondes: false
+
+# Dispersions (DISPERSION de la classe) : neutre, un lot {n: 20, graine: 1} tiré
+# dans DICT_LAW, ou un tirage {CX: {Biais: b, FE: f}} (voir exemple_pdv_disperse.yaml)
+tirage: neutre
 
 # Valeurs communes à tous les blocs ; un bloc peut les surcharger
 commun:
-  beta: 0.0
-  xg_mm: 1050.0
-  yg_mm: 0.0
-  zg_mm: 0.0
-  propulsion: false
-  dm: 0.0
-  dn: 0.0
+  mach: 0.8          # nombre de Mach
+  alpha: 0.0         # incidence (deg)
+  beta: 0.0          # dérapage (deg)
+  xg_mm: 1200.0      # CDG, axes corps FLU : x vers l'avant (mm)
+  yg_mm: 0.0         # CDG, axes corps FLU : y vers la gauche (mm)
+  zg_mm: 0.0         # CDG, axes corps FLU : z vers le haut (mm)
+  propulsion: false  # propulsion allumée (booléen)
+  dm: 0.0            # braquage de profondeur (deg)
+  dn: 0.0            # braquage de direction (deg)
+  # facultatifs (phases d'init) : absents, ce sont les DEFAUTS de la classe
+  # xref: 1.2        # aerini, float
+  # yref: 0.0        # aerini, float
+  # zref: 0.0        # aerini, float
+  # lref: 0.2        # aerini, float
+  # biaicx: 0.0      # aercfg, float
+  # bcx: 0.0         # aerdsp, float
+  # fcx: 1.0         # aerdsp, float
+  # fcy: 1.0         # aerdsp, float
+  # bcz: 0.0         # aerdsp, float
+  # fcz: 1.0         # aerdsp, float
+  # fcl: 1.0         # aerdsp, float
+  # bcm: 0.0         # aerdsp, float
+  # fcm: 1.0         # aerdsp, float
+  # bcn: 0.0         # aerdsp, float
+  # fcn: 1.0         # aerdsp, float
+  # fdcxp: 1.0       # aerdsp, float
+  # fdcmg: 1.0       # aerdsp, float
 
 pdv:
-  - nom: balayage_alpha
-    mach: [0.8, 1.2]
-    alpha: {de: 0, a: 10, pas: 2}
+  - nom: point_de_reference       # les valeurs de « commun » seules
 
-  - nom: balayage_mach_propulse
-    mach: {de: 0.4, a: 1.8, n: 8}
-    alpha: 5.0
-    propulsion: true
-
-  - nom: gouverne_et_biais
-    mach: 0.9
-    alpha: [0.0, 8.0]
-    dm: {de: -10, a: 10, pas: 5}
-    biaicx: 0.01
+  - nom: balayage_mach
+    mach: {de: 0.4, a: 1.2, n: 5}
+    alpha: {de: -1.0, a: 1.0, n: 5}

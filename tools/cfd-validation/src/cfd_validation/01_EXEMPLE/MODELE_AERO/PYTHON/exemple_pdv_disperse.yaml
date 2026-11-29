@@ -1,0 +1,36 @@
+# Points de vol de MODELE_AERO **dispersés** : python calcul_yaml.py exemple_pdv_disperse.yaml
+#
+# Mêmes clés que exemple_pdv.yaml, plus « tirage » : les biais et facteurs d'échelle
+# (phase AERDSP) tirés hors du modèle, par cfd-dispersion, dans les lois de la classe
+# (ModeleAero.DICT_LAW). Chaque point est calculé pour chaque tirage du lot ; le CSV
+# porte la colonne « tirage » (numéro) et les colonnes bcx … fdcmg (ce qui a été tiré).
+#
+#   tirage: neutre                       rien n'est dispersé (le défaut)
+#   tirage: {n: 20, graine: 2026}        un lot de 20 tirages ; methode: mc | lhs | sobol
+#   tirage: {CX: {Biais: 0.005, FE: 1.05}, CY: {FE: 0.95}}
+#                                        un tirage donné, le même à tous les points
+#                                        (CY, CL, DCXP, DCMG : facteur seul)
+fonction: calcul_aero
+
+sortie: SORTIE/exemple_pdv_disperse.csv
+
+# true : valid_tab_* (lu dans la table) et valid_dsp_* (après dispersion) dans le CSV
+sondes: true
+
+tirage: {n: 20, graine: 2026, methode: lhs}
+
+commun:
+  mach: 0.8
+  alpha: 0.0
+  beta: 0.0
+  xg_mm: 1200.0
+  yg_mm: 0.0
+  zg_mm: 0.0
+  propulsion: true
+  dm: 5.0
+  dn: 0.0
+
+pdv:
+  - nom: polaire_alpha
+    mach: [0.8, 1.2]
+    alpha: {de: -10, a: 10, pas: 2}

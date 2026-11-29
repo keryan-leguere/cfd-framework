@@ -25,13 +25,14 @@ from __future__ import annotations
 
 import json
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from rich.console import Console
 
+from cfd_validation.data.lecture import ecrire_csv
 from cfd_validation.data.polaires import COURBES_MAX, Polaires
 from cfd_validation.data.tables import TableReference
 from cfd_validation.engine.interpolation_tables import (
@@ -65,10 +66,12 @@ def valider_interpolation_tables(
     *,
     fractions: Sequence[float] = FRACTIONS_DEFAUT,
     centres: bool = True,
+    combinaisons: Mapping[str, Iterable[Any]] | None = None,
     polaires: Mapping[str, Polaires] | None = None,
     libelles: Libelles | None = None,
     ecart: float = 0.10,
     superposer: bool = True,
+    cote_a_cote: bool = True,
     courbes_max: int = COURBES_MAX,
     n_jobs: int = 1,
     identifiant: str = IDENTIFIANT_DEFAUT,
@@ -92,7 +95,11 @@ def valider_interpolation_tables(
         Positions des points dans chaque maille, pour les groupes par axe (¼, ½, ¾).
     centres
         Ajoute le groupe des centres de maille (couplage entre axes).
-    polaires, libelles, ecart, superposer, courbes_max, n_jobs
+    combinaisons
+        ``{entrée: valeurs}`` : chaque point rejoué pour toutes les combinaisons des
+        entrées que la table ne pilote pas, comme pour :func:`valider_lecture_tables`.
+        Les polaires, qualitatives, restent aux défauts.
+    polaires, libelles, ecart, superposer, cote_a_cote, courbes_max, n_jobs
         Les polaires (voir :func:`tracer_polaires_tables`) ; tracées si ``figures``.
         ``ecart`` est leur prolongement au-delà des bornes.
     identifiant, description, metadonnees, sortie, figures, formats, afficher, console, lignes_max, nettoyer
@@ -100,7 +107,7 @@ def valider_interpolation_tables(
     """
     res = verifier_interpolation(
         tables, evaluer, defauts, fractions=fractions, centres=centres,
-        identifiant=identifiant, description=description, metadonnees=metadonnees,
+        combinaisons=combinaisons, identifiant=identifiant, description=description, metadonnees=metadonnees,
     )
     calculees: tuple[Polaire, ...] = ()
     if figures and sortie is not None:
@@ -119,11 +126,12 @@ def valider_interpolation_tables(
     (dossier / "RESULTATS").mkdir(exist_ok=True)
     for b in res.tables:
         chemin = dossier / "RESULTATS" / f"{_fichier(b.nom)}.csv"
-        b.resultats.to_csv(chemin, index=False, float_format="%.17g")
+        ecrire_csv(b.resultats, chemin)
         pieces.append(chemin)
     if calculees:
         try:
             pieces += tracer_polaires(calculees, dossier / "POLAIRES", libelles=libelles, superposer=superposer,
+                                      cote_a_cote=cote_a_cote,
                                       formats=formats, n_jobs=n_jobs)
         except FiguresIndisponibles as erreur:
             warnings.warn(str(erreur), stacklevel=2)

@@ -9,7 +9,9 @@ ordonnée, la grandeur :
 - points bleus : la valeur **attendue** selon la consigne ;
 - cercles gris : la valeur de **l'autre** consigne — là où les croix tombent
   dessus, le code fait l'autre chose que ce qu'on lui demande ;
-- croix vermillon : le code, au-dessus, plus petites que les points ;
+- croix vermillon : le code, au-dessus, plus petites que les points — pour
+  **toutes** les combinaisons au rang de leur point, une croix par valeur
+  distincte (un code qui ne dépend pas des combinaisons en pose une seule) ;
 - anneau noir : hors tolérance ; triangle au pied : sonde non atteinte.
 """
 
@@ -55,41 +57,48 @@ def _panneau(cp: Any, ax: Any, b: BilanBornes) -> None:
     from matplotlib.ticker import MaxNLocator
     from matplotlib.transforms import blended_transform_factory
 
-    r = b.resultats
-    x = np.arange(len(r))
-    s_tab, s_code, epaisseur = _tailles(max(f.n_points for f in b.faces))
-    tramer = len(r) > TRAME_AU_DELA
+    tout = b.resultats
+    n_comb = len(b.combinaisons)
+    n = len(tout) // n_comb  # les points d'une combinaison ; les blocs se suivent, combinaison 0 d'abord
+    # L'attendu ne dépend pas de la combinaison (la table non plus) : celui du bloc 0.
+    r = tout.iloc[:n]
+    x = np.arange(n)
+    # Le code, pour toutes les combinaisons, au rang de son point : une croix par valeur distincte.
+    traces = tout.assign(_rang=np.arange(len(tout)) % n).drop_duplicates(subset=["_rang", "valeur_CODE"])
+    xc = traces["_rang"].to_numpy()
+    s_tab, s_code, epaisseur = _tailles(max(f.n_points // n_comb for f in b.faces))
+    tramer = len(traces) > TRAME_AU_DELA
     attendu = r["valeur_ATTENDUE"].to_numpy(dtype=float)
     autre = np.where(r["consigne"].to_numpy() == SATURE, r["valeur_EXTRAPOLATION"].to_numpy(dtype=float),
                      r["valeur_SATURATION"].to_numpy(dtype=float))
-    code = r["valeur_CODE"].to_numpy(dtype=float)
+    code = traces["valeur_CODE"].to_numpy(dtype=float)
     fini = np.isfinite(code)
     differe = ~np.isclose(autre, attendu, rtol=1e-12, atol=1e-15)  # l'autre consigne n'a de sens que si elle diffère
-    dense = len(r) > 400
+    dense = n > 400
     ax.scatter(x[differe], autre[differe], s=s_tab * (0.5 if dense else 0.8), marker="o", facecolors="none",
                edgecolors=GRIS, linewidths=0.25 if dense else 0.5, zorder=1, rasterized=tramer)
     ax.scatter(x, attendu, s=s_tab, marker="o", color=BLEU, linewidths=0, zorder=2, rasterized=tramer)
-    ax.scatter(x[fini], code[fini], s=s_code, marker="x", color=VERMILLON, linewidths=epaisseur, zorder=3,
+    ax.scatter(xc[fini], code[fini], s=s_code, marker="x", color=VERMILLON, linewidths=epaisseur, zorder=3,
                rasterized=tramer)
-    hors = (~r["conforme"].to_numpy()) & fini
+    hors = (~traces["conforme"].to_numpy(dtype=bool)) & fini
     if hors.any():
         rare = int(hors.sum()) <= 50
-        ax.scatter(x[hors], code[hors], s=36 if rare else max(s_tab * 1.5, 4.0), marker="o", facecolors="none",
+        ax.scatter(xc[hors], code[hors], s=36 if rare else max(s_tab * 1.5, 4.0), marker="o", facecolors="none",
                    edgecolors="k", linewidths=0.8 if rare else 0.3, zorder=5, rasterized=tramer)
-    nf = r["statut"].to_numpy() == st.NOMS[st.NON_FINI]
+    nf = traces["statut"].to_numpy() == st.NOMS[st.NON_FINI]
     trans = blended_transform_factory(ax.transData, ax.transAxes)
     if nf.any():
-        ax.scatter(x[nf], np.full(int(nf.sum()), 0.02), s=10, marker="^", color="k", transform=trans,
+        ax.scatter(xc[nf], np.full(int(nf.sum()), 0.02), s=10, marker="^", color="k", transform=trans,
                    clip_on=False, zorder=6)
     debut = 0
     for k, f in enumerate(b.faces):
+        largeur = f.n_points // n_comb
         if k:
             ax.axvline(debut - 0.5, color="0.80", lw=0.5, zorder=0)
         couleur = "0.35" if f.conforme else VERMILLON
-        ax.text(debut + f.n_points / 2 - 0.5, 1.0, f"{f.face.nom} {INITIALE[f.face.consigne]}", transform=trans,
+        ax.text(debut + largeur / 2 - 0.5, 1.0, f"{f.face.nom} {INITIALE[f.face.consigne]}", transform=trans,
                 ha="center", va="bottom", fontsize=5.5 if len(b.faces) <= 8 else 4.8, color=couleur)
-        debut += f.n_points
-    n = len(r)
+        debut += largeur
     ax.set_xlim(-0.5 - 0.01 * n, n - 0.5 + 0.01 * n)
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))  # un rang de point : jamais 0.25
     ax.set_xlabel("Points hors bornes, face par face", fontsize=7)
@@ -97,7 +106,8 @@ def _panneau(cp: Any, ax: Any, b: BilanBornes) -> None:
     verdict = "Conforme" if b.conforme else f"NON CONFORME ({b.n_echecs})"
     cp.set_title(ax, f"{b.nom} — {b.table.decrire_forme}", fontsize=8.5)
     nt = f" · {len(b.non_testees)} inatteignable(s)" if b.non_testees else ""
-    cp.set_subtitle(ax, f"{len(b.faces)} faces{nt} · {n} points · {verdict}", fontsize=6.5,
+    comb = f" · {n_comb} comb." if n_comb > 1 else ""
+    cp.set_subtitle(ax, f"{len(b.faces)} faces{nt} · {n} points{comb} · {verdict}", fontsize=6.5,
                     color=VERMILLON if not b.conforme else "0.3")
 
 
@@ -123,7 +133,8 @@ def figure_synthese_bornes(res: ResultatBornesTables, chemin: Path, formats: Seq
             poignees = [
                 Line2D([], [], color=BLEU, marker="o", ls="", ms=4, label="Attendu (consigne)"),
                 Line2D([], [], color=GRIS, marker="o", mfc="none", ls="", ms=4, label="L'autre consigne"),
-                Line2D([], [], color=VERMILLON, marker="x", ls="", ms=5, label="Code"),
+                Line2D([], [], color=VERMILLON, marker="x", ls="", ms=5,
+                       label="Code (toutes combinaisons)" if any(len(b.combinaisons) > 1 for b in page) else "Code"),
             ]
             if any(not b.conforme for b in page):
                 poignees.append(Line2D([], [], color="k", marker="o", mfc="none", ls="", ms=6, label="Hors tolérance"))

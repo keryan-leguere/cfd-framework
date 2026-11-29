@@ -1,0 +1,91 @@
+# 06 — Dispersions : les bonnes lois, et le modèle qui y répond
+
+Le modèle reçoit, par sa phase d'init AERDSP, des biais et des facteurs
+d'échelle **tirés hors de lui** (cfd-dispersion, lois `ModeleAero.DICT_LAW`).
+Il les applique à chaque valeur lue dans une table, en convention linéaire :
+
+```
+c' = B + F · c          CX, CZ, CM, CN : biais et facteur
+c' = F · c              CY, CL, ΔCX propulsion, ΔCm gouvernes : facteur seul
+```
+
+La valeur lue est sondée **avant** (`valid_tab_*`, COMMON /PROBE/) et
+**après** (`valid_dsp_*`, COMMON /PRBDSP/). Le test répond à deux questions :
+les lois de construction sont-elles les bonnes, et l'appel au modèle y
+répond-il ?
+
+```bash
+python 06_dispersion.py                    # 500 tirages × 4 points de vol = 2 000 appels
+python 06_dispersion.py --tirages 2000     # un plus gros lot
+python 06_dispersion.py --graine 7         # un autre lot, même verdict attendu
+python 06_dispersion.py --jobs 4           # figures sur 4 processus (~15 s au lieu de ~60)
+python 06_dispersion.py --sans-figures     # ~2 s
+python 06_dispersion.py --defaut lois      # démonstration : ET pris pour un écart-type au tirage
+python 06_dispersion.py --defaut modele    # démonstration : CZ dispersé en F·(B + c)
+```
+
+Code de retour : 0 conforme, 2 non conforme, 1 erreur. Nécessite cfd-dispersion
+(`pip install -e tools/cfd-dispersion`) et, pour les figures, cfd-plot.
+
+## Ce qu'on règle : `../dispersion_modele.py`
+
+Un seul fichier, et **aucune loi recopiée** : `DICT_LAW`, `CONVENTION` et
+`DISPERSION` sont ceux de la classe. On y déclare :
+
+| nom | rôle |
+|---|---|
+| `SONDES` | coefficient → (sonde de la table, sonde après dispersion), lues après le calcul |
+| `POINTS_DE_VOL` | où appeler : chaque coefficient y doit être lu, non nul, et changer d'un point à l'autre |
+| `N_TIRAGES`, `GRAINE`, `METHODE` | le lot (Monte-Carlo : le test de forme suppose un échantillon i.i.d.) |
+| `ALPHA` | risque global des contrôles statistiques, corrigé (Šidák) |
+| `REPONSE` | tolérance du contrôle appel par appel — au bit près par défaut, justifiée |
+| `IDENTIFICATION_RTOL` | écart toléré entre (B, F) identifiés et tirés |
+
+Des points de vol qui ne permettent pas d'identifier B et F (sonde non
+atteinte, valeur nulle partout, même valeur à tous les points) sont refusés
+avant tout calcul, avec la raison (code 1).
+
+## Les six contrôles
+
+| | contrôle | ce qu'il juge |
+|---|---|---|
+| C1 | lois tirées | les (B, F) du lot suivent `DICT_LAW` : support, moyenne, écart-type, forme (Kolmogorov–Smirnov), Šidák sur les 16 composantes |
+| C2 | lois appliquées | les (B, F) que le code applique **vraiment**, identifiés par moindres carrés de `valid_dsp = B + F·valid_tab` sur les points de vol, tirage par tirage, suivent `DICT_LAW` |
+| C3 | identifiés = tirés | ces (B, F) identifiés sont ceux qu'on a passés (écart relatif ≤ 1e-9) |
+| C4 | réponse au tirage | à chaque appel, `valid_dsp = B + F·valid_tab`, au bit près |
+| C5 | loi délivrée | à chaque point de vol, l'échantillon de `valid_dsp` suit la loi **combinée** de B + F·nominal (exacte, OpenTURNS), Šidák sur points × coefficients |
+| C6 | neutre, nominal stable | le tirage neutre ne change aucune sortie (sondes comprises) ; la valeur lue dans la table ne dépend pas du tirage |
+
+C1 juge le tirage, C4 le code, C2, C3 et C5 la chaîne entière. Ce que chaque
+faute fait tomber, vérifié par les tests du paquet :
+
+| faute | C1 | C2 | C3 | C4 | C5 | C6 |
+|---|---|---|---|---|---|---|
+| `ET` pris pour un écart-type au tirage (`--defaut lois`) | ✗ | ✗ | | | ✗ | |
+| B appliqué après F, `F·(B + c)` (`--defaut modele`) | | ✗ | ✗ | ✗ | | |
+| argument d'AERDSP branché sur un autre coefficient (Fortran) | | ✗ | ✗ | ✗ | ✗ | |
+| dispersion appliquée avant la sonde de table (Fortran) | | ✗ | ✗ | ✗ | | ✗ |
+
+## Pièces
+
+```
+SORTIE/<scénario>/
+├── dispersion.log        le rapport du terminal, puis le SHA-256 de chaque autre pièce
+├── resume.json           verdict et controles[] (lu par ../recapituler.py)
+├── RESULTATS/
+│   ├── tirages.csv       le lot : <coeff>_Biais, <coeff>_FE par tirage
+│   ├── appels.csv        chaque appel : entrées, sorties, sondes avant/après
+│   ├── identifies.csv    (B, F) identifiés sur les sondes, et le résidu de l'identification
+│   └── C1_… à C6_….csv   le détail de chaque contrôle
+└── FIGURES/
+    ├── 01_lois.svg       damier : chaque composante, tirée (C1) et appliquée (C2)
+    ├── 02_loi_delivree.svg  damier : chaque coefficient à chaque point de vol (C5)
+    ├── HISTOGRAMMES/PDV_<P>/<COEFF>.svg   biais, facteur et valeur obtenue sur tout le lot,
+    │                                       chacun contre sa loi (la combinée pour le dernier)
+    └── TIRAGES/PDV_<P>/tirage_00N/        deux tirages détaillés : la valeur tirée sur sa loi,
+                                            et l'accord modèle = calcul
+```
+
+Les figures viennent de cfd-dispersion (`figures_histogramme_par_pdv`,
+`figures_tirage_par_pdv`, `figure_synthese`), sur un tableau plat où
+`<coeff>` est la sonde après dispersion et `<coeff>_nominal` celle de la table.

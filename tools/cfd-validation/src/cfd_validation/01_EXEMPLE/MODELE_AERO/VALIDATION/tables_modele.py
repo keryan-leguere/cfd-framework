@@ -40,6 +40,7 @@ Deux tables à lecture **indirecte**, les cas pratiques de construction
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import sys
 from pathlib import Path
@@ -63,12 +64,15 @@ __all__ = [
     "LIBELLES",
     "POLAIRES",
     "PYTHON",
+    "ErreurModele",
     "ModeleAero",
     "beta_negatif",
     "beta_positif",
     "charger_modele",
     "declarer_tables",
+    "lire_combinaisons",
     "metadonnees",
+    "option_combinaisons",
     "polaire_vers_cartesien",
     "radians_vers_degres",
 ]
@@ -228,6 +232,28 @@ def charger_modele(module: str, dossier: Path) -> ModeleAero | None:
               file=sys.stderr)
         return None
     return modele
+
+
+def option_combinaisons(p: argparse.ArgumentParser) -> None:
+    """``--combinaisons [N] [VARIABLE=N …]``, la même option pour les trois tests de table."""
+    p.add_argument("--combinaisons", nargs="*", default=None, metavar="N|VAR=N",
+                   help="rejouer chaque point pour toutes les combinaisons des entrées que la table ne pilote "
+                        "pas : seul, les COMBINAISONS de la classe ; N, chaque entrée de BORNES en N valeurs "
+                        "(bornes comprises) ; VAR=N, celle-là seule (0 la retire)")
+
+
+def lire_combinaisons(args: argparse.Namespace) -> tuple[dict[str, list[Any]] | None, str | None]:
+    """``(valeurs, scénario)`` de ``--combinaisons``, **prises dans la classe** ; ``(None, None)`` sans l'option.
+
+    ``[]`` : ``ModeleAero.COMBINAISONS`` ; ``N`` : chaque argument de ``ModeleAero.BORNES``
+    en N valeurs régulières, bornes comprises ; ``VARIABLE=N`` ne change que celui-là
+    (0 le retire). Le scénario nomme le dossier de sortie : ``combinaisons``,
+    ``combinaisons_3_alpha5``… Lève ErreurModele sur une spécification mal écrite.
+    """
+    specs = getattr(args, "combinaisons", None)
+    if specs is None:
+        return None, None
+    return ModeleAero.combinaisons_depuis(specs), "_".join(["combinaisons", *(s.replace("=", "") for s in specs)])
 
 
 def metadonnees(modele: ModeleAero, scenario: str) -> dict[str, str]:

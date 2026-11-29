@@ -13,14 +13,25 @@ Ce que les trois tests vérifient s'y lit d'un coup d'œil : la courbe passe par
 les points (lecture), elle est droite entre eux (interpolation), elle est plate
 ou prolonge la dernière maille dans la zone grisée (bornes).
 
-En option (``superposer``, le ``fold`` « overlay » de ``batch_plot``), toutes les
-valeurs d'un axe de condition sur une même figure, sous ``SUPERPOSITION/`` : une
-couleur par valeur, le trait pour le code, les points pour la table.
+Deux regroupements en option, sur un axe de condition (``Polaires.superposer``, sinon le
+premier qui varie) :
+
+- ``superposer`` (``fold`` « overlay » de ``batch_plot``) : toutes ses valeurs sur
+  les mêmes axes, sous ``SUPERPOSITION/`` — une couleur par valeur, le trait
+  pour le code, les points pour la table ;
+- ``cote_a_cote`` (``fold`` « subplot ») : les mêmes figures, une case chacune
+  sur une seule planche, échelles communes, sous ``COTE_A_COTE/``.
+
+Chaque courbe du code porte aussi son nom **sur elle-même** (« Code », ou la
+valeur de la condition sur une figure superposée), dans sa couleur et le long
+de sa pente : elle se lit sans la légende, en noir et blanc comme pour un
+lecteur qui confond les couleurs. La légende reste.
 
 Arborescence, sous le dossier donné ::
 
     <TABLE>/POLAIRE_<AXE>/<COND>_<v>/…/<TABLE>_vs_<axe>.svg
     <TABLE>/POLAIRE_<AXE>/SUPERPOSITION/…/<TABLE>_vs_<axe>_by_<COND>.svg
+    <TABLE>/POLAIRE_<AXE>/COTE_A_COTE/…/<TABLE>_vs_<axe>_by_<COND>.svg
 """
 
 from __future__ import annotations
@@ -34,10 +45,14 @@ from cfd_validation.engine.polaires import COLONNE_VALEUR, Polaire
 from cfd_validation.report.figures import BLEU, VERMILLON, _cfd_plot, _fichier
 from cfd_validation.report.figures_tables import FORMATS_TABLES
 
-__all__ = ["DOSSIER_SUPERPOSITION", "HabillagePolaire", "Libelles", "tracer_polaires"]
+__all__ = ["DOSSIER_COTE_A_COTE", "DOSSIER_SUPERPOSITION", "HabillagePolaire", "Libelles", "tracer_polaires"]
 
 #: Sous-dossier des figures superposées, dans chaque ``POLAIRE_<AXE>``.
 DOSSIER_SUPERPOSITION = "SUPERPOSITION"
+#: Sous-dossier des planches côte à côte (une case par valeur de la condition).
+DOSSIER_COTE_A_COTE = "COTE_A_COTE"
+#: Cases par planche côte à côte, au plus (3 × 3) ; au-delà, plusieurs planches numérotées.
+CASES_MAX = 9
 #: Libellé affiché d'un axe ou d'une table : ``"α"`` ou ``("α", "°")``.
 Libelles = Mapping[str, "str | tuple[str, str]"]
 #: Condition fictive des tables 1D : ``batch_plot`` veut au moins un point de vol.
@@ -90,6 +105,72 @@ def _grille(ax: Any) -> None:
     ax.set_axisbelow(True)
     ax.grid(True, which="major", color="0.82", lw=0.5, ls="-")
     ax.grid(True, which="minor", color="0.90", lw=0.4, ls=(0, (1, 2)))
+
+
+def _etiqueter(ax: Any, courbes: Sequence[tuple[Any, str]], bornes: tuple[float, float]) -> list[Any]:
+    """Chaque courbe porte son texte sur elle-même : dans sa couleur, le long de sa pente.
+
+    Placé entre les bornes (pas dans les zones grisées), loin des étiquettes
+    déjà posées, des autres courbes et des points de la table — donc au milieu
+    d'une maille plutôt que sur un nœud. L'angle est donné en coordonnées de
+    données (``transform_rotates_text``) : il reste juste si la mise en page
+    change la taille des axes après coup.
+    """
+    import numpy as np
+
+    lo, hi = min(bornes), max(bornes)
+    ax.get_xlim(), ax.get_ylim()  # l'autoscale est paresseux : sans cela, transData mesure de vieilles limites
+    lignes = [ligne for ligne in ax.get_lines() if not str(ligne.get_label()).startswith("_")]
+    obstacles = [ax.transData.transform(np.column_stack([np.asarray(ligne.get_xdata(), float),
+                                                         np.asarray(ligne.get_ydata(), float)]))
+                 for ligne in lignes]
+    cadre = ax.get_window_extent()
+    taille = 6.5  # points
+    pt = ax.figure.dpi / 72.0
+    posees: list[Any] = []
+    textes = []
+    for k, (ligne, texte) in enumerate(courbes):
+        x = np.asarray(ligne.get_xdata(), float)
+        y = np.asarray(ligne.get_ydata(), float)
+        ok = np.flatnonzero(np.isfinite(x) & np.isfinite(y) & (x >= lo) & (x <= hi))
+        if ok.size < 3:
+            continue
+        candidats = ok[1:-1]
+        ecran = ax.transData.transform(np.column_stack([x[candidats], y[candidats]]))
+        dedans = ((ecran[:, 0] > cadre.x0 + 0.06 * cadre.width) & (ecran[:, 0] < cadre.x1 - 0.06 * cadre.width)
+                  & (ecran[:, 1] > cadre.y0 + 0.08 * cadre.height) & (ecran[:, 1] < cadre.y1 - 0.08 * cadre.height))
+        if not dedans.any():
+            dedans[:] = True
+        # Demi-longueur du texte à l'écran : un nœud plus proche serait caché par l'étiquette.
+        demi = (0.3 * taille * len(texte) + 3.0) * pt
+        score = np.full(len(candidats), 4 * demi)
+        if posees:
+            ecart = np.linalg.norm(ecran[:, None, :] - np.asarray(posees)[None, :, :], axis=2).min(axis=1)
+            score = np.minimum(ecart, 4 * demi)
+        proches = np.full(len(candidats), 2 * demi)
+        for autre, points in zip(lignes, obstacles):
+            fini = points[np.all(np.isfinite(points), axis=1)]
+            sans_marqueur = str(autre.get_marker()) in ("None", "none", "")
+            if autre is ligne and sans_marqueur:  # la courbe elle-même ne gêne que par ses marqueurs
+                continue
+            if fini.size:
+                d = np.linalg.norm(ecran[:, None, :] - fini[None, :, :], axis=2).min(axis=1)
+                proches = np.minimum(proches, d)
+        proches = np.where(proches < demi, proches - 10 * demi, proches)  # recouvrir un point : exclu
+        cible = lo + (hi - lo) * (k + 1) / (len(courbes) + 1)  # étalées le long de l'axe
+        score = score + proches - demi * np.abs(x[candidats] - cible) / (hi - lo)
+        score[~dedans] = -np.inf
+        j = int(np.argmax(score))
+        i = int(candidats[j])
+        angle = float(np.degrees(np.arctan2(y[i + 1] - y[i - 1], x[i + 1] - x[i - 1])))
+        posees.append(ecran[j])
+        textes.append(ax.text(
+            x[i], y[i], texte, color=ligne.get_color(), fontsize=taille, ha="center", va="center",
+            rotation=angle, rotation_mode="anchor", transform_rotates_text=True, clip_on=True,
+            zorder=ligne.get_zorder() + 0.6,
+            bbox={"boxstyle": "round,pad=0.12", "facecolor": "white", "edgecolor": "none", "alpha": 0.85},
+        ))
+    return textes
 
 
 @dataclass(frozen=True)
@@ -160,6 +241,18 @@ class HabillagePolaire:
                        title_fontsize=6.5, loc="center left", bbox_to_anchor=(1.02, 0.5),
                        ncol=2 if len(poignees) > 12 else 1)
 
+    def _etiquettes(self, ax: Any) -> None:
+        """« Code » sur la courbe du code ; sur une figure superposée, la valeur de la condition."""
+        prefixe = f"{SOURCE_CODE} · "
+        courbes = []
+        for ligne in ax.get_lines():
+            etiquette = str(ligne.get_label())
+            if etiquette == SOURCE_CODE:
+                courbes.append((ligne, "Code"))
+            elif etiquette.startswith(prefixe):
+                courbes.append((ligne, _condition(etiquette[len(prefixe):])))
+        _etiqueter(ax, courbes, self.bornes)
+
     def __call__(self, fig: Any, ax: Any, context: Any) -> None:
         cp = _cfd_plot()
         _grille(ax)
@@ -167,7 +260,24 @@ class HabillagePolaire:
         for ligne in ax.get_lines():  # les nœuds de la table : des points pleins
             if str(ligne.get_label()).startswith(SOURCE_TABLE):
                 ligne.set_markerfacecolor(ligne.get_color())
-        if context.fold_layout == "overlay":
+        self._etiquettes(ax)
+        if context.fold_layout == "subplot":
+            # Une case par valeur de la condition : le titre de la planche une fois, en
+            # gras noir ; dans chaque case, ses conditions en gris (même règle qu'ailleurs).
+            valeurs = {**context.flight_point, **context.fixed_sweeps}
+            conditions = [f"{libelle} = {_texte_valeur(valeurs[col])}{_unite(unite)}"
+                          for col, libelle, unite in self.conditions if col in valeurs]
+            if fig._suptitle is None:  # batch_plot en pose un ; sinon, on le crée
+                cp.set_suptitle(fig, "")
+            fig._suptitle.set_text(f"{self.nom} vs. {self.abscisse}")
+            fig._suptitle.set_fontweight("bold")
+            fig._suptitle.set_color("black")
+            cp.set_title(ax, ", ".join(conditions), fontsize=8.5, fontweight="normal", color="0.45")
+            if context.panel_index == 0:
+                self._legende_simple(cp, ax)
+            elif ax.get_legend() is not None:
+                ax.get_legend().remove()
+        elif context.fold_layout == "overlay":
             valeurs = {**context.flight_point, **context.fixed_sweeps}
             superpose = ""
             restant = []
@@ -221,10 +331,15 @@ def tracer_polaires(
     *,
     libelles: Libelles | None = None,
     superposer: bool = True,
+    cote_a_cote: bool = True,
     formats: Sequence[str] = FORMATS_TABLES,
     n_jobs: int = 1,
 ) -> list[Path]:
-    """Les polaires sous ``dossier/<TABLE>/`` ; lève ``FiguresIndisponibles`` sans cfd-plot."""
+    """Les polaires sous ``dossier/<TABLE>/`` ; lève ``FiguresIndisponibles`` sans cfd-plot.
+
+    ``superposer`` / ``cote_a_cote`` : les deux regroupements sur l'axe
+    ``Polaires.superposer`` (sinon le premier qui varie ; rien pour une table 1D).
+    """
     import matplotlib as mpl
 
     cp = _cfd_plot()
@@ -239,15 +354,20 @@ def tracer_polaires(
             prolongements=p.prolongements, superpose=p.superpose, unidim=not p.conditions,
             conditions=tuple((c, *_libelle(libelles, c)) for c in p.conditions),
         )
-        fold = None
-        if superposer and p.superpose is not None:
+        fold = []
+        if p.superpose is not None:
             n = int(p.noeuds[p.superpose].nunique())
-            fold = cp.FoldSpec(kind="context", layout="overlay", over=(p.superpose,), max_panels=max(2, n),
-                               folder=DOSSIER_SUPERPOSITION)
+            if superposer:
+                fold.append(cp.FoldSpec(kind="context", layout="overlay", over=(p.superpose,),
+                                        max_panels=max(2, n), folder=DOSSIER_SUPERPOSITION))
+            if cote_a_cote:
+                fold.append(cp.FoldSpec(kind="context", layout="subplot", over=(p.superpose,),
+                                        max_panels=min(max(2, n), CASES_MAX), max_cols=3,
+                                        folder=DOSSIER_COTE_A_COTE))
         with mpl.rc_context():  # batch_plot applique son profil globalement : on le rend en sortant
             fichiers += cp.batch_plot(
                 configuration_dict=configuration, y_axis_dict=y, sweep_dict=balayage, flight_point_dict=points,
                 output_base=racine / _fichier(p.nom), style_profile="paper", formats=tuple(formats),
-                on_before_save=habillage, report=False, verbose=False, n_jobs=n_jobs, fold=fold,
+                on_before_save=habillage, report=False, verbose=False, n_jobs=n_jobs, fold=fold or None,
             )
     return [Path(f) for f in fichiers]

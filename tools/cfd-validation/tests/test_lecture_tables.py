@@ -285,7 +285,7 @@ def test_valider_ecrit_les_pieces(tmp_path: Path) -> None:
     assert noms == ["RESULTATS/G5.csv", "RESULTATS/T.csv", "TABLES/G5.csv", "TABLES/T.csv",
                     "lecture_tables.log", "resume.json"]
     relu = pd.read_csv(tmp_path / "RESULTATS" / "G5.csv")
-    assert np.array_equal(relu["valeur_CODE"].to_numpy(), V5.ravel(order="F"))  # 17 chiffres : relu exact
+    assert np.array_equal(relu["valeur_CODE"].to_numpy(), V5.ravel(order="F"))  # écriture la plus courte : relu exact
     resume = json.loads((tmp_path / "resume.json").read_text())
     assert resume["conforme"] and resume["tables"][1]["forme"] == [4, 4, 4, 4, 4]
     journal = (tmp_path / "lecture_tables.log").read_text()

@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import json
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -34,6 +34,7 @@ from typing import Any
 from rich.console import Console
 
 from cfd_validation.core.bornes import SATURE
+from cfd_validation.data.lecture import ecrire_csv
 from cfd_validation.data.tables import TableReference
 from cfd_validation.engine.bornes_tables import (
     ECART_DEFAUT,
@@ -63,6 +64,7 @@ def valider_bornes_tables(
     ecart: float = ECART_DEFAUT,
     ecarts: Mapping[str, float] | None = None,
     consigne_defaut: str = SATURE,
+    combinaisons: Mapping[str, Iterable[Any]] | None = None,
     identifiant: str = IDENTIFIANT_DEFAUT,
     description: str | None = None,
     metadonnees: Mapping[str, Any] | None = None,
@@ -88,12 +90,17 @@ def valider_bornes_tables(
         (0.10 par défaut) ; ``ecarts`` l'ajuste par nom d'axe.
     consigne_defaut
         Consigne d'un axe que la table ne déclare pas ; marquée « défaut » au rapport.
+    combinaisons
+        ``{entrée: valeurs}`` : chaque point de chaque face rejoué pour toutes les
+        combinaisons des entrées que la table ne pilote pas (ni fixées), comme pour
+        :func:`valider_lecture_tables` ; la combinaison 0 est celle des défauts, et
+        le rapport nomme l'entrée dont dépend un échec.
     identifiant, description, metadonnees, sortie, figures, formats, afficher, console, lignes_max, nettoyer
         Comme pour :func:`valider_lecture_tables`.
     """
     res = verifier_bornes(
         tables, evaluer, defauts, ecart=ecart, ecarts=ecarts, consigne_defaut=consigne_defaut,
-        identifiant=identifiant, description=description, metadonnees=metadonnees,
+        combinaisons=combinaisons, identifiant=identifiant, description=description, metadonnees=metadonnees,
     )
     console = console or Console(highlight=False)
     if afficher:
@@ -109,7 +116,7 @@ def valider_bornes_tables(
     (dossier / "RESULTATS").mkdir(exist_ok=True)
     for b in res.tables:
         chemin = dossier / "RESULTATS" / f"{_fichier(b.nom)}.csv"
-        b.resultats.to_csv(chemin, index=False, float_format="%.17g")
+        ecrire_csv(b.resultats, chemin)
         pieces.append(chemin)
     if figures:
         try:
