@@ -43,6 +43,7 @@ Four things it gives you that plain Matplotlib does not:
 - [18. PDF reports and contact sheets](#18-pdf-reports-and-contact-sheets)
 - [19. Domain regions](#19-domain-regions)
 - [20. Cartographies](#20-cartographies)
+- [21. Bar charts: breakdowns against a Total](#21-bar-charts-breakdowns-against-a-total)
 - [API reference](#api-reference)
 - [Development](#development)
 - [Troubleshooting](#troubleshooting)
@@ -164,6 +165,9 @@ plot_with_band(ax, x, y, *, y_low=None, y_high=None, band_alpha=0.15,
 plot_bar(ax, categories, values, *, label=None, color=None,
          edgecolor="0.15", edgewidth=None, **kwargs) -> BarContainer
 ```
+
+For breakdowns — several series, stacked components, % of a Total — use `plot_bars`
+([§21](#21-bar-charts-breakdowns-against-a-total)).
 
 `plot_line` is `ax.plot` plus the house marker treatment: white-filled markers with a
 coloured edge, which stay readable when curves overlap. Any Matplotlib keyword passes
@@ -2300,6 +2304,97 @@ fixed_sweeps)` is the analogue of `include_curve`.
 
 ---
 
+## 21. Bar charts: breakdowns against a Total
+
+A CFD bar chart is nearly always a **breakdown** — drag split into fuselage, wing, tail;
+a run's cost split into mesh, solve, post — and each bar matters as a *share of a whole*.
+`plot_bars` draws exactly that, paper-ready with no option set; `plot_bar` (§3) stays the
+thin `ax.bar` wrapper it always was.
+
+```python
+from cfd_plot import Split, plot_bars, plot_bar_comparison
+
+data = {
+    "Baseline": {"Fuselage": 120.0,
+                 "Wing": Split(210.0, {"Pressure": 0.80, "Friction": 0.20}),
+                 "Tail": 45.0, "Nacelles": 22.0, "Total": 420.0},
+    "Winglet":  {"Fuselage": 118.0, "Wing": 190.0, "Tail": 47.0,
+                 "Nacelles": 20.0, "Total": 392.0},
+}
+plot_bars(ax, data, sort="descending", value_label="Drag [counts]")
+```
+
+![bar breakdown](00_DOC/FIGURES/39_bars_breakdown.png)
+
+What comes without asking:
+
+- one group per category, one bar per **series**, side by side (any number of series);
+- above each bar, its **% of that series' Total**; the Total bar carries its value;
+- the **Total last**, set apart behind a dotted rule, whatever the sort;
+- a category given as `Split(value, {part: fraction})` — or as a plain `{part: value}` dict
+  of absolute parts — drawn **stacked**, the share of each part written in its segment when it
+  fits (upright, or all rotated on narrow bars, never a mix);
+- a light grid on the value axis only, no ticks on the category axis, the value axis anchored
+  at 0, headroom so no label leaves the frame, category names tilted only if they collide,
+  labels rotated only if they are wider than their bar.
+
+**The Total is always given, never computed.** In CFD the total is not the sum of the parts —
+interference, the bits nobody integrated — and a silently computed one would make every
+percentage plausible and wrong. A series without it raises `KeyError` naming the series.
+`show_total=False` hides the bar but keeps it as the denominator.
+
+**Colour is the series, lightness the component.** Components are darker/lighter tints of
+their series colour, never the colour itself — so an undivided bar never reads as "all one
+component" — and share one tint level across series, so the legend shows them once, in grey.
+`hatches=True` adds a hatch per component for a black-and-white print. The default palette is
+`tol_bright` (Okabe–Ito opens on black, right for a curve, a slab for a bar).
+
+| Option | Default | |
+|:--|:--|:--|
+| `sort` | `None` | `"descending"`, `"ascending"`, `"name"`, or a list (unlisted categories follow). Read on `reference` (first series by default). |
+| `show_total` / `total` | `True` / `"Total"` | Hide the Total bar; rename the Total category. |
+| `orientation` | `"v"` | `"h"` for long category names (first category on top). |
+| `labels` | `"percent"` | `"value"`, `"both"`, `None`. `total_label` likewise (`"value"`). |
+| `percent_fmt` / `value_fmt` / `decimal` | `".1f"` / `".3g"` / `"."` | `decimal=","` for a French figure. |
+| `part_labels`, `hatches` | `True`, `False` | Shares inside segments; hatches per component. |
+| `palette`, `colors` | `"tol_bright"`, `None` | `colors={"Baseline": "k"}` pins a series. |
+| `width`, `gap` | `0.8`, `0.0` | Group width (category slots); gap between bars of a group. |
+| `legend` | `"auto"` | Shown with several series or components; `True`/`False`/a `loc`. |
+
+`plot_bars` returns a `BarResult` (patches keyed `(series, category, component)`, labels
+keyed `(series, category)`, positions, colours) for a hook that wants to retouch something.
+
+### Comparing series
+
+```python
+fig, (ax_bars, ax_delta), res = plot_bar_comparison(
+    data, reference="Baseline", delta="relative", sort="descending")
+```
+
+![bar comparison](00_DOC/FIGURES/40_bars_comparison.png)
+
+The panel under the bars (beside them with `orientation="h"`) shows, per category, each
+series' difference to the reference — `(s − ref) / |ref|` in % (`delta="relative"`) or
+`s − ref` (`"absolute"`) — signed labels, axis symmetric about zero, Total included. A zero
+reference in relative mode is a hole, not an infinity. Every `plot_bars` option passes through.
+
+### From a DataFrame
+
+```python
+from cfd_plot import bar_data_from_frame
+
+# one row per (config, category[, component]); empty component = the category's value
+bd = bar_data_from_frame(df, value="CD_counts", category="part", series="config",
+                         component="kind", component_as="fraction")
+plot_bars(ax, bd)
+```
+
+Component rows are absolute values (`component_as="value"`, the bar is their sum unless a
+category row states it — then they must agree) or fractions of the category row
+(`"fraction"`, must sum to 1). Duplicate rows are refused, naming the row.
+
+---
+
 ## API reference
 
 | Group | Functions |
@@ -2320,6 +2415,7 @@ fixed_sweeps)` is the analogue of `include_curve`.
 | **Figure assembly** | `panel_labels`, `set_palette`, `palette_context`, `palette_colors`, `PALETTES` |
 | **Cartographies** | `batch_carto`, `CartoSpec`, `DeltaSpec`, `RegionSpec`, `EquilibreSpec`, `CARTO_KEY` |
 | **Domain regions** | `plot_domains`, `domain_segments`, `Domain`, `DomainSpan` |
+| **Bar charts** | `plot_bars`, `plot_bar_comparison`, `bar_data`, `bar_data_from_frame`, `Split`, `BarData`, `BarResult` |
 | **PDF reports** | `pdf_report`, `contact_sheet`, `ReportSection`, `PdfReportSpec`, `PAGE_SIZES`; `batch_plot(..., pdf_report=...)` |
 
 ---

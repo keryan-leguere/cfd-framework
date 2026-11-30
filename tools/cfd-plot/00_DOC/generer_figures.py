@@ -28,6 +28,7 @@ import pandas as pd
 from cfd_plot import (
     PALETTES,
     FoldSpec,
+    Split,
     add_reference_lines,
     add_shared_colorbar,
     add_textbox,
@@ -53,6 +54,8 @@ from cfd_plot import (
     panel_labels,
     pdf_report,
     plot_bar,
+    plot_bar_comparison,
+    plot_bars,
     plot_contour,
     plot_contour_quiver,
     plot_contourf,
@@ -1142,6 +1145,40 @@ def fig_palettes() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 39–40 — breakdown bar charts
+# ---------------------------------------------------------------------------
+
+def _drag_breakdown():
+    """Drag counts of three configurations, the wing split pressure/friction."""
+    return {
+        "Baseline": {"Fuselage": 120.0, "Wing": Split(210.0, {"Pressure": 0.80, "Friction": 0.20}),
+                     "Tail": 45.0, "Nacelles": 22.0, "Total": 420.0},
+        "Winglet": {"Fuselage": 118.0, "Wing": Split(190.0, {"Pressure": 0.75, "Friction": 0.25}),
+                    "Tail": 47.0, "Nacelles": 20.0, "Total": 392.0},
+        "Long tail": {"Fuselage": 125.0, "Wing": Split(200.0, {"Pressure": 0.70, "Friction": 0.30}),
+                      "Tail": 40.0, "Nacelles": 24.0, "Total": 405.0},
+    }
+
+
+def fig_bars() -> None:
+    use_style("paper")
+    data = _drag_breakdown()
+
+    fig, axes = new_figure(1, 2, figsize=(11, 4.2))
+    plot_bars(axes[0], data, sort="descending", value_label="Drag [counts]")
+    set_title(axes[0], "plot_bars — 3 series, wing split, % of Total")
+    plot_bars(axes[1], {"Baseline": data["Baseline"]}, sort="descending", orientation="h",
+              labels="both", decimal=",", value_label="Drag [counts]")
+    set_title(axes[1], 'orientation="h", labels="both", decimal=","')
+    _write(fig, "39_bars_breakdown")
+
+    fig, _, _ = plot_bar_comparison(data, sort="descending", figsize=(7, 5.2),
+                                    value_label="Drag [counts]")
+    set_suptitle(fig, "plot_bar_comparison — delta to the first series")
+    _write(fig, "40_bars_comparison")
+
+
+# ---------------------------------------------------------------------------
 # 24 — contact sheet and PDF report
 # ---------------------------------------------------------------------------
 
@@ -1254,6 +1291,7 @@ def main() -> None:
     fig_carto_zones()
     fig_panel_labels()
     fig_palettes()
+    fig_bars()
     fig_pdf_report()
     print("Done.")
 

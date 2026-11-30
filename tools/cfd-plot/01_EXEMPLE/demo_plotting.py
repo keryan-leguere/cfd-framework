@@ -776,6 +776,31 @@ make_legend(ax)
 plt.show()
 
 # %% [markdown]
+# ### Breakdowns: `plot_bars` and `plot_bar_comparison`
+#
+# For a breakdown against a Total — several series side by side, a category
+# split into components, % of the Total above each bar, Total last — use
+# `plot_bars`. The Total is always given (never computed: in CFD it is not the
+# sum of the parts).
+
+# %%
+from cfd_plot import Split, plot_bar_comparison, plot_bars
+
+use_style("paper")
+drag = {
+    "Baseline": {"Fuselage": 120.0, "Wing": Split(210.0, {"Pressure": 0.8, "Friction": 0.2}),
+                 "Tail": 45.0, "Nacelles": 22.0, "Total": 420.0},
+    "Winglet": {"Fuselage": 118.0, "Wing": Split(190.0, {"Pressure": 0.75, "Friction": 0.25}),
+                "Tail": 47.0, "Nacelles": 20.0, "Total": 392.0},
+}
+fig, ax = new_figure()
+plot_bars(ax, drag, sort="descending", value_label="Drag [counts]")
+plt.show()
+
+fig, (ax_bars, ax_delta), res = plot_bar_comparison(drag, sort="descending", value_label="Drag [counts]")
+plt.show()
+
+# %% [markdown]
 # ---
 # ## 19. `dual_axis` — styled secondary Y-axis (twinx)
 #
@@ -1658,6 +1683,8 @@ plt.show()
 # | `set_axis_sci(ax, axis="y", ...)` | Clean scientific notation on axis |
 # | `annotate_point(ax, text, xy=..., ...)` | Annotation arrow with consistent styling |
 # | `plot_bar(ax, categories, values, ...)` | Bar chart with old-style edge styling |
+# | `plot_bars(ax, data, sort=..., ...)` | Breakdown bars: series, components, % of Total |
+# | `plot_bar_comparison(data, reference=...)` | Bars + delta panel vs a reference series |
 # | `dual_axis(ax, ylabel=..., color=...)` | Styled secondary Y-axis (twinx) |
 # | `make_figure_legend(fig, ...)` | Single legend for multi-axes figures |
 # | `add_shared_colorbar(fig, mappable, ...)` | Shared colorbar matching axes height |

@@ -91,6 +91,17 @@ from .carto import (
     batch_carto,
 )
 
+# --- Breakdown bar charts ---------------------------------------------------
+from .bars import (
+    BarData,
+    BarResult,
+    Split,
+    bar_data,
+    bar_data_from_frame,
+    plot_bar_comparison,
+    plot_bars,
+)
+
 # --- Domain regions ----------------------------------------------------------
 from .domains import (
     Domain,
@@ -165,6 +176,13 @@ __all__ = [
     "apply_marker_style",
     "fill_between_curves",
     "plot_bar",
+    "plot_bars",
+    "plot_bar_comparison",
+    "bar_data",
+    "bar_data_from_frame",
+    "BarData",
+    "BarResult",
+    "Split",
     "plot_line",
     "plot_with_band",
     # 2D scalar field

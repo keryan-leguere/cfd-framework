@@ -41,6 +41,7 @@ import numpy as np
 import pytest
 
 from cfd_plot import (
+    Split,
     add_reference_lines,
     add_shared_colorbar,
     add_textbox,
@@ -54,6 +55,8 @@ from cfd_plot import (
     mask_field,
     new_figure,
     plot_bar,
+    plot_bar_comparison,
+    plot_bars,
     plot_contour,
     plot_contour_quiver,
     plot_contourf,
@@ -173,6 +176,28 @@ def test_plot_with_band():
 def test_plot_bar():
     fig, ax = new_figure(figsize=(6, 4))
     plot_bar(ax, ["SA", "k-w SST", "k-e", "EXP"], [0.482, 0.474, 0.455, 0.489], color="C0")
+    return fig
+
+
+_BREAKDOWN = {
+    "A": {"Fuselage": 120.0, "Wing": Split(210.0, {"Pressure": 0.8, "Friction": 0.2}),
+          "Tail": 45.0, "Total": 400.0},
+    "B": {"Fuselage": 118.0, "Wing": Split(190.0, {"Pressure": 0.75, "Friction": 0.25}),
+          "Tail": 47.0, "Total": 380.0},
+}
+
+
+@pytest.mark.mpl_image_compare(**MPL)
+def test_plot_bars_breakdown():
+    """Grouped series, stacked components, % of Total, Total last."""
+    fig, ax = new_figure(figsize=(6, 4))
+    plot_bars(ax, _BREAKDOWN, sort="descending", value_label="Drag [counts]")
+    return fig
+
+
+@pytest.mark.mpl_image_compare(**MPL)
+def test_plot_bar_comparison():
+    fig, _, _ = plot_bar_comparison(_BREAKDOWN, sort="descending", figsize=(6, 5))
     return fig
 
 
