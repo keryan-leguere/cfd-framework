@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compile les sources Fortran en module Python avec f2py.
 #
-#   bash construire.sh                                      # aerolib, -O2, dans ce dossier
+#   bash construire.sh                                      # aerolib, options par défaut de f2py, ici
 #   FFLAGS="-O3 -ffast-math" bash construire.sh aerolib_o3  # une autre compilation, sous un autre nom
 #   FC=ifx bash construire.sh aerolib /ailleurs             # autre compilateur, autre dossier
 #
@@ -19,10 +19,15 @@
 # tant que numpy.distutils existe (Python < 3.12), meson sinon.
 # Avec distutils, sans FC ni FFLAGS, la commande est la plus simple qui soit,
 # « python -m numpy.f2py -c -m NOM SOURCES -I… » : rien d'autre n'est passé, et
-# numpy.distutils garde ses options (-O3 -funroll-loops pour gfortran). FC donné
+# numpy.distutils garde ses options : pour gfortran, -Wall -g -ffixed-form
+# -fno-second-underscore -fPIC (fixes) et -O3 -funroll-loops (optimisation). FC donné
 # ajoute --fcompiler/--f77exec/--f90exec ; FFLAGS donné passe par --opt (en variable
-# d'environnement, numpy.distutils remplacerait aussi -fPIC).
+# d'environnement, numpy.distutils remplacerait aussi -fPIC) et ne remplace que la
+# partie optimisation.
 # Avec meson, FC et FFLAGS (défaut -O2) passent en variables d'environnement, que meson lit.
+#
+# Les options que le compilateur a vraiment reçues sont relues dans ce que f2py a
+# fait, affichées à la fin et écrites au journal (« options réelles »).
 #
 # Journal : <DOSSIER>/<NOM>.compilation.log — machine, compilateur, options, backend,
 # commandes réellement passées au compilateur, empreintes des sources et du module,
@@ -94,7 +99,7 @@ if "$PY" -c "import numpy.distutils" >/dev/null 2>&1; then
         OPTIONS_F2PY+=(--opt="$FFLAGS")
         FFLAGS_ENV="$FFLAGS"
     else
-        FFLAGS_ENV="(défaut de numpy.distutils)"
+        FFLAGS_ENV="(non données : défaut de numpy.distutils, voir « options réelles »)"
     fi
     unset FFLAGS
     BUILD_DIR=()                 # rien à y lire sous distutils : f2py prend son propre dossier
@@ -138,6 +143,7 @@ ecrire_journal() {
         echo "                  $("$FC" --version 2>&1 | head -1)"
         echo "cible           : $("$FC" -dumpmachine 2>/dev/null || echo '?')"
         echo "options FFLAGS  : $FFLAGS_ENV"
+        echo "options réelles : ${OPTIONS_REELLES:-(non trouvées dans la sortie de f2py)}"
         echo "C (enveloppe)   : ${CC:-cc} -> $(command -v "${CC:-cc}" || echo introuvable)"
         echo "                  $("${CC:-cc}" --version 2>&1 | head -1)"
         echo
@@ -195,16 +201,52 @@ EOF
     } > "$JOURNAL"
 }
 
+# Les options que le compilateur a vraiment reçues, lues dans ce que f2py a fait :
+# numpy.distutils les annonce (« Fortran f77 compiler: /usr/bin/gfortran -Wall … -O3
+# -funroll-loops ») ; meson les écrit dans compile_commands.json. Le compilateur, -I,
+# -J, -o, -c et le fichier compilé sont omis : il reste les options.
+options_reelles() {
+    if [[ $BACKEND == distutils ]]; then
+        sed -nE 's/^(INFO: )?Fortran f77 compiler: *[^ ]+ *//p' "$TMP/f2py.log" 2>/dev/null | head -1
+        return 0
+    fi
+    local cc_json
+    cc_json="$(find "$TMP" -name compile_commands.json 2>/dev/null | head -1)"
+    [[ -n "$cc_json" ]] || return 0
+    "$PY" -c '
+import json, shlex, sys
+for e in json.load(open(sys.argv[1])):
+    if e["file"].lower().endswith((".f", ".for", ".f90")):
+        garde, saute = [], False
+        for m in shlex.split(e["command"])[1:]:
+            if saute:
+                saute = False
+            elif m in ("-o", "-c"):
+                saute = m == "-o"
+            elif not m.startswith(("-I", "-J")) and m != e["file"]:
+                garde.append(m)
+        print(" ".join(garde))
+        break
+' "$cc_json"
+}
+
 if ! (cd "$TMP" && "${COMMANDE[@]}" > f2py.log 2>&1); then
     cat "$TMP/f2py.log" >&2
+    OPTIONS_REELLES="$(options_reelles)"
     ecrire_journal "ÉCHEC"
     echo "échec de f2py (backend $BACKEND) — journal : $JOURNAL" >&2
     exit 1
 fi
 mv "$TMP"/"$NOM".*.so "$DOSSIER"/
 SO="$(ls "$DOSSIER"/"$NOM".*.so)"
+OPTIONS_REELLES="$(options_reelles)"
 ecrire_journal "réussie" "$SO"
-echo "$SO  ($FC $FFLAGS_ENV, backend $BACKEND)"
+echo "$SO  ($FC, backend $BACKEND)"
+if [[ $BACKEND == distutils && -z "$FFLAGS_DONNE" ]]; then
+    echo "options : ${OPTIONS_REELLES:-?}  (défaut de numpy.distutils, aucune option ajoutée)"
+else
+    echo "options : ${OPTIONS_REELLES:-?}  (FFLAGS = $FFLAGS_ENV)"
+fi
 echo "journal : $JOURNAL"
 
 # Ce que f2py a exposé : « sorties = routine(entrées) », ou un COMMON.

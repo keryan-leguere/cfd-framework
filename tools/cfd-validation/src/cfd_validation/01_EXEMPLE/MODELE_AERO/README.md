@@ -26,6 +26,8 @@ MODELE_AERO/
 │   ├── exemple_appel.py
 │   ├── exemple_dispersion.py  tirages hors du modèle (cfd-dispersion), polaires en faisceau (batch_plot)
 │   ├── calcul_yaml.py       points de vol d'un fichier YAML → CSV (clé « tirage » : dispersions)
+│   ├── defauts_init.yaml    valeurs par défaut des arguments d'init, une section par phase
+│   ├── lois_dispersion.yaml lois de dispersion et arguments de AERDSP qu'elles remplissent
 │   └── exemple_pdv*.yaml
 ├── VALIDATION/            tests cfd-validation, par l'encapsulation (un répertoire par test)
 │   ├── RUN_VALIDATION.sh    lance chaque test dans son répertoire, puis le récapitulatif SORTIE/RECAP.txt
@@ -44,11 +46,13 @@ MODELE_AERO/
 ├── OUTILS/
 │   ├── generer_tables.py    régénère SOURCES/aero_tables.f
 │   ├── generer_classe.py  début de la classe d'un seul tenant (jusqu'aux défauts), et sa vérification
+│   ├── generer_yaml_defauts.py      écrit PYTHON/defauts_init.yaml (valeurs d'init, par phase)
+│   ├── generer_yaml_lois.py         écrit PYTHON/lois_dispersion.yaml (lois, arguments de AERDSP)
 │   ├── generer_yaml_elementaire.py  écrit PYTHON/exemple_pdv_elementaire.yaml (arguments Fortran)
 │   ├── generer_yaml_calcul_aero.py  écrit PYTHON/exemple_pdv.yaml (paramètres de calcul_aero)
 │   ├── generer_libelles.py  bloc LIBELLES de VALIDATION/tables_modele.py, à coller
 │   ├── domaines_validite.py  domaines de validité des tables, dans les arguments du calcul (figures)
-│   ├── squelettes.py      ce que partagent les trois générateurs
+│   ├── squelettes.py      ce que partagent les générateurs (classe, YAML, alignement)
 │   └── nettoyer.cmake       efface les sorties (cibles nettoyer, nettoyer_tout)
 ├── CMakeLists.txt         les commandes de base en un point d'entrée (facultatif)
 ├── cmake.sh               une cible CMake en une commande (configure build/ au besoin)
@@ -114,6 +118,17 @@ bash cmake.sh validation             # n'importe quelle cible, ou plusieurs
 
 Les réglages restent ceux de `build/` : `cmake -B build -DFFLAGS="-O3 -march=native"`
 une fois, puis `bash cmake.sh` comme d'habitude.
+
+**Par défaut, CMake ne passe ni `FC` ni `FFLAGS`** : `cmake --build build` lance
+exactement la même commande que `bash PYTHON/construire.sh` à la main, et f2py
+garde ses options (sous numpy.distutils, pour gfortran : `-Wall -g -ffixed-form
+-fno-second-underscore -fPIC -O3 -funroll-loops`, affichées à la fin de la
+compilation et écrites au journal, « options réelles »). Donner `-DFC=…` ou
+`-DFFLAGS=…` ajoute à f2py `--fcompiler/--f77exec/--f90exec` ou `--opt`, ce qui
+a déjà fait échouer l'édition de liens sur une machine où la commande nue passe.
+Un `build/` configuré avant ce changement garde en cache `FC=gfortran` et
+`FFLAGS=-O2` : le reconfigurer avec `cmake -B build -DFC= -DFFLAGS=` (ou effacer
+`build/`).
 
 Autres cibles : `exemple`, `domaines` (ci-dessous), `pdv` (points de vol d'un YAML → CSV, `-DPDV_YAML=…`), `lecture`, `bornes`, `interpolation`, `formules`, `integration` (un test
 seul), `verifier_tables`, `tables`. Réglages : `-DPYTHON=…` (défaut

@@ -3,13 +3,14 @@
 Le test 06 (``06_DISPERSION/06_dispersion.py``) vérifie deux choses :
 
 1. **les lois de construction** — les biais et facteurs d'échelle tirés suivent
-   bien les lois de la classe (``ModeleAero.DICT_LAW``), et ceux que le code
+   bien les lois du modèle (``PYTHON/lois_dispersion.yaml``), et ceux que le code
    applique *réellement*, identifiés sur ses sondes, aussi ;
 2. **la réponse du modèle** — à chaque appel, la valeur dispersée sondée après
    AERDSP vaut ``B + F · valeur lue dans la table`` (convention ``lineaire``),
    au bit près, et la grandeur délivrée suit la loi combinée qu'on en attend.
 
-Rien ici ne recopie une loi : elles sont **reprises de la classe**. On déclare
+Rien ici ne recopie une loi : elles sont **reprises du modèle** (le YAML que lit
+``ModeleAero``, avec la convention et les arguments de AERDSP). On déclare
 seulement où regarder (les sondes, après calcul), où appeler (les points de
 vol) et combien tirer.
 
@@ -30,18 +31,25 @@ if str(PYTHON) not in sys.path:
 
 from modele_aero import ModeleAero  # noqa: E402
 
-#: Les lois : **celles de la classe**, telles quelles (format cfd-dispersion).
-DICT_LAW: dict[str, dict[str, float]] = ModeleAero.DICT_LAW
-#: La relation que le code applique, celle de la classe : c' = B + F · c.
-CONVENTION: str = ModeleAero.CONVENTION
-#: Coefficient → arguments de AERDSP (biais | None, facteur), ceux de la classe.
-DISPERSION: dict[str, tuple[str | None, str]] = ModeleAero.DISPERSION
+_LOIS = ModeleAero.lire_lois()
+if _LOIS is None:
+    raise SystemExit("ModeleAero.FICHIER_LOIS = None : pas de dispersion, rien à valider au test 06")
+#: Le fichier des lois du modèle (ModeleAero.FICHIER_LOIS).
+FICHIER_LOIS: Path = ModeleAero.chemin_fichier(ModeleAero.FICHIER_LOIS or "")
+#: Les lois : **celles du modèle**, telles quelles (format cfd-dispersion).
+DICT_LAW: dict[str, dict[str, float]] = _LOIS.table
+#: Corrélation déclarée dans le fichier des lois (None : composantes indépendantes).
+CORRELATION: Any = _LOIS.correlation
+#: La relation que le code applique, celle des lois : c' = B + F · c.
+CONVENTION: str = _LOIS.convention
+#: Coefficient → arguments de AERDSP (biais | None, facteur), ceux des lois.
+DISPERSION: dict[str, tuple[str | None, str]] = _LOIS.correspondance
 
 #: Coefficient → (sonde de la valeur lue dans la table, sonde de la même après dispersion).
 #: Lues **après** le calcul (COMMON /PROBE/ et /PRBDSP/, SOURCES/aero_probe.inc).
 SONDES: dict[str, tuple[str, str]] = {c: (f"valid_tab_{c.lower()}", f"valid_dsp_{c.lower()}") for c in DISPERSION}
 
-#: Points de vol, en arguments de AERCAL (les arguments d'init sont ceux de DEFAUTS).
+#: Points de vol, en arguments de AERCAL (les arguments d'init : leurs valeurs par défaut).
 #: Choisis pour que **chaque** coefficient dispersé y soit lu et non nul, avec des
 #: valeurs différentes d'un point à l'autre (il en faut deux pour identifier B et F) :
 #: dérapage non nul (CY, CL, CN), propulsion allumée (ΔCX propulsion), braquages

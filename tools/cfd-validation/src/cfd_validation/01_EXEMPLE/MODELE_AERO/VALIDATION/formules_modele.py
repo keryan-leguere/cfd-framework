@@ -62,7 +62,7 @@ DOMAINE_INIT: dict[str, tuple[Any, Any]] = {
 }
 #: AERDSP : coefficient → (biais | None, facteur, sonde lue dans la table, sonde après dispersion).
 DISPERSIONS: dict[str, tuple[str | None, str, str, str]] = {
-    c: (b, f, f"valid_tab_{c.lower()}", f"valid_dsp_{c.lower()}") for c, (b, f) in ModeleAero.DISPERSION.items()
+    c: (b, f, f"valid_tab_{c.lower()}", f"valid_dsp_{c.lower()}") for c, (b, f) in ModeleAero.correspondance().items()
 }
 
 # -- les formules ----------------------------------------------------------------------

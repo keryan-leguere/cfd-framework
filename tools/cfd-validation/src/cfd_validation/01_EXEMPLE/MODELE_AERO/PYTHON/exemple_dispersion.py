@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Le modèle aéro dispersé : tirage hors du modèle, appel, polaires en faisceau.
 
-    python exemple_dispersion.py [-n 50] [--graine 2026] [--sortie SORTIE/DISPERSION] [--jobs 2]
+    python exemple_dispersion.py [-n 50] [--graine 1] [--sortie SORTIE/DISPERSION] [--jobs 2]
 
 Les biais et facteurs d'échelle sont **tirés hors du modèle** (cfd-dispersion,
-lois ``ModeleAero.DICT_LAW``) puis passés au Fortran par la phase AERDSP, qui
-applique ``c' = B + F · c`` à chaque valeur lue dans une table. Sans tirage, le
-modèle ne disperse rien.
+lois de ``lois_dispersion.yaml``) puis passés au Fortran par la phase AERDSP, qui
+applique ``c' = B + F · c`` à chaque valeur lue dans une table. Sans
+``n_tirage``, un seul tirage, neutre : le modèle ne disperse rien.
 
   1. un point, neutre puis dispersé, en arguments Fortran (sondes avant/après) ;
-  2. un lot de n tirages × une polaire en alpha × deux Mach, par ``calcul_aero`` ;
-  3. la même polaire au tirage neutre : la référence, donc les courbes ;
-  4. ``cfd_plot.batch_plot`` sur la référence, avec ``hook_dispersion_tableau``
+  2. ``calcul_aero(polaire, n_tirage=n)`` : n tirages × une polaire en alpha × deux
+     Mach, le numéro de tirage en colonne ``tirage`` ;
+  3. la même polaire sans ``n_tirage`` (tirage neutre) : la référence, donc les courbes ;
+  4. ``vers_cfd_dispersion`` puis ``valider_lot`` : les tirages suivent les lois ;
+  5. ``cfd_plot.batch_plot`` sur la référence, avec ``hook_dispersion_tableau``
      sur le lot : faisceau, enveloppe min/max, ±kσ ; puis la planche repliée
      « un panneau par Mach ».
 
@@ -67,8 +69,8 @@ def polaire() -> pd.DataFrame:
     return pd.DataFrame(lignes)
 
 
-def un_point(modele: ModeleAero, lot: list[Any]) -> None:
-    """1. Un point en arguments Fortran : neutre, puis le premier tirage du lot.
+def un_point(modele: ModeleAero, graine: int) -> None:
+    """1. Un point en arguments Fortran : neutre, puis un tirage des lois.
 
     Les sondes avant (``valid_tab_*``) et après (``valid_dsp_*``) dispersion ne
     sont montrées que si le module les a : sans COMMON /PRBDSP/ (ou /PROBE/),
@@ -85,15 +87,19 @@ def un_point(modele: ModeleAero, lot: list[Any]) -> None:
         "dm":     5.0,
         "dn":     0.0,
     }])
-    neutre = modele.calcul_aero_elementaire(point)                    # sans tirage : neutre
-    disperse = modele.calcul_aero_elementaire(point, tirage=lot[0])   # un tirage, toutes les lignes
-    sondes = all(f"valid_{q}_{c.lower()}" in disperse for q in ("tab", "dsp") for c in modele.DISPERSION)
-    print("1. un point (mach 0.8, alpha 4°), tirage 0"
+    correspondance = modele.correspondance()
+    neutre = modele.calcul_aero_elementaire(point)                                # tirage neutre, numéro 0
+    disperse = modele.calcul_aero_elementaire(point, n_tirage=1, graine=graine)   # un tirage des lois
+    print("   valeurs neutres de AERDSP (tirage_neutre de cfd-dispersion, convention "
+          f"{modele.convention()}) : "
+          + ", ".join(f"{n}={neutre[n].item():g}" for n in modele.arguments_dispersion))
+    sondes = all(f"valid_{q}_{c.lower()}" in disperse for q in ("tab", "dsp") for c in correspondance)
+    print("1. un point (mach 0.8, alpha 4°), un tirage"
           + (" — sondes de table, avant et après AERDSP :" if sondes else
              " (pas de sonde après dispersion, COMMON /PRBDSP/, dans ce module : le tirage seul) :"))
     entete = f"   {'coeff':6s} {'biais':>9s} {'FE':>8s}"
     print(entete + (f" {'table':>10s} {'dispersé':>10s} {'B + F·table':>11s}" if sondes else ""))
-    for coeff, (arg_b, arg_f) in modele.DISPERSION.items():
+    for coeff, (arg_b, arg_f) in correspondance.items():
         b = disperse[arg_b].item() if arg_b else 0.0
         f = disperse[arg_f].item()
         ligne = f"   {coeff:6s} {b:9.5f} {f:8.5f}"
@@ -107,12 +113,9 @@ def un_point(modele: ModeleAero, lot: list[Any]) -> None:
         exact = all(
             disperse[f"valid_dsp_{c.lower()}"].item()
             == (disperse[b].item() if b else 0.0) + disperse[f].item() * disperse[f"valid_tab_{c.lower()}"].item()
-            for c, (b, f) in modele.DISPERSION.items()
+            for c, (b, f) in correspondance.items()
         )
-        print(f"   sonde après dispersion = B + F·sonde de table, au bit près : {'oui' if exact else 'NON'}")
-    sans = modele.calcul_aero_elementaire(point, tirage=modele.tirage_neutre())
-    identique = all(sans[c].item() == neutre[c].item() for c in ("cx", "cy", "cz", "cl", "cm", "cn"))
-    print(f"   tirage_neutre() = pas de tirage, au bit près : {'oui' if identique else 'NON'}\n")
+        print(f"   sonde après dispersion = B + F·sonde de table, au bit près : {'oui' if exact else 'NON'}\n")
 
 
 def dictionnaires(reference: pd.DataFrame) -> dict[str, Any]:
@@ -139,7 +142,7 @@ def dictionnaires(reference: pd.DataFrame) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("-n", type=int, default=50, help="nombre de tirages (défaut 50)")
-    p.add_argument("--graine", type=int, default=2026, help="graine du lot (défaut 2026)")
+    p.add_argument("--graine", type=int, default=1, help="graine du lot (défaut 1)")
     p.add_argument("--sortie", type=Path, default=ICI / "SORTIE" / "DISPERSION", help="dossier des figures")
     p.add_argument("--jobs", type=int, default=2, help="processus de rendu de batch_plot")
     args = p.parse_args(argv)
@@ -151,14 +154,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{erreur}\n  → pip install -e tools/cfd-dispersion tools/cfd-plot", file=sys.stderr)
         return 1
 
-    modele = ModeleAero()
-    lot = modele.tirer(args.n, graine=args.graine)  # hors du modèle : cfd-dispersion, lois de la classe
-    un_point(modele, lot)
+    from cfd_dispersion import valider_lot
 
-    # 2. le lot : chaque point de la polaire × chaque tirage (colonne « tirage »)
+    modele = ModeleAero()
+    un_point(modele, args.graine)
+
+    # 2. le lot : chaque point de la polaire × chaque tirage (tirés hors du modèle, colonne « tirage »)
     df = polaire()
-    disperse = modele.calcul_aero(modele.plan_disperse(df, lot))
-    # 3. la référence : le même modèle, sans tirage (neutre)
+    disperse = modele.calcul_aero(df, n_tirage=args.n, graine=args.graine)
+    # 3. la référence : le même modèle, sans n_tirage (un tirage neutre)
     reference = modele.calcul_aero(df)
     print(f"2. lot      : {len(disperse)} lignes ({args.n} tirages × {len(ALPHAS)} alpha × {len(MACHS)} Mach)")
     print(f"3. référence: {len(reference)} lignes (tirage neutre)")
@@ -169,7 +173,15 @@ def main(argv: list[str] | None = None) -> int:
     args.sortie.mkdir(parents=True, exist_ok=True)
     disperse.to_csv(args.sortie / "lot_disperse.csv", index=False)
 
-    # 4. batch_plot : la référence fait les courbes, le hook ajoute la dispersion
+    # 4. au format de cfd-dispersion (bcx … renommés CX_Biais …), puis ses propres contrôles
+    plat = modele.vers_cfd_dispersion(disperse)
+    verdicts = valider_lot(plat, modele.lois(), unique_par=("tirage",))
+    print(f"4. valider_lot sur vers_cfd_dispersion : {int(verdicts['valide'].sum())}/{len(verdicts)} "
+          "composantes conformes à lois_dispersion.yaml")
+    print("   (risque global 5 %, Šidák : sur un petit lot, un rejet isolé peut être un faux positif —\n"
+          "    la validation des dispersions, c'est le test 06 : VALIDATION/06_DISPERSION)")
+
+    # 5. batch_plot : la référence fait les courbes, le hook ajoute la dispersion
     dicts = dictionnaires(reference)
     # serie = le LIBELLÉ de la courbe nominale (c'est lui que le hook cherche sur les axes)
     hook = hook_dispersion_tableau(disperse, serie=SERIE)
@@ -179,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
                          formats=("png",), report=False, n_jobs=args.jobs, on_before_save=hook,
                          fold=FoldSpec(kind="context", layout="subplot"))
     planches = [c for c in replies if "FOLD" in c.parts]
-    print(f"4. batch_plot : {len(ecrits)} polaires dispersées, {len(planches)} planche(s) « un panneau par Mach »")
+    print(f"5. batch_plot : {len(ecrits)} polaires dispersées, {len(planches)} planche(s) « un panneau par Mach »")
     for chemin in [*ecrits, *planches]:
         print(f"   {Path(chemin).relative_to(args.sortie)}")
     return 0

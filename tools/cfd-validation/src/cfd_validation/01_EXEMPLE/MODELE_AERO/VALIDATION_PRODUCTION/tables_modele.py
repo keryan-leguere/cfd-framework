@@ -83,8 +83,9 @@ __all__ = [
 ]
 
 #: Valeur de chaque argument Fortran quand la table ne le pilote pas : **celles du
-#: modèle**, rien à réécrire ici — ModeleAero.DEFAUTS pour les phases d'init (AERINI,
-#: AERCFG), ModeleAero.DEFAUTS_CALCUL pour AERCAL (PYTHON/modele_aero.py).
+#: modèle**, rien à réécrire ici — PYTHON/defauts_init.yaml pour AERINI et AERCFG, le
+#: tirage neutre des lois (PYTHON/lois_dispersion.yaml) pour AERDSP, ModeleAero.DEFAUTS_CALCUL
+#: pour AERCAL (PYTHON/modele_aero.py).
 #: charger_modele refuse un modèle qui n'en donne pas une par argument.
 #: Pour une valeur propre à la validation : {**ModeleAero.defauts_complets(), "biaicx": 0.005}.
 DEFAUTS: dict[str, Any] = ModeleAero.defauts_complets()
@@ -240,7 +241,7 @@ def charger_modele(module: str, dossier: Path) -> ModeleAero | None:
     manquants = [n for n in modele.colonnes_obligatoires if n not in DEFAUTS]
     if manquants:  # chaque test pilote les arguments que ses tables ne pilotent pas
         print(f"erreur : pas de valeur par défaut pour {', '.join(manquants)} — à déclarer dans "
-              "ModeleAero.DEFAUTS (init) ou ModeleAero.DEFAUTS_CALCUL (calcul), PYTHON/modele_aero.py",
+              "PYTHON/defauts_init.yaml (init) ou ModeleAero.DEFAUTS_CALCUL (calcul, PYTHON/modele_aero.py)",
               file=sys.stderr)
         return None
     return modele

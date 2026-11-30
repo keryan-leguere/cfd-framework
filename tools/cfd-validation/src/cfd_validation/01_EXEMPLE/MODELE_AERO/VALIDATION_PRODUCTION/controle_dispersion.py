@@ -7,10 +7,10 @@ statistique, loi combinée, figures) : le paquet cfd_validation n'en dépend pas
 Six contrôles, du tirage à la grandeur délivrée :
 
 ====  ==============================  ===============================================
-C1    lois tirées                     les (B, F) du lot suivent ``DICT_LAW``
+C1    lois tirées                     les (B, F) du lot suivent les lois (``lois_dispersion.yaml``)
                                       (support, moyenne, écart-type, forme ; Šidák)
 C2    lois appliquées                 les (B, F) que le code applique *vraiment*,
-                                      identifiés sur ses sondes, suivent ``DICT_LAW``
+                                      identifiés sur ses sondes, suivent les lois (``lois_dispersion.yaml``)
 C3    identification = tirage         ces (B, F) identifiés sont ceux qu'on a tirés
 C4    réponse, appel par appel        ``valid_dsp = B + F · valid_tab`` (au bit près)
 C5    loi de la grandeur délivrée     à chaque point de vol, ``valid_dsp`` suit la loi
@@ -205,7 +205,7 @@ def executer(
     console = Console(record=True, width=120, highlight=False)
     debut = datetime.now(timezone.utc)
 
-    lois = cd.charger_lois({c: dict(v) for c, v in cfg.DICT_LAW.items()})
+    lois = cd.charger_lois(cfg.DICT_LAW, correlation=cfg.CORRELATION)
     lois_tirees = lois if lois_de_tirage is None else cd.charger_lois({c: dict(v) for c, v in lois_de_tirage.items()})
     lot = cd.tirer_lot(lois_tirees, n_tirages, graine=graine, convention_=cfg.CONVENTION, methode=methode)
     par_numero = {t.numero: t for t in lot}
@@ -218,7 +218,7 @@ def executer(
     console.print(f"  {'convention':<12s} {cfg.CONVENTION} : {cd.convention(cfg.CONVENTION).formule}")
     console.print(f"  {'lot':<12s} {n_tirages} tirages, {methode}, graine {graine} — "
                   f"{len(pdv)} points de vol, {n_tirages * len(pdv)} appels")
-    table = Table(title="Lois (ModeleAero.DICT_LAW) — ET est une demi-étendue", title_justify="left")
+    table = Table(title=f"Lois ({cfg.FICHIER_LOIS.name}) — ET est une demi-étendue", title_justify="left")
     for col in ("coeff", "arguments", "biais", "facteur"):
         table.add_column(col)
     for coeff, loi in lois.items():
@@ -227,9 +227,13 @@ def executer(
     console.print(table)
 
     # -- appels -------------------------------------------------------------
+    # sans n_tirage : les valeurs par défaut du modèle ; neutre : le tirage neutre de cfd-dispersion,
+    # posé explicitement dans les arguments ; appels : chaque point × chaque tirage du lot
     sans = modele.calcul_aero_elementaire(pdv)
-    neutre = modele.calcul_aero_elementaire(pdv, tirage=cd.tirage_neutre(lois, convention_=cfg.CONVENTION))
-    appels = modele.calcul_aero_elementaire(modele.plan_disperse(pdv, lot))
+    colonnes_neutres = modele.colonnes_du_tirage(cd.tirage_neutre(lois, convention_=cfg.CONVENTION))
+    neutre = modele.calcul_aero_elementaire(pdv.assign(**colonnes_neutres, tirage=0))
+    plan = pd.concat([pdv.assign(**modele.colonnes_du_tirage(t), tirage=t.numero) for t in lot], ignore_index=True)
+    appels = modele.calcul_aero_elementaire(plan)
     if alterer is not None:
         appels = alterer(appels)
     problemes = _conditionnement(neutre)
@@ -244,13 +248,13 @@ def executer(
     tirages.insert(0, "tirage", [t.numero for t in lot])
     v1 = cd.valider_lot(tirages, lois, unique_par=("tirage",), alpha=cfg.ALPHA)
     c1 = _controle_verdicts("C1", "lois tirées",
-                            "les biais et facteurs du lot suivent DICT_LAW", v1)
+                            "les biais et facteurs du lot suivent les lois", v1)
 
     # -- C2, C3 : lois appliquées, identifiées sur les sondes ------------------
     identifies = _identifier(appels)
     v2 = cd.valider_lot(identifies[["tirage", *tirages.columns[1:]]], lois, unique_par=("tirage",), alpha=cfg.ALPHA)
     c2 = _controle_verdicts("C2", "lois appliquées",
-                            "les (B, F) identifiés sur les sondes du code suivent DICT_LAW", v2)
+                            "les (B, F) identifiés sur les sondes du code suivent les lois", v2)
     lignes3 = []
     for coeff in lois:
         echelle = float(np.nanmax(np.abs(neutre[cfg.SONDES[coeff][0]])))
@@ -389,7 +393,7 @@ def executer(
         c.detail.to_csv(res / f"{fichier}.csv", index=False)
 
     if figures:
-        _figures(sortie / "FIGURES", lois, v1, v2, v5, appels, neutre, jobs)
+        _figures(sortie / "FIGURES", lois, v1, v2, v5, modele.vers_cfd_dispersion(appels), neutre, jobs)
 
     resume = {
         "identifiant": identifiant,
@@ -416,7 +420,7 @@ def executer(
 
 
 def _figures(dossier: Path, lois: Any, v1: pd.DataFrame, v2: pd.DataFrame, v5: pd.DataFrame,
-             appels: pd.DataFrame, neutre: pd.DataFrame, jobs: int) -> None:
+             plat: pd.DataFrame, neutre: pd.DataFrame, jobs: int) -> None:
     """Synthèses des verdicts, histogrammes par point de vol, quelques tirages."""
     import matplotlib
     matplotlib.use("Agg")
@@ -435,16 +439,10 @@ def _figures(dossier: Path, lois: Any, v1: pd.DataFrame, v2: pd.DataFrame, v5: p
         cd.enregistrer(fig, dossier / nom, formats=("svg",))
         plt.close(fig)
 
-    # Le tableau plat de cfd-dispersion : <c>_Biais, <c>_FE (tirés), <c> = valeur dispersée
-    # sondée, <c>_nominal = valeur lue dans la table.
-    plat = appels[["pdv", "tirage"]].copy()
-    for coeff in lois:
-        tab_col, dsp_col = cfg.SONDES[coeff]
-        arg_b, arg_f = cfg.DISPERSION[coeff]
-        plat[f"{coeff}_Biais"] = appels[arg_b] if arg_b else 0.0
-        plat[f"{coeff}_FE"] = appels[arg_f]
-        plat[coeff] = appels[dsp_col]
-        plat[f"{coeff}_nominal"] = appels[tab_col]
+    # Le tableau plat de cfd-dispersion (ModeleAero.vers_cfd_dispersion) : <c>_Biais, <c>_FE
+    # (les arguments de AERDSP renommés), <c> = valeur dispersée sondée, <c>_nominal = valeur
+    # lue dans la table ; les seules colonnes utiles aux figures.
+    plat = plat[["pdv", "tirage", *(f"{c}{s}" for c in lois for s in ("_Biais", "_FE", "", "_nominal"))]]
     pdv = {"pdv": {"values": list(neutre["pdv"]), "label": "point", "save_name": "PDV", "unit": ""}}
     commun = {"points_de_vol": pdv, "lois": lois, "convention_": cfg.CONVENTION, "formats": ("svg",),
               "n_jobs": jobs, "rapport": False}

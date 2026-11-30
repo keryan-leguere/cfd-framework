@@ -47,7 +47,7 @@ def main() -> None:
     print("\n== calcul_aero_elementaire : les arguments Fortran tels quels")
     print("  colonnes :", ", ".join(modele.colonnes_entree))
     point = pd.DataFrame([{
-        # init (facultatifs : absents, ModeleAero.DEFAUTS ; ceux de AERDSP le sont ici)
+        # init (facultatifs : absents, defauts_init.yaml ; AERDSP : le tirage neutre)
         "xref":   1.2,
         "yref":   0.0,
         "zref":   0.0,
@@ -76,16 +76,12 @@ def main() -> None:
     res = modele.calcul_aero_elementaire(biais)
     print(res[presentes(res, ["biaicx", "cx", "valid_tab_cx", "cm"])].to_string(index=False))
 
-    print("\n== tirage= (AERDSP) : biais et facteurs tirés hors du modèle, c' = B + F·c")
-    tirage = {                                # le reste : neutre
-        "CX": {"Biais": 0.005, "FE": 1.05},
-        "CY": {                "FE": 0.90},   # facteur seul
-    }
-    disperse = modele.calcul_aero_elementaire(point, tirage=tirage)
-    colonnes = ["bcx", "fcx", "fcy", "valid_tab_cx", "valid_dsp_cx", "valid_tab_cy", "valid_dsp_cy", "cx", "cy"]
-    print(disperse[presentes(disperse, colonnes)].to_string(index=False))
-    print("  tirages aléatoires des lois ModeleAero.DICT_LAW : modele.tirer(n), voir exemple_dispersion.py")
-
+    print("\n== n_tirage : biais et facteurs tirés hors du modèle (lois_dispersion.yaml), c' = B + F·c")
+    tirages = modele.calcul_aero_elementaire(point, n_tirage=3, graine=1)   # 3 tirages × 1 point = 3 lignes
+    colonnes = ["tirage", "bcx", "fcx", "fcy", "valid_tab_cx", "valid_dsp_cx", "cx", "cy"]
+    print(tirages[presentes(tirages, colonnes)].to_string(index=False))
+    print("  sans n_tirage : un tirage neutre (tirage = 0) ; au format de cfd-dispersion : "
+          "modele.vers_cfd_dispersion(sortie) — voir exemple_dispersion.py")
 
 if __name__ == "__main__":
     main()

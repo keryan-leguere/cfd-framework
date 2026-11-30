@@ -1,0 +1,18 @@
+# Valeurs par défaut des arguments des phases d'init de MODELE_AERO (FICHIER_DEFAUTS)
+#
+# Une section par phase d'init, dans l'ordre d'appel ; un argument absent d'un
+# DataFrame (ou vide sur une ligne) prend la valeur écrite ici. Valeurs numériques,
+# dans les unités et conventions du Fortran.
+# (généré par OUTILS/generer_yaml_defauts.py — valeurs à ajuster)
+
+aerini:
+  xref:   1.2  # float
+  yref:   0.0  # float
+  zref:   0.0  # float
+  lref:   0.2  # float
+
+aercfg:
+  biaicx: 0.0  # float
+
+# aerdsp : rien à écrire — bcx, fcx, fcy, bcz, fcz, fcl, bcm, fcm, bcn, fcn, fdcxp, fdcmg
+# prennent le tirage neutre de cfd-dispersion (lois_dispersion.yaml), selon la convention

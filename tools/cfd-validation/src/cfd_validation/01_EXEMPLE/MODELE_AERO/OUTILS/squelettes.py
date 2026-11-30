@@ -1,6 +1,8 @@
-"""Ce que partagent les trois générateurs de OUTILS/ : lecture du module f2py, valeurs, vérification.
+"""Ce que partagent les générateurs de OUTILS/ : lecture du module f2py, valeurs, vérification.
 
     generer_classe.py            le début de la classe, à coller (imprimé)
+    generer_yaml_defauts.py      PYTHON/defauts_init.yaml (valeurs des arguments d'init, par phase)
+    generer_yaml_lois.py         PYTHON/lois_dispersion.yaml (lois et arguments qu'elles remplissent)
     generer_yaml_elementaire.py  PYTHON/exemple_pdv_elementaire.yaml (calcul_aero_elementaire)
     generer_yaml_calcul_aero.py  PYTHON/exemple_pdv.yaml (calcul_aero)
 
@@ -9,7 +11,8 @@ f2py génère, comme pour ``ModeleF2py``. Les valeurs sont celles de la classe
 donnée par ``--depuis`` quand elle en a ; sinon 0 ou 0.0 selon le type, marqués
 ``À RENSEIGNER`` (un 0 oublié est plausible, donc dangereux). Les trois scripts
 prennent les mêmes options de base (``arguments_communs``) et construisent le
-même ``Contexte`` (``preparer``).
+même ``Contexte`` (``preparer``). Tout ce qui est écrit est **aligné en colonnes**
+(``aligner``) : une valeur se change à la main sans chercher.
 """
 
 from __future__ import annotations
@@ -189,37 +192,6 @@ def _lignes_domaine(init: list[Signature], calcul: Signature, valeurs: dict[str,
     return lignes, manquantes
 
 
-def _lignes_dispersion(dispersion: dict[str, tuple[str | None, str]], convention: str,
-                       lois: dict[str, dict[str, Any]]) -> list[str]:
-    """``DISPERSION``, ``CONVENTION`` et ``DICT_LAW`` — seulement pour une classe qui en a
-    (le modèle aéro) : ``ModeleF2py`` n'en sait rien, la surcouche qui les déclare les traite.
-    ``DICT_LAW`` est écrit en table, une colonne par clé, pour changer une loi à la main."""
-    lb = max((len(repr(b)) for b, _ in dispersion.values()), default=0)
-    lignes = [
-        "    # -- dispersions : propres à la surcouche (ModeleF2py n'en sait rien) ---------",
-        "",
-        "    #: Coefficient dispersé → (argument biais, argument facteur) ; None : facteur seul.",
-        "    DISPERSION: ClassVar[dict[str, tuple[str | None, str]]] = {",
-        *aligner([(repr(c), f"({repr(b) + ',':<{lb + 1}} {f!r})", "") for c, (b, f) in dispersion.items()]),
-        "    }",
-        "    #: La relation que le code applique (CONVENTIONS de cfd-dispersion).",
-        f"    CONVENTION: ClassVar[str] = {convention!r}",
-        "    #: Lois au format cfd-dispersion ; ET est une demi-étendue (σ = ET/2 en gaussienne).",
-        "    DICT_LAW: ClassVar[dict[str, dict[str, float]]] = {",
-    ]
-    cles = list(dict.fromkeys(k for loi in lois.values() for k in loi))
-    # une cellule par clé, virgule comprise, complétée à la largeur de sa colonne
-    cellules = {c: [f"{k!r}: {_litteral(loi[k])}" for k in cles if k in loi] for c, loi in lois.items()}
-    largeurs = [max((len(cases[i]) + 1 for cases in cellules.values() if i < len(cases)), default=0)
-                for i in range(len(cles))]
-    lc = max((len(repr(c)) + 1 for c in lois), default=0)
-    for c, cases in cellules.items():
-        corps = " ".join(f"{x + ',':<{w}}" for x, w in zip(cases[:-1], largeurs)) + (" " if len(cases) > 1 else "")
-        lignes.append(f"        {repr(c) + ':':<{lc}} {{{corps}{cases[-1] if cases else ''}}},")
-    lignes.append("    }")
-    return lignes
-
-
 def nom_de_classe(nom_module: str) -> str:
     """``aerolib_t0`` → ``ModeleAerolibT0``."""
     return "Modele" + "".join(m[:1].upper() + m[1:] for m in nom_module.split("_") if m)
@@ -247,17 +219,20 @@ def bloc_classe(nom_module: str, init: list[Signature], calcul: Signature, sonde
                 defauts_parametres: dict[str, Any] | None = None,
                 bornes: dict[str, Any] | None = None,
                 combinaisons: dict[str, Any] | None = None,
-                dispersion: dict[str, tuple[str | None, str]] | None = None,
-                convention: str = "lineaire",
-                dict_law: dict[str, dict[str, Any]] | None = None) -> tuple[str, int]:
+                fichier_defauts: str = "defauts_init.yaml",
+                fichier_lois: str | None = None) -> tuple[str, int]:
     """Le bloc à coller dans la classe : de la ligne ``class`` jusqu'après les défauts,
-    domaine (``BORNES``) et combinaisons de la validation (``COMBINAISONS``) compris,
-    puis les dispersions (``DISPERSION``, ``CONVENTION``, ``DICT_LAW``) si la classe
-    d'origine en a — rien sinon : un code générique n'a pas de dispersion.
+    domaine (``BORNES``) et combinaisons de la validation (``COMBINAISONS``) compris.
 
-    Rend le texte et le nombre de valeurs à renseigner.
+    Les valeurs des arguments d'init ne sont pas dans la classe : ``FICHIER_DEFAUTS``
+    désigne leur YAML (``generer_yaml_defauts.py``). ``FICHIER_LOIS`` (lois de
+    dispersion, ``generer_yaml_lois.py``) n'est écrit que si la classe d'origine en a
+    un : un code générique n'a pas de dispersion.
+
+    Rend le texte et le nombre de valeurs à renseigner (dans la classe ; celles du YAML
+    sont comptées par son générateur).
     """
-    deja: set[str] = set()
+    deja: set[str] = {a.nom for s in init for a in s.entrees}  # les init : dans le YAML
     v_param = valeurs_parametres(parametres or {}, defauts_parametres or {}, valeurs)
     phases = ", ".join(s.nom.upper() for s in init)
     doc = docstring or (f"{phases} puis {calcul.nom.upper()}." if phases else f"{calcul.nom.upper()}.")
@@ -289,17 +264,146 @@ def bloc_classe(nom_module: str, init: list[Signature], calcul: Signature, sonde
         "    }",
         "",
     ]
-    l_init, m_init = _lignes_defauts(
-        "DEFAUTS", init, valeurs, deja,
-        "Phases d'init : prises par les calculs quand la colonne est absente.")
+    l_init = [
+        "    #: Valeurs par défaut des arguments des phases d'init, une section par phase",
+        "    #: (OUTILS/generer_yaml_defauts.py l'écrit) : prises quand la colonne est absente.",
+        f"    FICHIER_DEFAUTS: ClassVar[str | Path | None] = {fichier_defauts!r}",
+    ]
+    if fichier_lois:
+        l_init += [
+            "    #: Lois de dispersion (format cfd-dispersion) et arguments qu'elles remplissent",
+            "    #: (OUTILS/generer_yaml_lois.py l'écrit) ; None : pas de dispersion.",
+            f"    FICHIER_LOIS: ClassVar[str | Path | None] = {fichier_lois!r}",
+        ]
     l_calc, m_calc = _lignes_defauts(
         "DEFAUTS_CALCUL", [calcul], valeurs, deja,
         "Phase de calcul : jamais utilisées pour calculer ; le point de la validation.")
     l_dom, m_dom = _lignes_domaine(init, calcul, valeurs, dict(bornes or {}), dict(combinaisons or {}))
     m_param = sum(manque for _, manque in v_param.values())
-    l_disp = ["", *_lignes_dispersion(dispersion, convention, dict(dict_law or {}))] if dispersion else []
-    return ("\n".join([*lignes, *l_init, "", *l_calc, "", *l_dom, *l_disp]) + "\n",
-            m_init + m_calc + m_param + m_dom)
+    return ("\n".join([*lignes, *l_init, "", *l_calc, "", *l_dom]) + "\n",
+            m_calc + m_param + m_dom)
+
+
+# --------------------------------------------------------------------------
+# YAML des valeurs d'init (FICHIER_DEFAUTS) et des lois (FICHIER_LOIS)
+# --------------------------------------------------------------------------
+
+#: Fichiers écrits dans PYTHON/ par défaut.
+YAML_DEFAUTS = "defauts_init.yaml"
+YAML_LOIS = "lois_dispersion.yaml"
+
+
+def yaml_defauts(init: list[Signature], valeurs: dict[str, Any], *, nom: str,
+                 par_les_lois: set[str] | None = None, fichier_lois: str | None = None) -> tuple[str, int]:
+    """Le YAML des valeurs d'init : une section par phase, les valeurs alignées.
+
+    ``valeurs`` : celles de la classe (``--depuis``) ; un argument sans valeur reçoit 0
+    ou 0.0 selon son type, marqué ``À RENSEIGNER``. ``par_les_lois`` : les arguments
+    que remplit le tirage neutre des lois — écrits en commentaire, pas en valeur.
+    Rend le texte et le nombre de valeurs à renseigner.
+    """
+    par_les_lois = par_les_lois or set()
+    lignes = [
+        f"# Valeurs par défaut des arguments des phases d'init de {nom} (FICHIER_DEFAUTS)",
+        "#",
+        "# Une section par phase d'init, dans l'ordre d'appel ; un argument absent d'un",
+        "# DataFrame (ou vide sur une ligne) prend la valeur écrite ici. Valeurs numériques,",
+        "# dans les unités et conventions du Fortran.",
+        "# (généré par OUTILS/generer_yaml_defauts.py — valeurs à ajuster)",
+    ]
+    vus: set[str] = set()
+    entrees: list[tuple[str, list[Any]]] = []
+    manquantes = 0
+    for s in init:
+        rangs: list[Any] = []
+        lois_ici = []
+        for a in s.entrees:
+            if a.optionnel or a.tableau or a.nom in vus:
+                continue
+            vus.add(a.nom)
+            if a.nom in par_les_lois:
+                lois_ici.append(a.nom)
+                continue
+            if a.nom in valeurs:
+                v, note = valeurs[a.nom], _type(a)
+            else:
+                v, note = _valeur_par_type(a), f"{_type(a)}  {A_RENSEIGNER}"
+                manquantes += 1
+            rangs.append((a.nom, _litteral(v), note))
+        entrees.append((s.nom, rangs))
+        if lois_ici:
+            entrees[-1][1].append(f"# {s.nom} : rien à écrire — {', '.join(lois_ici)}")
+            entrees[-1][1].append(f"# prennent le tirage neutre de cfd-dispersion ({fichier_lois or YAML_LOIS}),"
+                                  " selon la convention")
+    largeur = max((len(r[0]) + 1 for _, rangs in entrees for r in rangs if not isinstance(r, str)), default=0)
+    lv = max((len(r[1]) for _, rangs in entrees for r in rangs if not isinstance(r, str)), default=0)
+    for phase, rangs in entrees:
+        valeurs_phase = [r for r in rangs if not isinstance(r, str)]
+        commentaires = [r for r in rangs if isinstance(r, str)]
+        lignes.append("")
+        if valeurs_phase:
+            lignes.append(f"{phase}:")
+            lignes += [f"  {k + ':':<{largeur}} {v:<{lv}}  # {c}" for k, v, c in valeurs_phase]
+        lignes += commentaires
+    return "\n".join(lignes) + "\n", manquantes
+
+
+def yaml_lois(lois: Any | None, phase: Signature | None, *, nom: str) -> tuple[str, int]:
+    """Le YAML des lois : convention, puis une loi par coefficient, en table alignée.
+
+    ``lois`` : celles de la classe (``ModeleAero.lire_lois()``, ``--depuis``) ; sans,
+    un squelette — une entrée par argument de ``phase``, au nom de l'argument, facteur
+    seul, loi constante neutre (FE = 1 en ``lineaire``), marquée ``À RENSEIGNER`` :
+    on regroupe ensuite biais et facteur d'un même coefficient à la main.
+    Rend le texte et le nombre d'entrées à renseigner.
+    """
+    if lois is not None:
+        convention, correlation = lois.convention, lois.correlation
+        entrees = [(c, (b, f), loi, "") for c, ((b, f), loi) in
+                   ((c, (lois.correspondance[c], lois.table[c])) for c in lois.table)]
+    else:
+        convention, correlation = "lineaire", None
+        neutre = {"Biais_Type": 1, "Biais_M": 0.0, "Biais_ET": 0.0, "FE_Type": 2, "FE_M": 1.0, "FE_ET": 0.0}
+        args = [a.nom for a in phase.entrees if not a.optionnel and not a.tableau] if phase else []
+        entrees = [(a.upper(), (None, a), dict(neutre), A_RENSEIGNER) for a in args]
+    lignes = [
+        f"# Lois de dispersion de {nom} (FICHIER_LOIS), lues par cfd-dispersion",
+        "#",
+        "# Une loi par coefficient dispersé, au format de cfd-dispersion (Biais_*, FE_*), plus",
+        "# les arguments Fortran qui reçoivent ses composantes : arg_biais (null : le code n'a",
+        "# qu'un facteur pour ce coefficient, biais de type 1) et arg_fe.",
+        "# ET est une DEMI-ÉTENDUE, pas un écart-type : σ = ET/2 pour les gaussiennes.",
+        "# Types : 1 nulle, 2 constante, 3 uniforme [M ± ET], 4 gaussienne,",
+        "#         5 gaussienne tronquée à ±3σ, 6 gaussienne tronquée à ±2σ.",
+        "# (généré par OUTILS/generer_yaml_lois.py — lois à ajuster)",
+        "",
+        "# La relation que le code applique (CONVENTIONS de cfd-dispersion)",
+        f"convention: {convention}",
+        "",
+        "lois:",
+    ]
+    if lois is None:
+        lignes.insert(-3, "# Squelette : une entrée par argument ; regrouper biais (arg_biais) et facteur")
+        lignes.insert(-3, "# (arg_fe) d'un même coefficient sous un nom de coefficient, puis écrire ses lois.")
+        lignes.insert(-3, "")
+    cellules = []
+    for _, (b, f), loi, _ in entrees:
+        cases = [f"arg_biais: {b if b is not None else 'null'}", f"arg_fe: {f}"]
+        cases += [f"{k}: {_litteral(v)}" for k, v in loi.items()]
+        cellules.append(cases)
+    n = max((len(c) for c in cellules), default=0)
+    largeurs = [max((len(c[i]) + 1 for c in cellules if i < len(c)), default=0) for i in range(n)]
+    lc = max((len(str(c)) + 1 for c, *_ in entrees), default=0)
+    for (coeff, _, _, note), cases in zip(entrees, cellules):
+        corps = " ".join(f"{x + ',':<{w}}" for x, w in zip(cases[:-1], largeurs)) + " " + cases[-1]
+        lignes.append(f"  {str(coeff) + ':':<{lc}} {{{corps}}}" + (f"  # {note}" if note else ""))
+    if correlation:
+        lignes += ["", "# Corrélations entre composantes (« A, B » : coefficient, comme charger_lois_yaml)",
+                   "correlation:"]
+        for k, v in correlation.items():
+            cle = ", ".join(k) if isinstance(k, tuple) else str(k)
+            lignes.append(f"  {cle}: {_litteral(v)}")
+    return "\n".join(lignes) + "\n", sum(1 for *_, note in entrees if note)
 
 
 # --------------------------------------------------------------------------
@@ -366,8 +470,9 @@ def _yaml(entete: list[str], script: str, fonction: str, csv: str, sondes: bool,
               "# Sorties sondées (COMMON de sondes) dans le CSV : true ou false",
               f"sondes: {_yaml_valeur(sondes)}",
               "",
-              *(["# Dispersions (DISPERSION de la classe) : neutre, un lot {n: 20, graine: 1} tiré",
-                 "# dans DICT_LAW, ou un tirage {CX: {Biais: b, FE: f}} (voir exemple_pdv_disperse.yaml)",
+              *(["# Dispersions (lois de la classe, FICHIER_LOIS) : neutre (un tirage neutre, numéro 0),",
+                 "# ou {n: 20, graine: 1, methode: mc} : n tirages, chaque point × chaque tirage",
+                 "# (voir exemple_pdv_disperse.yaml)",
                  "tirage: neutre",
                  ""] if dispersion else []),
               "# Valeurs communes à tous les blocs ; un bloc peut les surcharger",
@@ -575,18 +680,31 @@ class Contexte:
     def combinaisons(self) -> dict[str, Any]:
         return dict(getattr(self.classe, "COMBINAISONS", None) or {})
 
+    @property
+    def fichier_defauts(self) -> str:
+        return str(getattr(self.classe, "FICHIER_DEFAUTS", None) or YAML_DEFAUTS)
+
     # Dispersions : seulement si la classe d'origine en déclare (ModeleF2py n'en a pas).
     @property
-    def dispersion(self) -> dict[str, tuple[str | None, str]]:
-        return dict(getattr(self.classe, "DISPERSION", None) or {})
+    def fichier_lois(self) -> str | None:
+        f = getattr(self.classe, "FICHIER_LOIS", None)
+        return str(f) if f else None
 
     @property
-    def convention(self) -> str:
-        return str(getattr(self.classe, "CONVENTION", "lineaire"))
+    def lois(self) -> Any | None:
+        """Les lois de la classe (``lire_lois()``), ``None`` si elle n'en a pas."""
+        lire = getattr(self.classe, "lire_lois", None)
+        return lire() if lire is not None else None
 
     @property
-    def dict_law(self) -> dict[str, dict[str, Any]]:
-        return {c: dict(v) for c, v in (getattr(self.classe, "DICT_LAW", None) or {}).items()}
+    def dispersion(self) -> bool:
+        return self.lois is not None
+
+    @property
+    def par_les_lois(self) -> set[str]:
+        """Arguments que remplit le tirage neutre des lois (absents du YAML des défauts)."""
+        lois = self.lois
+        return {n for b, f in lois.correspondance.values() for n in (b, f) if n} if lois else set()
 
 
 def preparer(args: argparse.Namespace) -> Contexte | int:

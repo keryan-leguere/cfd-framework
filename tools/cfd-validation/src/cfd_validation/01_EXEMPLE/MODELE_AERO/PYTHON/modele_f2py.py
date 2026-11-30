@@ -30,14 +30,27 @@ liste dans ``sondes_absentes``) ; ``True`` les exige tous (erreur sinon) ;
 ``False`` n'en lit aucun. ``lire("aertab.tcx")`` rend une copie de n'importe quelle variable
 de COMMON — les tables et leurs grilles, telles que le code les voit.
 
-**Valeurs par défaut** (facultatives, déclarées par la sous-classe) :
-``DEFAUTS`` pour les arguments des phases d'init — ``completer_init`` en
-remplit les colonnes absentes, à la sous-classe de l'appeler dans ses
-calculs — et ``DEFAUTS_CALCUL`` pour ceux de la phase de calcul, **jamais
-utilisés pour calculer** : un point de référence (« là où une table ne pilote
-pas l'argument ») que la validation reprend par ``defauts_complets()``. Une
-clé qui n'est pas un argument de la bonne phase est refusée à la construction.
-``calcul_elementaire`` lui-même n'en prend aucune.
+**Valeurs par défaut** (facultatives, déclarées par la sous-classe) : celles
+des arguments des phases d'init, que ``completer_init`` met dans les colonnes
+absentes (à la sous-classe de l'appeler dans ses calculs), sont lues dans un
+**fichier YAML**, ``FICHIER_DEFAUTS`` (relatif à ``DOSSIER``), une section par
+phase ::
+
+    aerini:
+      xref: 1.2
+      lref: 0.2
+    aercfg:
+      biaicx: 0.0
+
+``defauts_init()`` le rend à plat (``{argument: valeur}``), sans charger le
+module ; une sous-classe peut l'étendre (valeurs calculées). Un dictionnaire
+``DEFAUTS`` dans la classe est encore accepté, mais pas les deux à la fois.
+``DEFAUTS_CALCUL`` donne ceux de la phase de calcul, **jamais utilisés pour
+calculer** : un point de référence (« là où une table ne pilote pas
+l'argument ») que la validation reprend par ``defauts_complets()``. Une
+section qui n'est pas une phase d'init, un argument qui n'est pas de sa phase,
+une valeur non numérique : refusés. ``calcul_elementaire`` lui-même n'en prend
+aucune.
 
 **Domaine et combinaisons** (facultatifs, déclarés par la sous-classe) :
 ``BORNES = {argument: (min, max)}`` est le domaine de chaque entrée du modèle,
@@ -254,8 +267,10 @@ class ModeleF2py:
     PHASE_CALCUL: ClassVar[str] = ""
     # Blocs COMMON de sondes, lus après chaque calcul (voir le module).
     SONDES: ClassVar[tuple[str, ...]] = ()
-    # Valeurs par défaut (voir le module) : init, complétées par completer_init ;
-    # calcul, jamais utilisées pour calculer (point de référence de la validation).
+    # Valeurs par défaut (voir le module) : init, dans le YAML FICHIER_DEFAUTS (ou, à
+    # défaut, le dictionnaire DEFAUTS), complétées par completer_init ; calcul, jamais
+    # utilisées pour calculer (point de référence de la validation).
+    FICHIER_DEFAUTS: ClassVar[str | Path | None] = None
     DEFAUTS: ClassVar[Mapping[str, Any]] = {}
     DEFAUTS_CALCUL: ClassVar[Mapping[str, Any]] = {}
     # Domaine de chaque entrée, (min, max), et combinaisons par défaut de la validation.
@@ -284,14 +299,24 @@ class ModeleF2py:
         self.sondes_absentes: tuple[str, ...] = ()
         self.sondes = self._sondes(sondes)
         self._types = {a.nom: a for s in (*self.signatures_init, self.signature_calcul) for a in s.entrees}
-        for attribut, phase, admis in (("DEFAUTS", "d'init", self.arguments_init),
-                                       ("DEFAUTS_CALCUL", f"de {self.PHASE_CALCUL}", self.arguments_calcul)):
-            intrus = sorted(set(getattr(self, attribut)) - set(admis))
+        source_init = f"{self.FICHIER_DEFAUTS}" if self.FICHIER_DEFAUTS else f"{type(self).__name__}.DEFAUTS"
+        for source, valeurs, phase, admis in (
+                (source_init, self.defauts_init(), "d'init", self.arguments_init),
+                (f"{type(self).__name__}.DEFAUTS_CALCUL", self.DEFAUTS_CALCUL, f"de {self.PHASE_CALCUL}",
+                 self.arguments_calcul)):
+            intrus = sorted(set(valeurs) - set(admis))
             if intrus:
                 raise ErreurModele(
-                    f"{type(self).__name__}.{attribut} : {', '.join(intrus)} n'est pas un argument "
+                    f"{source} : {', '.join(intrus)} n'est pas un argument "
                     f"des phases {phase} ({', '.join(admis) or 'aucun'})"
                 )
+        if self.FICHIER_DEFAUTS:  # dans le YAML, chaque argument sous sa propre phase
+            for phase, valeurs in self.defauts_par_phase().items():
+                s = next(s for s in self.signatures_init if s.nom == phase)
+                ailleurs = sorted(set(valeurs) - set(s.noms_entrees))
+                if ailleurs:
+                    raise ErreurModele(f"{self.FICHIER_DEFAUTS} : {', '.join(ailleurs)} sous « {phase} », "
+                                       f"qui prend {', '.join(s.noms_entrees) or 'aucun argument'}")
         self._verifier_domaine()
 
     def _verifier_domaine(self) -> None:
@@ -462,9 +487,48 @@ class ModeleF2py:
         return (*self.signature_calcul.noms_sorties, *self.sondes)
 
     @classmethod
+    def chemin_fichier(cls, nom: str | Path) -> Path:
+        """Un fichier de la classe (``FICHIER_DEFAUTS``…) : relatif à ``DOSSIER``, sinon tel quel."""
+        chemin = Path(nom)
+        if not chemin.is_absolute() and cls.DOSSIER is not None:
+            chemin = Path(cls.DOSSIER) / chemin
+        return chemin
+
+    @classmethod
+    def defauts_par_phase(cls) -> dict[str, dict[str, Any]]:
+        """Le YAML ``FICHIER_DEFAUTS`` lu et vérifié : ``{phase: {argument: valeur}}`` (vide sans fichier).
+
+        Lu une fois par contenu (mis en cache, relu s'il change) ; sans charger le module.
+        """
+        if not cls.FICHIER_DEFAUTS:
+            return {}
+        chemin = cls.chemin_fichier(cls.FICHIER_DEFAUTS)
+        if not chemin.is_file():
+            raise ErreurModele(f"{cls.__name__}.FICHIER_DEFAUTS : {chemin} introuvable "
+                               "(OUTILS/generer_yaml_defauts.py l'écrit)")
+        texte = chemin.read_text(encoding="utf-8")
+        cle = (cls.__qualname__, str(chemin), texte)
+        if cle not in _DEFAUTS_LUS:
+            _DEFAUTS_LUS[cle] = _lire_defauts(texte, chemin, cls.PHASES_INIT)
+        return {p: dict(v) for p, v in _DEFAUTS_LUS[cle].items()}
+
+    @classmethod
+    def defauts_init(cls) -> dict[str, Any]:
+        """Les valeurs par défaut des arguments d'init, à plat : le YAML, sinon ``DEFAUTS``.
+
+        Une sous-classe l'étend pour des valeurs calculées plutôt qu'écrites.
+        """
+        if cls.FICHIER_DEFAUTS and cls.DEFAUTS:
+            raise ErreurModele(f"{cls.__name__} : FICHIER_DEFAUTS et DEFAUTS à la fois — une seule source "
+                               "des valeurs d'init")
+        if not cls.FICHIER_DEFAUTS:
+            return dict(cls.DEFAUTS)
+        return {k: v for valeurs in cls.defauts_par_phase().values() for k, v in valeurs.items()}
+
+    @classmethod
     def defauts_complets(cls) -> dict[str, Any]:
-        """``DEFAUTS`` puis ``DEFAUTS_CALCUL`` : une valeur par argument, sans charger le module."""
-        return {**cls.DEFAUTS, **cls.DEFAUTS_CALCUL}
+        """``defauts_init()`` puis ``DEFAUTS_CALCUL`` : une valeur par argument, sans charger le module."""
+        return {**cls.defauts_init(), **cls.DEFAUTS_CALCUL}
 
     @property
     def defauts(self) -> dict[str, Any]:
@@ -474,16 +538,17 @@ class ModeleF2py:
         if manquants:
             raise ErreurModele(
                 f"{type(self).__name__} : pas de valeur par défaut pour {', '.join(manquants)} "
-                "(DEFAUTS pour l'init, DEFAUTS_CALCUL pour le calcul)"
+                "(FICHIER_DEFAUTS ou DEFAUTS pour l'init, DEFAUTS_CALCUL pour le calcul)"
             )
         return {n: complets[n] for n in self.colonnes_entree if n in complets}
 
     def completer_init(self, entrees: pd.DataFrame) -> pd.DataFrame:
-        """Arguments des phases d'init absents, ou vides sur une ligne : la valeur de ``DEFAUTS``."""
+        """Arguments des phases d'init absents, ou vides sur une ligne : la valeur de ``defauts_init()``."""
         df = entrees.copy()
+        defauts = self.defauts_init()
         for nom in self.arguments_init:
-            if nom in self.DEFAUTS:
-                df[nom] = df[nom].fillna(self.DEFAUTS[nom]) if nom in df.columns else self.DEFAUTS[nom]
+            if nom in defauts:
+                df[nom] = df[nom].fillna(defauts[nom]) if nom in df.columns else defauts[nom]
         return df
 
     def decrire(self) -> str:
@@ -600,6 +665,41 @@ class ModeleF2py:
         if csv is not None:
             ecrire_csv(sortie, csv)
         return sortie
+
+
+# Les YAML de valeurs par défaut déjà lus : (classe, chemin, contenu) → {phase: {argument: valeur}}.
+_DEFAUTS_LUS: dict[tuple[str, str, str], dict[str, dict[str, Any]]] = {}
+
+
+def _lire_defauts(texte: str, chemin: Path, phases: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Le YAML des valeurs d'init : une section par phase d'init, des valeurs numériques, chaque
+    argument une seule fois. Les arguments eux-mêmes sont vérifiés à la construction (module chargé)."""
+    import yaml
+
+    try:
+        contenu = yaml.safe_load(texte) or {}
+    except yaml.YAMLError as erreur:
+        raise ErreurModele(f"{chemin} : YAML illisible — {erreur}") from erreur
+    if not isinstance(contenu, Mapping):
+        raise ErreurModele(f"{chemin} : une section par phase d'init attendue ({', '.join(phases)})")
+    inconnues = [str(p) for p in contenu if p not in phases]
+    if inconnues:
+        raise ErreurModele(f"{chemin} : {', '.join(inconnues)} n'est pas une phase d'init "
+                           f"({', '.join(phases) or 'aucune'})")
+    sortie: dict[str, dict[str, Any]] = {}
+    vus: dict[str, str] = {}
+    for phase, valeurs in contenu.items():
+        valeurs = valeurs or {}
+        if not isinstance(valeurs, Mapping):
+            raise ErreurModele(f"{chemin} : « {phase} » doit contenir argument: valeur")
+        for nom, v in valeurs.items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ErreurModele(f"{chemin} : {phase}.{nom} = {v!r}, une valeur numérique est attendue")
+            if nom in vus:
+                raise ErreurModele(f"{chemin} : {nom} sous « {vus[nom]} » et sous « {phase} »")
+            vus[nom] = str(phase)
+        sortie[str(phase)] = {str(k): v for k, v in valeurs.items()}
+    return sortie
 
 
 def ecrire_csv(df: pd.DataFrame, chemin: str | Path) -> Path:

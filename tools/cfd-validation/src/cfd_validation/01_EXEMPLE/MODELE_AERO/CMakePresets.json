@@ -4,7 +4,7 @@
   "configurePresets": [
     {
       "name": "defaut",
-      "displayName": "gfortran -O2, module aerolib",
+      "displayName": "options par défaut de f2py (rien de passé), module aerolib",
       "binaryDir": "${sourceDir}/build"
     },
     {

@@ -24,22 +24,21 @@ vite) ; les blocs sont mis bout à bout. Une plage s'écrit ``{de, a, pas}``
 ``{de, a, n}`` (n valeurs régulières). Les noms de clés sont ceux de la
 fonction appelée : ``ModeleAero.PARAMETRES`` pour ``calcul_aero``, les
 arguments Fortran pour ``calcul_aero_elementaire`` — ceux des phases d'init
-(``xref`` … ``lref``, ``biaicx``) facultatifs dans les deux cas : absents, ils
-prennent ``ModeleAero.DEFAUTS``.
+(``xref`` … ``lref``, ``biaicx``, ``bcx`` … ``fdcmg``) facultatifs dans les deux
+cas : absents, ils prennent ``ModeleAero.defauts_init()`` (defauts_init.yaml, et le
+tirage neutre pour AERDSP).
 
 ``tirage`` (facultatif) : les dispersions (phase AERDSP), tirées **hors du
-modèle** ::
+modèle**, comme ``calcul_aero(df, n_tirage)`` ::
 
-    tirage: neutre                         # défaut : rien n'est dispersé
-    tirage: {n: 50, graine: 1}             # 50 tirages des lois ModeleAero.DICT_LAW
-                                           #   (cfd-dispersion), chaque point × chaque
+    tirage: neutre                         # défaut : un seul tirage, neutre (numéro 0)
+    tirage: {n: 50, graine: 1}             # 50 tirages des lois (lois_dispersion.yaml,
+                                           #   cfd-dispersion), chaque point × chaque
                                            #   tirage ; methode: mc | lhs | sobol
-    tirage:                                # un tirage donné, le même à tous les points
-      CX: {Biais: 0.005, FE: 1.05}
-      CY: {FE: 0.95}                       # facteur seul : CY, CL, DCXP, DCMG
 
-Un lot ajoute la colonne ``tirage`` (numéro) au CSV, et les colonnes bcx …
-fdcmg (biais et facteurs) y sont toujours.
+Le CSV porte le numéro du tirage (colonne ``tirage``) et ce qui a été tiré,
+dans les arguments bcx … fdcmg. Un tirage donné à la main s'écrit directement
+dans ces arguments (dans « commun » ou dans un bloc), sans clé ``tirage``.
 
 ``sondes`` (booléen, défaut ``false``) : ``true`` ajoute au CSV les sorties
 sondées des COMMON de ``ModeleAero.SONDES`` que le code a (/PROBE/, et
@@ -85,7 +84,7 @@ class Pdv(NamedTuple):
     sortie: Path
     df: pd.DataFrame
     sondes: bool = False
-    #: None : neutre ; un dict ``{n, graine, methode}`` : un lot ; sinon ``{coeff: {Biais, FE}}``.
+    #: None : un tirage neutre ; ``{n, graine, methode}`` : n tirages des lois (n_tirage).
     tirage: Any = None
 
 
@@ -115,11 +114,11 @@ def valeurs(cle: str, spec: Any) -> list[Any]:
 
 
 def lire_tirage(spec: Any) -> Any:
-    """La clé ``tirage`` → None (neutre), un lot ``{n, graine, methode}`` ou un tirage ``{coeff: {Biais, FE}}``."""
+    """La clé ``tirage`` → None (neutre) ou un lot ``{n, graine, methode}``."""
     if spec is None or spec == "neutre":
         return None
     if not isinstance(spec, Mapping) or not spec:
-        raise ErreurYaml(f"tirage : {spec!r} — écrire neutre, {{n, graine, methode}} ou {{COEFF: {{Biais, FE}}}}")
+        raise ErreurYaml(f"tirage : {spec!r} — écrire neutre ou {{n, graine, methode}}")
     if set(spec) <= CLES_LOT:
         if "n" not in spec:
             raise ErreurYaml("tirage : n absent (nombre de tirages du lot)")
@@ -133,25 +132,8 @@ def lire_tirage(spec: Any) -> Any:
         if methode not in METHODES:
             raise ErreurYaml(f"tirage.methode : {methode!r}, attendue parmi {', '.join(METHODES)}")
         return {"n": n, "graine": graine, "methode": methode}
-    tirage = {}
-    for coeff, composantes in spec.items():
-        if not isinstance(composantes, Mapping) or not set(composantes) <= {"Biais", "FE"} or not composantes:
-            raise ErreurYaml(f"tirage.{coeff} : {composantes!r} — écrire {{Biais: b, FE: f}}")
-        for nom, v in composantes.items():
-            if isinstance(v, bool) or not isinstance(v, (int, float)):
-                raise ErreurYaml(f"tirage.{coeff}.{nom} : {v!r}, nombre attendu")
-        tirage[str(coeff)] = {k: float(v) for k, v in composantes.items()}
-    return tirage
-
-
-def appliquer_tirage(modele: ModeleAero, df: pd.DataFrame, tirage: Any) -> tuple[pd.DataFrame, Any]:
-    """(points, argument ``tirage=``) : un lot est croisé avec les points, un tirage passé tel quel."""
-    if tirage is None:
-        return df, None
-    if set(tirage) <= CLES_LOT:
-        lot = modele.tirer(tirage["n"], graine=tirage["graine"], methode=tirage["methode"])
-        return modele.plan_disperse(df, lot), None
-    return df, tirage
+    raise ErreurYaml(f"tirage : clé(s) {', '.join(sorted(map(str, set(spec) - CLES_LOT)))} — écrire neutre ou "
+                     "{n, graine, methode} ; un tirage donné à la main s'écrit dans bcx … fdcmg (commun)")
 
 
 def bloc_vers_df(bloc: Mapping[str, Any], commun: Mapping[str, Any], numero: int) -> pd.DataFrame:
@@ -209,16 +191,17 @@ def main(argv: list[str] | None = None) -> int:
         if sondes and not modele.sondes:
             raise ErreurModele(f"sondes: true, mais {modele.bibliotheque.__name__} n'a aucun des COMMON de "
                                f"sondes {', '.join(ModeleAero.SONDES)} — sondes: false")
-        df, tirage = appliquer_tirage(modele, df, tirage)
-        resultat = getattr(modele, fonction)(df, csv=args.sortie or sortie, tirage=tirage)
+        lot = tirage or {}
+        resultat = getattr(modele, fonction)(df, lot.get("n"), graine=lot.get("graine"),
+                                             methode=lot.get("methode", "mc"), csv=args.sortie or sortie)
     except (ErreurYaml, ErreurModele, OSError, yaml.YAMLError) as erreur:
         print(f"erreur : {erreur}", file=sys.stderr)
         return 1
     except ModuleNotFoundError as erreur:
         print(f"{erreur}\n  → bash construire.sh", file=sys.stderr)
         return 1
-    tirages = f", {df['tirage'].nunique()} tirages" if "tirage" in df else (", un tirage" if tirage else "")
-    print(f"{args.fichier.name} : {len(df)} points, {df[BLOC].nunique()} bloc(s), {fonction}"
+    tirages = f", {resultat['tirage'].nunique()} tirage(s)" if "tirage" in resultat else ""
+    print(f"{args.fichier.name} : {len(df)} points, {len(resultat)} calculs, {df[BLOC].nunique()} bloc(s), {fonction}"
           + (f", {len(modele.sondes)} sondes" if sondes else ", sans sondes") + tirages)
     if "ierr" in resultat:
         print("  ierr :", resultat["ierr"].value_counts().sort_index().to_dict())

@@ -1,0 +1,22 @@
+# Lois de dispersion de MODELE_AERO (FICHIER_LOIS), lues par cfd-dispersion
+#
+# Une loi par coefficient dispersé, au format de cfd-dispersion (Biais_*, FE_*), plus
+# les arguments Fortran qui reçoivent ses composantes : arg_biais (null : le code n'a
+# qu'un facteur pour ce coefficient, biais de type 1) et arg_fe.
+# ET est une DEMI-ÉTENDUE, pas un écart-type : σ = ET/2 pour les gaussiennes.
+# Types : 1 nulle, 2 constante, 3 uniforme [M ± ET], 4 gaussienne,
+#         5 gaussienne tronquée à ±3σ, 6 gaussienne tronquée à ±2σ.
+# (généré par OUTILS/generer_yaml_lois.py — lois à ajuster)
+
+# La relation que le code applique (CONVENTIONS de cfd-dispersion)
+convention: lineaire
+
+lois:
+  CX:   {arg_biais: bcx,  arg_fe: fcx,   Biais_Type: 5, Biais_M: 0.0, Biais_ET: 0.01,  FE_Type: 6, FE_M: 1.0, FE_ET: 0.08}
+  CZ:   {arg_biais: bcz,  arg_fe: fcz,   Biais_Type: 3, Biais_M: 0.0, Biais_ET: 0.02,  FE_Type: 5, FE_M: 1.0, FE_ET: 0.1}
+  CM:   {arg_biais: bcm,  arg_fe: fcm,   Biais_Type: 4, Biais_M: 0.0, Biais_ET: 0.01,  FE_Type: 3, FE_M: 1.0, FE_ET: 0.12}
+  CN:   {arg_biais: bcn,  arg_fe: fcn,   Biais_Type: 6, Biais_M: 0.0, Biais_ET: 0.005, FE_Type: 6, FE_M: 1.0, FE_ET: 0.1}
+  CY:   {arg_biais: null, arg_fe: fcy,   Biais_Type: 1, Biais_M: 0.0, Biais_ET: 0.0,   FE_Type: 5, FE_M: 1.0, FE_ET: 0.1}
+  CL:   {arg_biais: null, arg_fe: fcl,   Biais_Type: 1, Biais_M: 0.0, Biais_ET: 0.0,   FE_Type: 3, FE_M: 1.0, FE_ET: 0.2}
+  DCXP: {arg_biais: null, arg_fe: fdcxp, Biais_Type: 1, Biais_M: 0.0, Biais_ET: 0.0,   FE_Type: 6, FE_M: 1.0, FE_ET: 0.15}
+  DCMG: {arg_biais: null, arg_fe: fdcmg, Biais_Type: 1, Biais_M: 0.0, Biais_ET: 0.0,   FE_Type: 4, FE_M: 1.0, FE_ET: 0.1}

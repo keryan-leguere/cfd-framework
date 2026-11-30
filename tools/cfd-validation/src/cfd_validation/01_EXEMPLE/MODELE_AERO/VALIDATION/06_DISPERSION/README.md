@@ -1,7 +1,7 @@
 # 06 — Dispersions : les bonnes lois, et le modèle qui y répond
 
 Le modèle reçoit, par sa phase d'init AERDSP, des biais et des facteurs
-d'échelle **tirés hors de lui** (cfd-dispersion, lois `ModeleAero.DICT_LAW`).
+d'échelle **tirés hors de lui** (cfd-dispersion, lois de `PYTHON/lois_dispersion.yaml`).
 Il les applique à chaque valeur lue dans une table, en convention linéaire :
 
 ```
@@ -30,7 +30,8 @@ Code de retour : 0 conforme, 2 non conforme, 1 erreur. Nécessite cfd-dispersion
 ## Ce qu'on règle : `../dispersion_modele.py`
 
 Un seul fichier, et **aucune loi recopiée** : `DICT_LAW`, `CONVENTION` et
-`DISPERSION` sont ceux de la classe. On y déclare :
+`DISPERSION` (lois, convention, arguments de AERDSP) sont lus dans le YAML des
+lois du modèle (`ModeleAero.lire_lois()`). On y déclare :
 
 | nom | rôle |
 |---|---|
@@ -49,8 +50,8 @@ avant tout calcul, avec la raison (code 1).
 
 | | contrôle | ce qu'il juge |
 |---|---|---|
-| C1 | lois tirées | les (B, F) du lot suivent `DICT_LAW` : support, moyenne, écart-type, forme (Kolmogorov–Smirnov), Šidák sur les 16 composantes |
-| C2 | lois appliquées | les (B, F) que le code applique **vraiment**, identifiés par moindres carrés de `valid_dsp = B + F·valid_tab` sur les points de vol, tirage par tirage, suivent `DICT_LAW` |
+| C1 | lois tirées | les (B, F) du lot suivent les lois du modèle : support, moyenne, écart-type, forme (Kolmogorov–Smirnov), Šidák sur les 16 composantes |
+| C2 | lois appliquées | les (B, F) que le code applique **vraiment**, identifiés par moindres carrés de `valid_dsp = B + F·valid_tab` sur les points de vol, tirage par tirage, suivent les lois du modèle |
 | C3 | identifiés = tirés | ces (B, F) identifiés sont ceux qu'on a passés (écart relatif ≤ 1e-9) |
 | C4 | réponse au tirage | à chaque appel, `valid_dsp = B + F·valid_tab`, au bit près |
 | C5 | loi délivrée | à chaque point de vol, l'échantillon de `valid_dsp` suit la loi **combinée** de B + F·nominal (exacte, OpenTURNS), Šidák sur points × coefficients |

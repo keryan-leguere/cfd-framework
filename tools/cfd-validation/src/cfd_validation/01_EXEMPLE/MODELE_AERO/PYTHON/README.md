@@ -185,8 +185,8 @@ sortie = modele.calcul_aero(df)                # paramètres standard → sortie
 
 | Fonction | Entrée | Sortie |
 |----------|--------|--------|
-| `calcul_aero_elementaire` | les arguments de AERCAL, unités et conventions du Fortran (CDG en m, axes FRD, `ipropu` 0/1) ; ceux de AERINI et AERCFG (`xref … lref`, `biaicx`) facultatifs (`DEFAUTS`) | + `cx … cn`, `ierr`, sondes |
-| `calcul_aero` | `ModeleAero.PARAMETRES` : CDG en mm en axes FLU (`xg_mm`, `yg_mm`, `zg_mm`), `propulsion` booléen ; `xref … lref`, `biaicx` facultatifs (`DEFAUTS`) | + les arguments élémentaires calculés, les sorties, et `etat`, `modele`, `version`, `bibliotheque` |
+| `calcul_aero_elementaire` | les arguments de AERCAL, unités et conventions du Fortran (CDG en m, axes FRD, `ipropu` 0/1) ; ceux des phases d'init facultatifs (`defauts_init()`) | + `cx … cn`, `ierr`, sondes |
+| `calcul_aero` | `ModeleAero.PARAMETRES` : CDG en mm en axes FLU (`xg_mm`, `yg_mm`, `zg_mm`), `propulsion` booléen ; arguments d'init facultatifs (`defauts_init()`) | + les arguments élémentaires calculés, les sorties, et `etat`, `modele`, `version`, `bibliotheque` |
 
 `calcul_aero` = `vers_elementaire` (conversions : unités, signes, valeurs par
 défaut) → `calcul_aero_elementaire` → `completer_sorties` (tout ce qu'on veut
@@ -196,7 +196,8 @@ ou par l'autre. **La validation passe par `calcul_aero_elementaire`** : elle
 teste le code, pas la surcouche.
 
 **Init par défaut.** Les deux fonctions complètent les arguments des phases
-d'init par `ModeleAero.DEFAUTS` (`completer_init`) : une colonne absente, ou
+d'init par `ModeleAero.defauts_init()` (`completer_init`) — `defauts_init.yaml`
+pour AERINI et AERCFG, le tirage neutre des lois pour AERDSP : une colonne absente, ou
 vide sur certaines lignes, prend le défaut ; une valeur donnée prime. Les
 arguments de AERCAL restent obligatoires. `ModeleF2py.calcul_elementaire`, le
 générique, n'a toujours aucune valeur par défaut : c'est la surcouche du code
@@ -274,9 +275,9 @@ pdv:
 Chaque bloc est le **produit croisé** de ses clés, la dernière variant le plus
 vite ; les blocs sont mis bout à bout ; `commun` complète chaque bloc, qui peut
 le surcharger. Les noms de clés sont ceux de la fonction appelée. Les
-arguments des phases d'init (`xref … lref`, `biaicx`) sont facultatifs **avec
-les deux fonctions** : absents, ou absents d'un bloc seulement, ils prennent
-`ModeleAero.DEFAUTS` sur ces lignes (les deux exemples les laissent en
+arguments des phases d'init (`xref … lref`, `biaicx`, `bcx … fdcmg`) sont facultatifs
+**avec les deux fonctions** : absents, ou absents d'un bloc seulement, ils prennent
+`ModeleAero.defauts_init()` sur ces lignes (les deux exemples les laissent en
 commentaire).
 
 Les deux exemples sont **générés** depuis la classe, un script chacun —
@@ -318,57 +319,79 @@ table, juste après sa sonde, avant les incréments et le transport des moments 
 
 C'est la convention `lineaire` de cfd-dispersion (`biais + FE · c`). La
 valeur lue est sondée avant (`valid_tab_*`, COMMON /PROBE/) et après
-(`valid_dsp_*`, COMMON /PRBDSP/). Dans la classe :
-
-```python
-ModeleAero.DISPERSION   # {"CX": ("bcx", "fcx"), …, "CY": (None, "fcy"), …} : qui reçoit quoi
-ModeleAero.CONVENTION   # "lineaire"
-ModeleAero.DICT_LAW     # les lois, format cfd-dispersion : {coeff: {Biais_Type, Biais_M, Biais_ET,
-                        #   FE_Type, FE_M, FE_ET}} — ET est une DEMI-ÉTENDUE (σ = ET/2 en gaussienne)
-```
+(`valid_dsp_*`, COMMON /PRBDSP/).
 
 Tout ce qui touche aux dispersions est dans `modele_aero.py` : `ModeleF2py`, le
 générique, n'en sait rien (un test le vérifie).
 
-**Rien n'est obligatoire.** Par défaut, rien n'est dispersé : les `DEFAUTS` de
-AERDSP sont le tirage neutre (B = 0, F = 1, ce que rend `tirage_neutre()` — un
-test le vérifie), et un calcul sans tirage n'importe même pas cfd-dispersion.
-Le COMMON `/PRBDSP/` est une sonde comme une autre : un code qui ne l'a pas
-calcule, exemples et YAML compris, avec un avertissement (seul le test 06 de
-la validation l'exige). Une sous-classe avec `DISPERSION = {}` et `DICT_LAW =
-{}` n'a plus de dispersion du tout ; `tirage=` y est alors refusé. Le tirage se fait
-**hors du modèle**, et se passe par l'argument facultatif `tirage=` des deux
-calculs :
+**Les lois sont dans un YAML**, `lois_dispersion.yaml` (`ModeleAero.FICHIER_LOIS`),
+écrit par `OUTILS/generer_yaml_lois.py` et modifié à la main : la convention,
+puis une loi par coefficient au format de cfd-dispersion, avec les arguments
+Fortran qui en reçoivent le biais (`arg_biais`, `null` : facteur seul) et le
+facteur (`arg_fe`), alignés en colonnes :
+
+```yaml
+convention: lineaire
+lois:
+  CX:   {arg_biais: bcx,  arg_fe: fcx,   Biais_Type: 5, Biais_M: 0.0, Biais_ET: 0.01,  FE_Type: 6, FE_M: 1.0, FE_ET: 0.08}
+  CY:   {arg_biais: null, arg_fe: fcy,   Biais_Type: 1, Biais_M: 0.0, Biais_ET: 0.0,   FE_Type: 5, FE_M: 1.0, FE_ET: 0.1}
+  ...
+```
+
+`ET` est une **demi-étendue** (σ = ET/2 en gaussienne). Une `correlation:`
+facultative suit la forme de `charger_lois_yaml`. Le fichier est lu sans
+cfd-dispersion et vérifié à la construction : arguments d'init existants,
+aucun nommé deux fois, `arg_biais: null` seulement avec un biais nul.
+
+**Les valeurs par défaut des arguments d'init sont dans un YAML aussi**,
+`defauts_init.yaml` (`FICHIER_DEFAUTS`, mécanisme générique de `ModeleF2py`,
+écrit par `OUTILS/generer_yaml_defauts.py`), une section par phase : AERINI et
+AERCFG. **AERDSP n'y est pas** : ses valeurs par défaut sont le **tirage neutre**
+que cfd-dispersion résout depuis les lois et leur convention (biais 0, facteur
+1 en `lineaire`) — rien à écrire à la main selon la convention. cfd-dispersion
+est donc requis dès qu'un modèle a des lois ; `FICHIER_LOIS = None` : pas de
+dispersion, et plus besoin de lui.
+
+**Appeler avec dispersion** : `n_tirage`, le nombre de tirages, sur les deux calculs.
+Les tirages sont faits **hors du modèle** (cfd-dispersion), et chaque ligne de
+`df` est rejouée pour chacun — le même tirage à tous les points, ce que
+cfd-dispersion appelle un plan croisé :
 
 ```python
 modele = ModeleAero()
-lot = modele.tirer(50, graine=2026)              # 50 tirages des lois DICT_LAW (cfd-dispersion)
-modele.calcul_aero(df)                           # neutre
-modele.calcul_aero(df, tirage=lot[0])            # un tirage pour toutes les lignes
-modele.calcul_aero(df, tirage=lot[:len(df)])     # une liste : un tirage par ligne (+ colonne « tirage »)
-modele.calcul_aero(modele.plan_disperse(df, lot))  # chaque ligne × chaque tirage (plan croisé)
-modele.calcul_aero(df, tirage={"CX": {"Biais": 0.005, "FE": 1.05}, "CY": {"FE": 0.95}})  # à la main
-modele.calcul_aero_elementaire(df_avec_bcx_fcx…)  # ou les colonnes bcx … fdcmg elles-mêmes
+modele.calcul_aero(df)                                   # un tirage, neutre : tirage = 0
+modele.calcul_aero(df, n_tirage=300, graine=1)           # 6 points × 300 tirages = 1 800 lignes
+modele.calcul_aero(df, n_tirage=300, methode="lhs")      # mc (défaut) | lhs | sobol
+modele.calcul_aero_elementaire(df_avec_bcx_fcx…)         # un tirage écrit à la main dans les arguments
+plat = modele.vers_cfd_dispersion(sortie)                # au format de cfd-dispersion
+cd.valider_lot(plat, modele.lois(), unique_par=("tirage",))
 ```
 
-Un coefficient absent du tirage reste neutre. Refusés, avec le message : un
-coefficient hors `DISPERSION`, un biais non nul sur un coefficient à facteur
-seul, un tirage fait dans une autre convention, des colonnes bcx … fdcmg
-données **et** un `tirage=`, une liste qui n'a pas une entrée par ligne. Une
-loi de `DICT_LAW` hors `DISPERSION`, ou avec un biais là où le code n'en a pas,
-est refusée dès la construction de l'objet.
+Le tirage n'est écrit **qu'une fois**, dans les arguments `bcx … fdcmg` qu'il
+remplit, plus son numéro, colonne `tirage` (0 … n−1). `vers_cfd_dispersion`
+renomme ces arguments en `<COEFF>_Biais` / `<COEFF>_FE` (`<COEFF>_Biais` = 0 pour
+un facteur seul), et, si la sortie a les sondes, ajoute `<COEFF>` (valeur après
+dispersion) et `<COEFF>_nominal` (valeur lue dans la table) : la forme que lisent
+`valider_lot` et les figures `*_par_pdv` de cfd-dispersion. Les lois ne sont
+jamais recopiées sur les lignes : `modele.lois()` les donne. Refusés, avec le
+message : `n_tirage` non entier ou < 1, `n_tirage` **et** des colonnes `bcx …`
+ou `tirage` déjà présentes, `n_tirage` sur un modèle sans lois.
+
+Le COMMON `/PRBDSP/` est une sonde comme une autre : un code qui ne l'a pas
+calcule, exemples et YAML compris, avec un avertissement (seul le test 06 de
+la validation l'exige).
 
 En YAML, la clé `tirage` (voir `exemple_pdv_disperse.yaml`) :
 
 ```yaml
-tirage: neutre                                 # le défaut
-tirage: {n: 20, graine: 2026, methode: lhs}    # un lot tiré dans DICT_LAW, croisé avec les points
-tirage: {CX: {Biais: 0.005, FE: 1.05}, CY: {FE: 0.95}}   # un tirage donné, à tous les points
+tirage: neutre                                 # le défaut : un tirage neutre, numéro 0
+tirage: {n: 20, graine: 2026, methode: lhs}    # n_tirage = 20, croisé avec les points
 ```
 
 `exemple_dispersion.py` (cible CMake `exemple_dispersion`) montre la chaîne
-complète : un point neutre puis dispersé, sondes avant/après ; un lot × une
-polaire en alpha × deux Mach par `calcul_aero` ; puis `cfd_plot.batch_plot` sur
+complète : un point neutre puis dispersé, sondes avant/après ; `calcul_aero(polaire,
+n_tirage=50)` sur une polaire en alpha × deux Mach ; `vers_cfd_dispersion` puis
+`valider_lot` ; puis `cfd_plot.batch_plot` sur
 la polaire **neutre** (les courbes) avec `hook_dispersion_tableau(lot)` en
 `on_before_save` (faisceau, enveloppe, ±kσ), et la planche « un panneau par
 Mach ». Point à retenir : `serie=` du hook est le **libellé** (`label`) de la
@@ -391,24 +414,30 @@ près, loi délivrée) est le test 06, `../VALIDATION/06_DISPERSION/`.
    python ../OUTILS/generer_classe.py --module moncode           # liste les routines
    python ../OUTILS/generer_classe.py --module moncode --calcul moncal --init monini moncfg \
        --classe ModeleMonCode --nom MONCODE --version 2.1
+   python ../OUTILS/generer_yaml_defauts.py --module moncode --calcul moncal --init monini moncfg
    python ../OUTILS/generer_yaml_elementaire.py --module moncode --calcul moncal --init monini moncfg
+   python ../OUTILS/generer_yaml_lois.py --module moncode --calcul moncal --init monini mondsp --phase mondsp
    ```
 
    `generer_classe.py` imprime **le début de la classe d'un seul tenant**, à
    coller en une fois : de la ligne `class ModeleMonCode(ModeleF2py):` jusqu'après
    les défauts — docstring, `BIBLIOTHEQUE`, `DOSSIER`, `PHASES_INIT`,
    `PHASE_CALCUL`, `SONDES` (un COMMON de scalaires réels est proposé en sondes),
-   `NOM`, `VERSION`, `PARAMETRES`, `DEFAUTS_PARAMETRES`, puis `DEFAUTS` et
-   `DEFAUTS_CALCUL` avec **une ligne par argument**, dans l'ordre et avec le type
-   que f2py expose. Suivent `BORNES`, le domaine `(min, max)` de chaque
+   `NOM`, `VERSION`, `PARAMETRES`, `DEFAUTS_PARAMETRES`, puis `FICHIER_DEFAUTS`
+   (le YAML des valeurs d'init, que `generer_yaml_defauts.py` écrit : une section
+   par phase, une ligne par argument avec son type) et `DEFAUTS_CALCUL` avec
+   **une ligne par argument**, dans l'ordre et avec le type que f2py expose. Suivent `BORNES`, le domaine `(min, max)` de chaque
    argument (un argument de calcul sans bornes reçoit `(v, v)` marqué `À
    RENSEIGNER`, un argument d'init reste en commentaire), puis `COMBINAISONS`,
    les valeurs que `--combinaisons` combine par défaut dans la validation. Avec
-   `--depuis` une classe qui en déclare (le modèle aéro), suivent `DISPERSION`,
-   `CONVENTION` et `DICT_LAW` ; sans, rien : un code générique n'a pas de
-   dispersion. Chaque dictionnaire est **aligné en colonnes** (clés, valeurs,
-   commentaires ; une colonne par clé de loi dans `DICT_LAW`), pour qu'une valeur
-   se change à la main sans chercher. Les méthodes (`vers_elementaire`, `completer_sorties`…) se
+   `--depuis` une classe qui a des lois de dispersion (le modèle aéro), la ligne
+   `FICHIER_LOIS` suit ; sans, rien : un code générique n'a pas de dispersion.
+   `generer_yaml_lois.py` écrit le YAML des lois : avec `--depuis`, celles de la
+   classe, vérifiées contre le module (chaque argument de la phase des lois en
+   reçoit une) ; sans, un squelette — une entrée par argument de `--phase`, loi
+   constante neutre, à regrouper en coefficients et à remplir. Tout ce qui est
+   généré est **aligné en colonnes** (clés, valeurs, commentaires ; une colonne
+   par clé de loi), pour qu'une valeur se change à la main sans chercher. Les méthodes (`vers_elementaire`, `completer_sorties`…) se
    placent dessous ; `--sortie FICHIER` écrit aussi le bloc dans un fichier.
    `generer_yaml_elementaire.py` **écrit** `exemple_pdv_elementaire.yaml`
    (arguments Fortran) ; une fois la classe écrite et ses `PARAMETRES` déclarés,

@@ -100,20 +100,22 @@ voir `04_FORMULES/README.md`.
 
 **Les dispersions** (biais et facteurs d'échelle tirés hors du modèle, phase
 AERDSP) sont déclarées dans `dispersion_modele.py`, **sans recopier une loi** :
-`DICT_LAW`, `CONVENTION` et `DISPERSION` sont ceux de `ModeleAero`. On y dit
+`DICT_LAW`, `CONVENTION` et `DISPERSION` sont lus dans le YAML des lois du
+modèle (`PYTHON/lois_dispersion.yaml`, `ModeleAero.lire_lois()`). On y dit
 où regarder (les sondes `valid_tab_*` / `valid_dsp_*`, lues après le calcul),
 où appeler (les points de vol), combien tirer et avec quelle tolérance. Le
 test 06 vérifie que les lois tirées **et** celles que le code applique
-vraiment (identifiées sur ses sondes) sont celles de la classe, que chaque
+vraiment (identifiées sur ses sondes) sont celles du modèle, que chaque
 appel répond `B + F · table` au bit près, et que la grandeur délivrée suit la
 loi combinée ; voir `06_DISPERSION/README.md`. Il demande cfd-dispersion.
-Les autres tests appellent le modèle au tirage neutre (les `DEFAUTS`), sauf le
-04, qui tire aussi les biais et facteurs dans `DOMAINE_INIT`.
+Les autres tests appellent le modèle au tirage neutre (les valeurs par défaut de
+AERDSP), sauf le 04, qui tire aussi les biais et facteurs dans `DOMAINE_INIT`.
 
 **Les valeurs par défaut** des arguments — celles que prend un argument quand
 la table testée ne le pilote pas — ne s'y écrivent pas : elles viennent du
-modèle (`PYTHON/modele_aero.py`), `ModeleAero.DEFAUTS` pour les phases d'init
-et `ModeleAero.DEFAUTS_CALCUL` pour AERCAL. Ces dernières ne servent qu'à ça :
+modèle : `PYTHON/defauts_init.yaml` pour AERINI et AERCFG, le tirage neutre
+des lois (`PYTHON/lois_dispersion.yaml`, calculé par cfd-dispersion) pour AERDSP,
+et `ModeleAero.DEFAUTS_CALCUL` (`PYTHON/modele_aero.py`) pour AERCAL. Ces dernières ne servent qu'à ça :
 le modèle ne s'en sert jamais pour calculer. `tables_modele.DEFAUTS =
 ModeleAero.defauts_complets()`, et `charger_modele` sort en erreur (code 1)
 si un argument n'a pas de valeur. Une valeur propre à la validation se

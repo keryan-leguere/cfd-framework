@@ -3,7 +3,7 @@
 
     cd ../../PYTHON && bash construire.sh     # une fois
     cd ../VALIDATION_PRODUCTION/06_DISPERSION
-    python 06_dispersion.py                    # 500 tirages des lois de ModeleAero.DICT_LAW, 4 points de vol
+    python 06_dispersion.py                    # 500 tirages des lois du modèle (lois_dispersion.yaml), 4 points de vol
     python 06_dispersion.py --tirages 2000     # un plus gros lot
     python 06_dispersion.py --graine 7         # un autre lot
 

@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         nom=ctx.nom, version=args.version or getattr(ctx.classe, "VERSION", None),
         parametres=ctx.parametres, defauts_parametres=ctx.defauts_parametres,
         bornes=ctx.bornes, combinaisons=ctx.combinaisons,
-        dispersion=ctx.dispersion, convention=ctx.convention, dict_law=ctx.dict_law)
+        fichier_defauts=ctx.fichier_defauts, fichier_lois=ctx.fichier_lois)
 
     print(sq.titre("PYTHON/modele_<code>.py : début de la classe, jusqu'après les défauts"))
     print("#   imports du fichier : from pathlib import Path ; from typing import Any, ClassVar ;")

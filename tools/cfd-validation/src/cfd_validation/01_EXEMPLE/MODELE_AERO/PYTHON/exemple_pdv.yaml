@@ -19,8 +19,9 @@ sortie: SORTIE/exemple_pdv.csv
 # Sorties sondées (COMMON de sondes) dans le CSV : true ou false
 sondes: false
 
-# Dispersions (DISPERSION de la classe) : neutre, un lot {n: 20, graine: 1} tiré
-# dans DICT_LAW, ou un tirage {CX: {Biais: b, FE: f}} (voir exemple_pdv_disperse.yaml)
+# Dispersions (lois de la classe, FICHIER_LOIS) : neutre (un tirage neutre, numéro 0),
+# ou {n: 20, graine: 1, methode: mc} : n tirages, chaque point × chaque tirage
+# (voir exemple_pdv_disperse.yaml)
 tirage: neutre
 
 # Valeurs communes à tous les blocs ; un bloc peut les surcharger

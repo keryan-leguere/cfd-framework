@@ -23,8 +23,12 @@
 # Réglages (cmake -B build -D<NOM>=<valeur>) :
 #   PYTHON          interpréteur qui a numpy et cfd-validation (et meson, ninja si f2py passe par meson)
 #                   (défaut : $CFD_VALIDATION_PYTHON, sinon le venv actif, sinon python3)
-#   FC              compilateur Fortran (défaut gfortran)
-#   FFLAGS          options de compilation (défaut -O2)
+#   FC              compilateur Fortran (défaut : rien de passé, f2py prend gfortran)
+#   FFLAGS          options de compilation (défaut : rien de passé, les options de f2py)
+#                   Vides, la commande est exactement celle de « bash PYTHON/construire.sh » :
+#                   sous numpy.distutils, rien n'est ajouté à f2py (FC ajouterait --fcompiler,
+#                   --f77exec, --f90exec ; FFLAGS --opt — ce qui a déjà fait échouer l'édition
+#                   de liens sur une machine où la commande nue passe).
 #   MODELE_NOM      nom du module (défaut aerolib ; un autre nom = une autre compilation)
 #   VALIDATION_JOBS processus pour les polaires du test 3 (défaut 4)
 #   VALIDATION_OPTIONS  options transmises à chaque test (ex. "--sans-figures")
@@ -53,8 +57,8 @@ else()
     set(_python_defaut "${_python_trouve}")
 endif()
 set(PYTHON "${_python_defaut}" CACHE FILEPATH "interpréteur Python (numpy, cfd-validation ; meson, ninja si besoin)")
-set(FC "gfortran" CACHE STRING "compilateur Fortran")
-set(FFLAGS "-O2" CACHE STRING "options du compilateur Fortran")
+set(FC "" CACHE STRING "compilateur Fortran (vide : celui de f2py, gfortran)")
+set(FFLAGS "" CACHE STRING "options du compilateur Fortran (vide : celles de f2py)")
 set(MODELE_NOM "aerolib" CACHE STRING "nom du module f2py")
 set(VALIDATION_JOBS "4" CACHE STRING "processus pour les polaires du test 3")
 set(VALIDATION_OPTIONS "" CACHE STRING "options transmises à chaque test (séparées par des espaces)")
@@ -96,11 +100,29 @@ function(verifier_module module role)
     endif()
 endfunction()
 
-find_program(FC_CHEMIN NAMES "${FC}")
+# Ce que construire.sh recevra : FC et FFLAGS seulement s'ils sont donnés, comme à la main.
+set(_env_construire "CFD_VALIDATION_PYTHON=${PYTHON}")
+if(FC)
+    list(APPEND _env_construire "FC=${FC}")
+    set(_fc_affiche "${FC}")
+else()
+    set(_fc_affiche "gfortran (défaut de f2py)")
+endif()
+if(FFLAGS)
+    list(APPEND _env_construire "FFLAGS=${FFLAGS}")
+    set(_fflags_affiche "${FFLAGS}")
+else()
+    set(_fflags_affiche "défaut de f2py")
+endif()
+if(FC)
+    find_program(FC_CHEMIN NAMES "${FC}")
+else()
+    find_program(FC_CHEMIN NAMES gfortran)
+endif()
 message(STATUS "Python      : ${PYTHON}")
-message(STATUS "Fortran     : ${FC} ${FFLAGS}  (${FC_CHEMIN})")
+message(STATUS "Fortran     : ${_fc_affiche}, options : ${_fflags_affiche}  (${FC_CHEMIN})")
 if(NOT FC_CHEMIN)
-    message(WARNING "${FC} introuvable : la cible « modele » échouera")
+    message(WARNING "compilateur Fortran introuvable : la cible « modele » échouera")
 endif()
 verifier_module(numpy "f2py est dans numpy (pip install numpy)")
 # f2py choisit son backend seul : distutils tant que numpy.distutils existe, meson sinon.
@@ -125,10 +147,10 @@ message(STATUS "Module      : ${MODULE}")
 
 add_custom_command(
     OUTPUT "${MODULE}"
-    COMMAND ${CMAKE_COMMAND} -E env "FC=${FC}" "FFLAGS=${FFLAGS}" "CFD_VALIDATION_PYTHON=${PYTHON}"
+    COMMAND ${CMAKE_COMMAND} -E env ${_env_construire}
             bash "${DOSSIER_PYTHON}/construire.sh" "${MODELE_NOM}" "${DOSSIER_PYTHON}"
     DEPENDS ${SOURCES_FORTRAN} "${DOSSIER_PYTHON}/construire.sh"
-    COMMENT "f2py : SOURCES/ -> PYTHON/${MODELE_NOM}${EXT_SUFFIX} (${FC} ${FFLAGS}), journal PYTHON/${MODELE_NOM}.compilation.log"
+    COMMENT "f2py : SOURCES/ -> PYTHON/${MODELE_NOM}${EXT_SUFFIX} (${_fc_affiche}, options : ${_fflags_affiche}), journal PYTHON/${MODELE_NOM}.compilation.log"
     USES_TERMINAL VERBATIM)
 add_custom_target(modele ALL DEPENDS "${MODULE}")
 set(JOURNAL_COMPILATION "${DOSSIER_PYTHON}/${MODELE_NOM}.compilation.log")
@@ -247,7 +269,7 @@ set(_aide
     ""
     "Réglages (cmake -B ${CMAKE_BINARY_DIR} -D<NOM>=<valeur>) :"
     "  PYTHON=${PYTHON}"
-    "  FC=${FC}  FFLAGS=${FFLAGS}  MODELE_NOM=${MODELE_NOM}"
+    "  FC=${FC}  FFLAGS=${FFLAGS}  (vides : ceux de f2py, rien n'est passé)  MODELE_NOM=${MODELE_NOM}"
     "  VALIDATION_JOBS=${VALIDATION_JOBS}  VALIDATION_OPTIONS=${VALIDATION_OPTIONS}"
     "  PDV_YAML=${PDV_YAML}")
 set(_commandes)

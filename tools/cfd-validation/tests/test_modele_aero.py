@@ -234,6 +234,8 @@ def test_yaml_exemple_et_refus(tmp_path: Path) -> None:
 NEUTRE: dict[str, Any] = {"bcx": 0.0, "fcx": 1.0, "fcy": 1.0, "bcz": 0.0, "fcz": 1.0, "fcl": 1.0,
                           "bcm": 0.0, "fcm": 1.0, "bcn": 0.0, "fcn": 1.0, "fdcxp": 1.0, "fdcmg": 1.0}
 INIT: dict[str, Any] = {"xref": 1.2, "yref": 0.0, "zref": 0.0, "lref": 0.2, "biaicx": 0.0, **NEUTRE}
+#: Les valeurs d'init écrites dans PYTHON/defauts_init.yaml (AERINI, AERCFG), à plat.
+YAML_INIT: dict[str, Any] = {k: v for s in ma.ModeleAero.defauts_par_phase().values() for k, v in s.items()}
 POINT: dict[str, Any] = {"mach": 0.9, "alpha": 8.0, "beta": 3.0, "xg": 1.05, "yg": 0.004, "zg": -0.012,
                          "ipropu": 1, "dm": 5.0, "dn": 0.0}
 NOMS = ("cx", "cy", "cz", "cl", "cm", "cn")
@@ -256,6 +258,10 @@ def _construire(dossier: Path, nom: str, fflags: str) -> None:
     for rubrique in ("## Machine", "## Compilateurs", "## Python et f2py", "## Sources (SHA-256)",
                      "## Commandes réelles du compilateur Fortran", "## Module", "## Sortie complète de f2py"):
         assert rubrique in journal, rubrique
+    # les options réellement reçues par le compilateur : au journal et à l'écran
+    reelles = next(ligne for ligne in journal.splitlines() if ligne.startswith("options réelles :"))
+    assert all(o in reelles.split() for o in fflags.split()), reelles
+    assert any(ligne.startswith("options : ") and fflags.split()[0] in ligne for ligne in res.stdout.splitlines())
     # les options demandées arrivent bien au compilateur, sur chaque source
     commandes = journal.split("## Commandes réelles du compilateur Fortran")[1].split("## Module")[0]
     for source in ("aero_interp.f", "aero_modele.f", "aero_tables.f"):
@@ -440,7 +446,9 @@ def _plan() -> pd.DataFrame:
 def test_calcul_aero_elementaire(modele: Any) -> None:
     df = _plan()
     sortie = modele.calcul_aero_elementaire(df)
-    assert list(sortie.columns) == [*df.columns, *NOMS, "ierr", *SONDES]
+    # sans n_tirage : un tirage neutre, numéro 0 (colonne « tirage », celle de cfd-dispersion)
+    assert list(sortie.columns) == [*df.columns, "tirage", *NOMS, "ierr", *SONDES]
+    assert set(sortie["tirage"]) == {0}
     assert all(sortie[c].dtype == np.float64 for c in SONDES)
     pd.testing.assert_frame_equal(sortie[df.columns], df)  # entrées recopiées, cas compris
     assert sortie["ierr"].dtype == np.int64 and sortie["cx"].dtype == np.float64
@@ -490,25 +498,27 @@ def test_calcul_aero_elementaire_refus(modele: Any) -> None:
 
 @avec_compilateur
 def test_calcul_aero_elementaire_init_par_defaut(modele: Any) -> None:
-    """xref … lref, biaicx absents ou vides : ModeleAero.DEFAUTS ; donnés, ils priment."""
+    """Arguments d'init absents ou vides : defauts_init() (YAML + tirage neutre) ; donnés, ils priment."""
     df = _plan()
-    init = list(ma.ModeleAero.DEFAUTS)
+    init = list(ma.ModeleAero.defauts_init())
     assert set(init) == set(modele.arguments_init)
-    complet = modele.calcul_aero_elementaire(df.assign(**ma.ModeleAero.DEFAUTS))
+    complet = modele.calcul_aero_elementaire(df.assign(**ma.ModeleAero.defauts_init()))
     sans = modele.calcul_aero_elementaire(df.drop(columns=init))
     pd.testing.assert_frame_equal(sans[complet.columns.drop(init)], complet[complet.columns.drop(init)])
-    assert {k: sans[k].unique().tolist() for k in init} == {k: [v] for k, v in ma.ModeleAero.DEFAUTS.items()}
+    assert {k: sans[k].unique().tolist() for k in init} == {k: [v] for k, v in ma.ModeleAero.defauts_init().items()}
     trou = df.drop(columns=init).assign(lref=[0.4] + [math.nan] * (len(df) - 1))
     r = modele.calcul_aero_elementaire(trou)
-    assert r["lref"].iloc[0] == 0.4 and set(r["lref"].iloc[1:]) == {ma.ModeleAero.DEFAUTS["lref"]}
+    assert r["lref"].iloc[0] == 0.4 and set(r["lref"].iloc[1:]) == {ma.ModeleAero.defauts_init()["lref"]}
     assert r["cm"].iloc[0] != sans["cm"].iloc[0] and r["cm"].iloc[1:].tolist() == sans["cm"].iloc[1:].tolist()
 
 
 @avec_compilateur
 def test_defauts_du_modele(modele: Any, bibliotheques: dict[str, Any]) -> None:
     """DEFAUTS (init) + DEFAUTS_CALCUL (AERCAL) : une valeur par argument, reprise par la validation, jamais par le calcul."""
-    assert set(ma.ModeleAero.DEFAUTS) == set(modele.arguments_init)
+    assert set(ma.ModeleAero.defauts_init()) == set(modele.arguments_init)
     assert set(ma.ModeleAero.DEFAUTS_CALCUL) == set(modele.arguments_calcul)
+    # le YAML donne AERINI et AERCFG ; AERDSP vient du tirage neutre des lois, rien n'est écrit
+    assert set(ma.ModeleAero.defauts_par_phase()) == {"aerini", "aercfg"}
     assert list(modele.defauts) == list(modele.colonnes_entree)
     tables = _charger_tables(VALIDATION, "tables_defauts")
     assert tables.DEFAUTS == ma.ModeleAero.defauts_complets()  # rien de réécrit dans tables_modele.py
@@ -518,7 +528,8 @@ def test_defauts_du_modele(modele: Any, bibliotheques: dict[str, Any]) -> None:
     with pytest.raises(mf.ErreurModele, match=r"DEFAUTS_CALCUL : mahc"):
         faute(bibliotheques["t0"])
     with pytest.raises(mf.ErreurModele, match=r"DEFAUTS : alpha.*init"):  # mauvaise phase
-        type("Phase", (ma.ModeleAero,), {"DEFAUTS": {**ma.ModeleAero.DEFAUTS, "alpha": 0.0}})(bibliotheques["t0"])
+        type("Phase", (ma.ModeleAero,), {"FICHIER_DEFAUTS": None,
+                                          "DEFAUTS": {**YAML_INIT, "alpha": 0.0}})(bibliotheques["t0"])
     incomplet = type("Incomplet", (ma.ModeleAero,), {"DEFAUTS_CALCUL": {"mach": 0.8}})(bibliotheques["t0"])
     with pytest.raises(mf.ErreurModele, match=r"pas de valeur par défaut pour alpha"):
         _ = incomplet.defauts
@@ -605,7 +616,7 @@ def test_calcul_yaml(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
     assert code == 0
     d = _lire_csv(sortie)
     assert len(d) == 26 and set(d["ierr"]) == {0}
-    assert set(d["biaicx"]) == {ma.ModeleAero.DEFAUTS["biaicx"]}
+    assert set(d["biaicx"]) == {ma.ModeleAero.defauts_init()["biaicx"]}
     assert not [c for c in d.columns if c.startswith("valid_tab_")]  # sondes: false
     f = tmp_path / "e.yaml"
     f.write_text("fonction: calcul_aero_elementaire\npdv: {mach: 1}\n")
@@ -623,7 +634,7 @@ def test_calcul_yaml_elementaire_sans_init(bibliotheques: dict[str, Any], tmp_pa
                     "--dossier", str(bibliotheques["dossier"]), "--sortie", str(sortie)]) == 0
     d = _lire_csv(sortie)
     assert len(d) == 26 and set(d["ierr"]) == {0} and set(SONDES) <= set(d.columns)
-    assert set(d["lref"]) == {ma.ModeleAero.DEFAUTS["lref"]} and set(d["xref"]) == {ma.ModeleAero.DEFAUTS["xref"]}
+    assert set(d["lref"]) == {ma.ModeleAero.defauts_init()["lref"]} and set(d["xref"]) == {ma.ModeleAero.defauts_init()["xref"]}
     standard = tmp_path / "standard.csv"
     assert cy.main([str(PYTHON / "exemple_pdv.yaml"), "--module", "aerolib_t0",
                     "--dossier", str(bibliotheques["dossier"]), "--sortie", str(standard)]) == 0
@@ -1187,6 +1198,28 @@ def test_cmake_python_bavard(tmp_path: Path) -> None:
     assert "missing separator" not in simulation.stderr
 
 
+@pytest.mark.skipif(not (shutil.which("cmake") and shutil.which("make")), reason="cmake ou make absent")
+def test_cmake_meme_commande_que_construire(tmp_path: Path) -> None:
+    """Retour utilisateur : « cmake --build build » échouait où « bash construire.sh » passait.
+
+    CMake passait toujours FC=gfortran et FFLAGS=-O2 ; sous numpy.distutils, construire.sh
+    ajoutait alors --fcompiler/--f77exec/--f90exec/--opt à f2py. Par défaut, rien n'est passé ;
+    donnés, ils le sont.
+    """
+    def commande(build: Path, *options: str) -> str:
+        conf = subprocess.run(["cmake", "-S", str(PROJET), "-B", str(build), "-G", "Unix Makefiles",
+                               f"-DPYTHON={sys.executable}", *options], capture_output=True, text=True, check=False)
+        assert conf.returncode == 0, conf.stderr
+        make = subprocess.run(["make", "-n", "-C", str(build), "modele"], capture_output=True, text=True, check=False)
+        assert make.returncode == 0, make.stderr
+        return next(ligne for ligne in make.stdout.splitlines() if "construire.sh" in ligne)
+
+    nue = commande(tmp_path / "defaut")
+    assert "FFLAGS=" not in nue and "FC=" not in nue and "CFD_VALIDATION_PYTHON=" in nue
+    donnee = commande(tmp_path / "o3", "-DFFLAGS=-O3", "-DFC=gfortran")
+    assert "FFLAGS=-O3" in donnee and "FC=gfortran" in donnee
+
+
 def test_construire_prend_le_dossier() -> None:
     """Les sources sont celles du dossier, pas une liste : un .f ajouté est compilé sans rien changer."""
     texte = (PYTHON / "construire.sh").read_text()
@@ -1385,7 +1418,8 @@ def test_generer_classe_aller_retour(bibliotheques: dict[str, Any], tmp_path: Pa
     assert "cohérente" in sortie.err and gc.sq.A_RENSEIGNER not in sortie.out and "COMMON du module" in sortie.out
     assert fichier.read_text() in sortie.out  # le fichier est le bloc imprimé
     colle = _classe_depuis_bloc(fichier.read_text())
-    assert colle.DEFAUTS == ma.ModeleAero.DEFAUTS and colle.DEFAUTS_CALCUL == ma.ModeleAero.DEFAUTS_CALCUL
+    assert colle.FICHIER_DEFAUTS == ma.ModeleAero.FICHIER_DEFAUTS and colle.defauts_init() == ma.ModeleAero.defauts_init()
+    assert colle.DEFAUTS == {} and colle.DEFAUTS_CALCUL == ma.ModeleAero.DEFAUTS_CALCUL  # init : dans le YAML
     assert list(colle.DEFAUTS_CALCUL) == list(ma.ModeleAero.DEFAUTS_CALCUL)  # ordre des arguments
     assert (colle.PHASES_INIT, colle.PHASE_CALCUL, colle.SONDES) == (("aerini", "aercfg", "aerdsp"), "aercal", ("probe", "prbdsp"))
     assert type(colle.DEFAUTS_CALCUL["ipropu"]) is int
@@ -1395,17 +1429,14 @@ def test_generer_classe_aller_retour(bibliotheques: dict[str, Any], tmp_path: Pa
     assert colle.DOSSIER == ma.ModeleAero.DOSSIER and colle.DEFAUTS_PARAMETRES == ma.ModeleAero.DEFAUTS_PARAMETRES
     assert colle.BORNES == ma.ModeleAero.BORNES and list(colle.BORNES) == list(ma.ModeleAero.BORNES)
     assert colle.COMBINAISONS == ma.ModeleAero.COMBINAISONS and type(colle.BORNES["ipropu"][0]) is int
-    # les dispersions de la classe d'origine suivent le bloc (ModeleF2py, lui, n'en a pas)
-    assert (colle.DISPERSION, colle.CONVENTION, colle.DICT_LAW) == \
-           (ma.ModeleAero.DISPERSION, ma.ModeleAero.CONVENTION, ma.ModeleAero.DICT_LAW)
+    # le fichier des lois de la classe d'origine suit le bloc (ModeleF2py, lui, n'en a pas)
+    assert colle.FICHIER_LOIS == ma.ModeleAero.FICHIER_LOIS and colle.lire_lois() == ma.ModeleAero.lire_lois()
     texte = fichier.read_text()
-    for attribut in ("DEFAUTS", "BORNES", "DISPERSION", "DICT_LAW"):  # valeurs alignées en colonne
+    for attribut in ("DEFAUTS_CALCUL", "BORNES", "DEFAUTS_PARAMETRES"):  # valeurs alignées en colonne
         bloc = texte.split(f"    {attribut}: ClassVar")[1].split("\n    }")[0]
         entrees = [ligne for ligne in bloc.splitlines()[1:] if not ligne.lstrip().startswith("#")]
         assert len({ligne.index(":") + len(ligne.split(":", 1)[1]) - len(ligne.split(":", 1)[1].lstrip())
                     for ligne in entrees}) == 1, attribut
-    lois = texte.split("    DICT_LAW: ClassVar")[1].split("\n    }")[0].splitlines()[1:]
-    assert len({ligne.index("'FE_Type'") for ligne in lois}) == 1  # une colonne par clé de loi
 
 
 @avec_compilateur
@@ -1419,19 +1450,35 @@ def test_generer_classe_nouveau_code(bibliotheques: dict[str, Any], tmp_path: Pa
     fichier = tmp_path / "classe.py"
     assert gc.main([*args, "--calcul", "aercal", "--init", "aerini", "aercfg", "aerdsp", "--sortie", str(fichier),
                     "--classe", "ModeleNeuf", "--nom", "NEUF", "--version", "2.1"]) == 0
-    assert "35 valeur(s) à renseigner" in capsys.readouterr().err  # 26 défauts + 9 bornes de AERCAL
+    assert "18 valeur(s) à renseigner" in capsys.readouterr().err  # 9 défauts + 9 bornes de AERCAL
     texte = fichier.read_text()
-    assert texte.count(gc.sq.A_RENSEIGNER) == 35 and re.search(r"'ipropu': +0, +# int", texte)
+    assert texte.count(gc.sq.A_RENSEIGNER) == 18 and re.search(r"'ipropu': +0, +# int", texte)
     assert re.search(r"'ipropu': +\( *0, +0\), +# int  À RENSEIGNER", texte)  # alignés : espaces en nombre libre
     assert re.search(r"# 'xref': +\(min, max\)", texte)
     assert "DEFAUTS_PARAMETRES: ClassVar[dict[str, Any]] = {\n    }" in texte  # pas de surcouche : vides
-    assert "DISPERSION" not in texte and "DICT_LAW" not in texte  # code générique : pas de dispersion
+    assert "FICHIER_LOIS" not in texte  # code générique : pas de dispersion
+    assert "FICHIER_DEFAUTS: ClassVar[str | Path | None] = 'defauts_init.yaml'" in texte
     assert "('prbdsp', 'probe')" in texte  # COMMON de scalaires réels : proposé en sondes, les tables non
     colle = _classe_depuis_bloc(texte)
     assert (colle.__name__, colle.NOM, colle.VERSION, colle.PARAMETRES) == ("ModeleNeuf", "NEUF", "2.1", {})
     modele = colle(bibliotheques["t0"])
     assert list(modele.defauts) == list(modele.colonnes_entree)
     assert colle.COMBINAISONS == {} and colle.combinaisons(2)["alpha"] == [0.0]  # bornes (0, 0) : à renseigner
+    # la chaîne complète pour un code neuf : le YAML des valeurs d'init, une fois renseigné, fait calculer
+    gd = _outil("generer_yaml_defauts")
+    yaml_ = tmp_path / "defauts.yaml"
+    assert gd.main([*args, "--calcul", "aercal", "--init", "aerini", "aercfg", "aerdsp",
+                    "--sortie", str(yaml_)]) == 0
+    assert "17 valeur(s) à renseigner" in capsys.readouterr().err  # 4 + 1 + 12 (pas de lois : pas de neutre)
+    texte = yaml_.read_text().replace("lref:   0.0", "lref:   0.2")
+    for f in ("fcx", "fcy", "fcz", "fcl", "fcm", "fcn", "fdcxp", "fdcmg"):
+        texte = texte.replace(f"{f + ':':<7} 0.0", f"{f + ':':<7} 1.0")
+    yaml_.write_text(texte)
+    Neuf = type("Neuf", (colle,), {"FICHIER_DEFAUTS": str(yaml_), "FICHIER_LOIS": None})
+    neuf = Neuf(bibliotheques["t0"])
+    assert neuf.defauts_init()["lref"] == 0.2 and neuf.defauts_init()["fcx"] == 1.0
+    sortie = neuf.calcul_aero_elementaire(pd.DataFrame([POINT]))
+    assert sortie["ierr"].item() == ma.IERR_NOMINAL and "tirage" not in sortie  # pas de lois : pas de tirage
 
 
 @avec_compilateur
@@ -1460,9 +1507,48 @@ def test_generer_yaml(bibliotheques: dict[str, Any], tmp_path: Path, capsys: pyt
 def test_generer_yaml_exemples_a_jour(bibliotheques: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
     """PYTHON/exemple_pdv*.yaml sont exactement ce que les scripts écrivent (régénérer avec --ecraser)."""
     args = ["--module", "aerolib_t0", "--dossier", str(bibliotheques["dossier"]), "--depuis", "modele_aero:ModeleAero"]
-    for script in ("generer_yaml_elementaire", "generer_yaml_calcul_aero"):
+    for script in ("generer_yaml_elementaire", "generer_yaml_calcul_aero", "generer_yaml_defauts", "generer_yaml_lois"):
         assert _outil(script).main(args) == 0
         assert "inchangé" in capsys.readouterr().out, script
+
+
+@avec_compilateur
+def test_generer_yaml_defauts_et_lois(bibliotheques: dict[str, Any], tmp_path: Path,
+                                      capsys: pytest.CaptureFixture[str]) -> None:
+    """Les deux YAML de la classe : relus tels quels ; squelettes d'un code neuf ; incohérences refusées."""
+    commun = ["--module", "aerolib_t0", "--dossier", str(bibliotheques["dossier"])]
+    gd, gl = _outil("generer_yaml_defauts"), _outil("generer_yaml_lois")
+    # --depuis : écrits ailleurs, relus par la classe, mêmes valeurs
+    assert gd.main([*commun, "--depuis", "modele_aero:ModeleAero", "--sortie", str(tmp_path / "d.yaml")]) == 0
+    assert gl.main([*commun, "--depuis", "modele_aero:ModeleAero", "--sortie", str(tmp_path / "l.yaml")]) == 0
+    Relue = type("Relue", (ma.ModeleAero,), {"FICHIER_DEFAUTS": str(tmp_path / "d.yaml"),
+                                             "FICHIER_LOIS": str(tmp_path / "l.yaml")})
+    assert Relue.defauts_init() == ma.ModeleAero.defauts_init() and Relue.lire_lois() == ma.ModeleAero.lire_lois()
+    lois = (tmp_path / "l.yaml").read_text().split("lois:\n")[1].splitlines()
+    assert len({ligne.index("FE_Type") for ligne in lois if ligne.strip()}) == 1  # une colonne par clé de loi
+    assert "fcx" not in (tmp_path / "d.yaml").read_text().split("# aerdsp")[0]  # AERDSP : le tirage neutre
+    capsys.readouterr()
+    # squelette des lois d'un code neuf : une entrée par argument de la phase, neutre, à regrouper
+    assert gl.main([*commun, "--calcul", "aercal", "--init", "aerini", "aercfg", "aerdsp", "--phase", "aerdsp",
+                    "--sortie", str(tmp_path / "s.yaml")]) == 0
+    assert "12 entrée(s) à renseigner" in capsys.readouterr().err
+    Squelette = type("Squelette", (ma.ModeleAero,), {"FICHIER_LOIS": str(tmp_path / "s.yaml")})
+    assert set(Squelette.correspondance()) == {a.upper() for a in NEUTRE}
+    assert gl.main([*commun, "--calcul", "aercal", "--init", "aerini", "aercfg", "--phase", "aerdsp"]) == 1
+    # lois qui oublient un argument de AERDSP : ni valeur par défaut ni tirage → refus
+    texte = (tmp_path / "l.yaml").read_text()
+    orphelin = tmp_path / "orphelin.yaml"
+    orphelin.write_text("\n".join(ligne for ligne in texte.splitlines() if not ligne.lstrip().startswith("DCMG")))
+    sys.modules.pop("modele_orphelin", None)
+    (tmp_path / "modele_orphelin.py").write_text(
+        "from modele_aero import ModeleAero\n"
+        f"class Orpheline(ModeleAero):\n    FICHIER_LOIS = {str(orphelin)!r}\n")
+    sys.path.insert(0, str(tmp_path))
+    try:
+        assert gl.main([*commun, "--depuis", "modele_orphelin:Orpheline", "--sortie", str(tmp_path / "x.yaml")]) == 1
+    finally:
+        sys.path.remove(str(tmp_path))
+    assert "fdcmg (aerdsp) : aucune loi" in capsys.readouterr().err
 
 
 @avec_compilateur
@@ -1504,7 +1590,7 @@ def test_generer_classe_verification(bibliotheques: dict[str, Any]) -> None:
     assert sq.verifier_classe(sans, module) == ["sans valeur par défaut : dn"]
     reel = type("Reel", (ma.ModeleAero,), {"DEFAUTS_CALCUL": {**ma.ModeleAero.DEFAUTS_CALCUL, "ipropu": 0.5}})
     assert sq.verifier_classe(reel, module)[0] == "ipropu : entier pour f2py, 0.5 donné"
-    faute = type("Faute", (ma.ModeleAero,), {"DEFAUTS": {**ma.ModeleAero.DEFAUTS, "lrf": 0.2}})
+    faute = type("Faute", (ma.ModeleAero,), {"FICHIER_DEFAUTS": None, "DEFAUTS": {**YAML_INIT, "lrf": 0.2}})
     assert "lrf" in sq.verifier_classe(faute, module)[0]
     muette = type("Muette", (ma.ModeleAero,), {"SONDES": ()})
     assert sq.verifier_classe(muette, module) == ["SONDES vide, mais le module a des COMMON de sondes : prbdsp, probe"]
@@ -1659,7 +1745,7 @@ def test_formules_conformes_puis_defaut_attribue(bibliotheques: dict[str, Any], 
     controles = {c["nom"]: c for c in resume["controles"]}
     assert len(controles) == 26 and resume["points"] == 500 and all(c["conforme"] for c in controles.values())
     assert all(controles[n]["identiques"] == 500 for n in ("CX", "CY", "CZ", "Cl", "Cm", "Cn"))  # bit pour bit
-    assert all(controles[f"{c} dispersé"]["identiques"] == 500 for c in ma.ModeleAero.DISPERSION)  # AERDSP aussi
+    assert all(controles[f"{c} dispersé"]["identiques"] == 500 for c in ma.ModeleAero.correspondance())  # AERDSP aussi
     assert controles["latérale · cm"]["tolerance"]["justification"]
     assert (tmp_path / "ok" / "RESULTATS" / "15_laterale_cx.csv").exists()  # accents translittérés
     assert "Symétrie" in res.stdout and "CONFORME — dans les tolérances" in res.stdout
@@ -1714,94 +1800,145 @@ avec_dispersion = pytest.mark.skipif(importlib.util.find_spec("cfd_dispersion") 
                                      reason="cfd-dispersion absent")
 
 
-def test_defauts_de_dispersion_neutres() -> None:
-    """Les DEFAUTS de AERDSP sont le tirage neutre ; DICT_LAW ne couvre que DISPERSION, sans biais là où il n'y en a pas."""
-    classe = ma.ModeleAero
-    assert {k: classe.DEFAUTS[k] for k in NEUTRE} == NEUTRE
-    assert set(classe.DICT_LAW) == set(classe.DISPERSION) and classe.CONVENTION == "lineaire"
-    for coeff, (biais, _) in classe.DISPERSION.items():
+def test_lois_lues_dans_le_yaml() -> None:
+    """lois_dispersion.yaml : convention, lois au format cfd-dispersion, arguments de AERDSP ; facteur seul = biais nul."""
+    lois = ma.ModeleAero.lire_lois()
+    assert lois is not None and lois.convention == "lineaire" and ma.ModeleAero.convention() == "lineaire"
+    assert set(lois.table) == set(lois.correspondance) == {"CX", "CZ", "CM", "CN", "CY", "CL", "DCXP", "DCMG"}
+    assert lois.correspondance["CX"] == ("bcx", "fcx") and lois.correspondance["CY"] == (None, "fcy")
+    assert all(set(loi) == {"Biais_Type", "Biais_M", "Biais_ET", "FE_Type", "FE_M", "FE_ET"} for loi in lois.table.values())
+    for coeff, (biais, _) in lois.correspondance.items():
         if biais is None:
-            assert classe.DICT_LAW[coeff]["Biais_Type"] == 1, coeff
+            assert lois.table[coeff]["Biais_Type"] == 1, coeff
 
 
-@avec_dispersion
-def test_tirage_neutre_de_cfd_dispersion_egal_aux_defauts(modele: Any) -> None:
-    neutre = modele.tirage_neutre()
-    assert modele.colonnes_tirage(neutre) == NEUTRE
+@pytest.mark.parametrize(("texte", "motif"), [
+    ("convention: lineaire\n", "section « lois »"),
+    ("lois: {CX: {arg_fe: fcx, Biais_Type: 1, Biais_M: 0, Biais_ET: 0, FE_Type: 2, FE_M: 1, FE_ET: 0}}\n", "arg_biais"),
+    ("lois: {CY: {arg_biais: null, arg_fe: fcy, Biais_Type: 3, Biais_M: 0, Biais_ET: 0.1,"
+     " FE_Type: 2, FE_M: 1, FE_ET: 0}}\n", "biais est demandé"),
+    ("lois:\n  A: {arg_biais: null, arg_fe: fcx, Biais_Type: 1, Biais_M: 0, Biais_ET: 0, FE_Type: 2, FE_M: 1, FE_ET: 0}\n"
+     "  B: {arg_biais: null, arg_fe: fcx, Biais_Type: 1, Biais_M: 0, Biais_ET: 0, FE_Type: 2, FE_M: 1, FE_ET: 0}\n",
+     "fcx reçoit"),
+    ("lois: {}\nautre: 1\n", "section « lois »"),
+])
+def test_lois_yaml_refus(tmp_path: Path, texte: str, motif: str) -> None:
+    (tmp_path / "lois.yaml").write_text(texte)
+    Mauvaise = type("Mauvaise", (ma.ModeleAero,), {"FICHIER_LOIS": str(tmp_path / "lois.yaml")})
+    with pytest.raises(mf.ErreurModele, match=motif):
+        Mauvaise.lire_lois()
 
 
-@avec_compilateur
-def test_tirage_applique_au_bit_pres(modele: Any) -> None:
-    """Un tirage donné : chaque valeur lue devient B + F·table, la sortie change ; neutre : rien ne change."""
-    tirage = {"CX": {"Biais": 0.004, "FE": 1.07}, "CZ": {"Biais": -0.01, "FE": 0.93}, "CM": {"Biais": 0.002, "FE": 1.1},
-              "CN": {"Biais": -0.003, "FE": 0.9}, "CY": {"FE": 1.05}, "CL": {"FE": 0.85}, "DCXP": {"FE": 1.12},
-              "DCMG": {"FE": 0.95}}
-    df = pd.DataFrame([{**POINT, "beta": b, "dm": d} for b in (-4.0, 3.0) for d in (-6.0, 5.0)])
-    sans = modele.calcul_aero_elementaire(df)
-    avec = modele.calcul_aero_elementaire(df, tirage=tirage)
-    for coeff, (arg_b, arg_f) in ma.ModeleAero.DISPERSION.items():
-        tab, dsp = avec[f"valid_tab_{coeff.lower()}"], avec[f"valid_dsp_{coeff.lower()}"]
-        attendu = tirage[coeff]["FE"] * tab + (tirage[coeff]["Biais"] if arg_b else 0.0)
-        assert (dsp == attendu).all(), coeff  # même opération, même ordre : au bit près
-        assert (tab == sans[f"valid_tab_{coeff.lower()}"]).all(), coeff  # la table lue ne dépend pas du tirage
-        assert (avec[arg_f] == tirage[coeff]["FE"]).all()
-    assert not np.allclose(avec[list(NOMS)], sans[list(NOMS)])
-    neutre = modele.calcul_aero_elementaire(df, tirage={c: {"Biais": 0.0, "FE": 1.0} for c in tirage})
-    assert neutre[list(NOMS)].equals(sans[list(NOMS)])
-    # calcul_aero : même tirage par les paramètres standard
-    std = pd.DataFrame([{"mach": 0.9, "alpha": 8.0, "beta": 3.0, "xg_mm": 1050.0, "yg_mm": 0.0, "zg_mm": 0.0,
-                         "propulsion": True, "dm": 5.0, "dn": 0.0}])
-    assert modele.calcul_aero(std, tirage=tirage)["valid_dsp_cz"].item() == (
-        -0.01 + 0.93 * modele.calcul_aero(std)["valid_tab_cz"].item())
-
-
-@avec_compilateur
-def test_tirage_refus_et_liste(modele: Any) -> None:
-    df = pd.DataFrame([POINT] * 3)
-    for mauvais, motif in (({"CY": {"Biais": 0.1, "FE": 1.0}}, "facteur d'échelle"),
-                           ({"CQ": {"FE": 1.0}}, "n'est pas dispersé"),
-                           ([{"CX": {"FE": 1.0}}] * 2, "2 tirage"), ):
+def test_defauts_init_yaml_refus(tmp_path: Path) -> None:
+    """defauts_init.yaml : phase inconnue, valeur non numérique, argument deux fois, YAML + dictionnaire : refusés."""
+    f = tmp_path / "d.yaml"
+    for texte, motif in (("aerxxx: {xref: 1.2}\n", "n'est pas une phase d'init"),
+                         ("aerini: {xref: oui}\n", "valeur numérique"),
+                         ("aerini: {xref: 1.2}\naercfg: {xref: 1.0}\n", "sous « aerini » et sous « aercfg »")):
+        f.write_text(texte)
         with pytest.raises(mf.ErreurModele, match=motif):
-            modele.calcul_aero_elementaire(df, tirage=mauvais)
-    with pytest.raises(mf.ErreurModele, match="pas les deux"):
-        modele.calcul_aero_elementaire(df.assign(fcx=1.0), tirage={"CX": {"FE": 1.0}})
-    lot = [{"CX": {"Biais": 0.0, "FE": f}} for f in (0.9, 1.0, 1.1)]
-    res = modele.calcul_aero_elementaire(df, tirage=lot)
-    assert res["tirage"].tolist() == [0, 1, 2] and res["fcx"].tolist() == [0.9, 1.0, 1.1]
-    assert res["valid_dsp_cx"].tolist() == [f * res["valid_tab_cx"][0] for f in (0.9, 1.0, 1.1)]
+            type("D", (ma.ModeleAero,), {"FICHIER_DEFAUTS": str(f)}).defauts_init()
+    with pytest.raises(mf.ErreurModele, match="une seule source"):
+        type("Deux", (ma.ModeleAero,), {"DEFAUTS": {"xref": 1.2}}).defauts_init()
+    f.write_text("aerini: {xref: 1.2, yref: 0.0, zref: 0.0, lref: 0.2}\naercfg: {biaicx: 0.0}\n"
+                 "aerdsp: {fcx: 1.0}\n")
+    with pytest.raises(mf.ErreurModele, match="tirée des lois"):  # une valeur AERDSP écrite ET tirée
+        type("D", (ma.ModeleAero,), {"FICHIER_DEFAUTS": str(f)}).defauts_init()
 
 
-def test_dict_law_refuse_un_biais_sans_argument(bibliotheques: dict[str, Any]) -> None:
-    lois = {**ma.ModeleAero.DICT_LAW, "CY": {**ma.ModeleAero.DICT_LAW["CY"], "Biais_Type": 3, "Biais_ET": 0.01}}
-    Fautive = type("Fautive", (ma.ModeleAero,), {"DICT_LAW": lois})
-    with pytest.raises(mf.ErreurModele, match="biais est demandé"):
-        Fautive(bibliotheques["t0"])
-    Inconnue = type("Inconnue", (ma.ModeleAero,), {"DICT_LAW": {**ma.ModeleAero.DICT_LAW, "CQ": lois["CX"]}})
-    with pytest.raises(mf.ErreurModele, match="absent"):
-        Inconnue(bibliotheques["t0"])
+@avec_compilateur
+def test_defauts_init_yaml_argument_hors_phase(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
+    f = tmp_path / "d.yaml"
+    f.write_text("aerini: {xref: 1.2, yref: 0.0, zref: 0.0, lref: 0.2, biaicx: 0.0}\n")
+    with pytest.raises(mf.ErreurModele, match="biaicx sous « aerini »"):
+        type("D", (ma.ModeleAero,), {"FICHIER_DEFAUTS": str(f)})(bibliotheques["t0"])
+
+
+@avec_dispersion
+def test_defauts_de_aerdsp_par_le_tirage_neutre() -> None:
+    """Les valeurs par défaut de AERDSP ne sont écrites nulle part : tirage_neutre de cfd-dispersion."""
+    import cfd_dispersion as cd
+
+    defauts = ma.ModeleAero.defauts_init()
+    assert {k: defauts[k] for k in NEUTRE} == NEUTRE
+    neutre = cd.tirage_neutre(ma.ModeleAero.lois(), convention_=ma.ModeleAero.convention())
+    assert ma.ModeleAero.colonnes_du_tirage(neutre) == {k: defauts[k] for k in NEUTRE}
+    assert not set(NEUTRE) & {k for s in ma.ModeleAero.defauts_par_phase().values() for k in s}  # pas dans le YAML
+    sans_lois = type("SansLois", (ma.ModeleAero,), {"FICHIER_LOIS": None})
+    assert not set(NEUTRE) & set(sans_lois.defauts_init())  # sans lois : pas de valeur pour AERDSP
 
 
 @avec_compilateur
 @avec_dispersion
-def test_tirer_et_plan_disperse(modele: Any) -> None:
-    lot = modele.tirer(4, graine=3)
-    assert [t.numero for t in lot] == [0, 1, 2, 3]
-    assert modele.tirer(4, graine=3)[2].vers_dict() == lot[2].vers_dict()  # reproductible
-    df = pd.DataFrame([{**POINT, "alpha": a} for a in (0.0, 4.0, 8.0)])
-    plan = modele.plan_disperse(df, lot)
-    assert len(plan) == 12 and plan["tirage"].tolist() == [0] * 3 + [1] * 3 + [2] * 3 + [3] * 3
-    res = modele.calcul_aero_elementaire(plan)
-    for _, ligne in res.iterrows():
-        t = lot[int(ligne["tirage"])]
-        assert ligne["valid_dsp_cz"] == t["CZ"]["Biais"] + t["CZ"]["FE"] * ligne["valid_tab_cz"]
+def test_n_tirage(modele: Any) -> None:
+    """6 points × n tirages : n blocs, le même tirage à tous les points, numérotés 0 … n−1, reproductibles."""
+    df = pd.DataFrame([{**POINT, "alpha": a, "beta": b} for a in (0.0, 4.0, 8.0) for b in (-3.0, 3.0)])
+    res = modele.calcul_aero_elementaire(df, n_tirage=30, graine=5)
+    assert len(res) == 6 * 30 and res["tirage"].tolist() == [i for i in range(30) for _ in range(6)]
+    assert (res.groupby("tirage")[list(modele.arguments_dispersion)].nunique() == 1).all().all()
+    assert res[list(modele.arguments_dispersion)].drop_duplicates().shape[0] == 30
+    again = modele.calcul_aero_elementaire(df, n_tirage=30, graine=5)
+    assert again[list(modele.arguments_dispersion)].equals(res[list(modele.arguments_dispersion)])
+    for coeff, (arg_b, arg_f) in modele.correspondance().items():  # B + F·table, au bit près
+        attendu = (res[arg_b] if arg_b else 0.0) + res[arg_f] * res[f"valid_tab_{coeff.lower()}"]
+        assert np.array_equal(res[f"valid_dsp_{coeff.lower()}"], attendu, equal_nan=True), coeff
+    # calcul_aero : la même chose en paramètres standard
+    std = pd.DataFrame([{"mach": 0.9, "alpha": a, "beta": 3.0, "xg_mm": 1050.0, "yg_mm": 0.0, "zg_mm": 0.0,
+                         "propulsion": True, "dm": 5.0, "dn": 0.0} for a in (0.0, 5.0)])
+    sortie = modele.calcul_aero(std, n_tirage=4, graine=1)
+    assert len(sortie) == 8 and sorted(set(sortie["tirage"])) == [0, 1, 2, 3] and set(sortie["etat"]) == {"nominal"}
+
+
+@avec_compilateur
+@avec_dispersion
+def test_tirage_neutre_par_defaut_et_refus(modele: Any) -> None:
+    """Sans n_tirage : un tirage neutre, numéro 0, sorties identiques aux valeurs B = 0, F = 1 posées à la main."""
+    df = pd.DataFrame([{**POINT, "beta": b} for b in (-4.0, 3.0)])
+    neutre = modele.calcul_aero_elementaire(df)
+    assert neutre["tirage"].tolist() == [0, 0]
+    a_la_main = modele.calcul_aero_elementaire(df.assign(**NEUTRE))
+    assert neutre[list(NOMS)].equals(a_la_main[list(NOMS)])
+    donne = modele.calcul_aero_elementaire(df.assign(fcx=1.1))  # un tirage écrit dans les colonnes
+    assert (donne["valid_dsp_cx"] == 1.1 * donne["valid_tab_cx"]).all()
+    for n, motif in ((0, "entier ≥ 1"), (2.5, "entier ≥ 1"), (True, "entier ≥ 1")):
+        with pytest.raises(mf.ErreurModele, match=motif):
+            modele.calcul_aero_elementaire(df, n_tirage=n)
+    with pytest.raises(mf.ErreurModele, match="pas les deux"):
+        modele.calcul_aero_elementaire(df.assign(fcx=1.0), n_tirage=3)
+    with pytest.raises(mf.ErreurModele, match="manquant"):
+        modele.colonnes_du_tirage({"CX": {"Biais": 0.0, "FE": 1.0}})
+    complet = {c: {"Biais": 0.0, "FE": 1.0} for c in modele.correspondance()}
+    with pytest.raises(mf.ErreurModele, match="facteur d'échelle"):
+        modele.colonnes_du_tirage({**complet, "CY": {"Biais": 0.1, "FE": 1.0}})
+
+
+@avec_compilateur
+@avec_dispersion
+def test_vers_cfd_dispersion(modele: Any) -> None:
+    """Les arguments de AERDSP renommés <COEFF>_Biais/_FE (pas recopiés) : valider_lot les lit tels quels."""
+    import cfd_dispersion as cd
+
+    df = pd.DataFrame([{**POINT, "alpha": a} for a in (0.0, 6.0)])
+    # graine fixée : un lot conforme est rejeté par valider_lot avec le risque annoncé (5 %, Šidák) ;
+    # la graine 1 en donne un accepté, le test vérifie la forme des colonnes, pas la statistique
+    sortie = modele.calcul_aero_elementaire(df, n_tirage=400, graine=1)
+    plat = modele.vers_cfd_dispersion(sortie)
+    assert not set(modele.arguments_dispersion) & set(plat.columns)  # renommés, pas dupliqués
+    assert {"CX_Biais", "CX_FE", "CY_Biais", "CY_FE", "tirage", "CX", "CX_nominal"} <= set(plat.columns)
+    assert (plat["CY_Biais"] == 0.0).all() and plat["CX_FE"].equals(sortie["fcx"])
+    assert plat["CX"].equals(sortie["valid_dsp_cx"]) and plat["CX_nominal"].equals(sortie["valid_tab_cx"])
+    verdicts = cd.valider_lot(plat, modele.lois(), unique_par=("tirage",))
+    assert verdicts["valide"].all(), verdicts.loc[~verdicts["valide"], ["coefficient", "composante", "motif"]]
+    assert "CX" not in modele.vers_cfd_dispersion(sortie, sondes=False)
+    with pytest.raises(mf.ErreurModele, match="absente"):
+        modele.vers_cfd_dispersion(sortie.drop(columns="tirage"))
 
 
 def test_yaml_tirage(tmp_path: Path) -> None:
     assert cy.lire_tirage(None) is None and cy.lire_tirage("neutre") is None
     assert cy.lire_tirage({"n": 5}) == {"n": 5, "graine": None, "methode": "mc"}
-    assert cy.lire_tirage({"CX": {"Biais": 0.01, "FE": 1}}) == {"CX": {"Biais": 0.01, "FE": 1.0}}
     for mauvais, motif in (({"n": 0}, "tirage.n"), ({"graine": 1}, "n absent"), ({"n": 2, "methode": "x"}, "methode"),
-                           ({"CX": {"B": 1}}, "tirage.CX"), ({"CX": {"FE": "x"}}, "nombre"), ("oui", "neutre")):
+                           ({"CX": {"Biais": 0.01, "FE": 1}}, "bcx … fdcmg"), ("oui", "neutre")):
         with pytest.raises(cy.ErreurYaml, match=motif):
             cy.lire_tirage(mauvais)
     disperse = cy.lire_pdv(PYTHON / "exemple_pdv_disperse.yaml")
@@ -1900,39 +2037,41 @@ def test_dispersion_faute_fortran_detectee(tmp_path: Path, faute: str, avant: st
 
 def test_modele_f2py_ignore_les_dispersions() -> None:
     """Tirages et dispersions sont l'affaire de ModeleAero : ModeleF2py n'en a ni attribut ni mot."""
-    for nom in ("DISPERSION", "CONVENTION", "DICT_LAW", "avec_tirage", "tirer", "tirage_neutre", "plan_disperse"):
+    for nom in ("FICHIER_LOIS", "lire_lois", "correspondance", "lois", "convention", "colonnes_du_tirage",
+                "vers_cfd_dispersion", "arguments_dispersion"):
         assert not hasattr(mf.ModeleF2py, nom), nom
         assert hasattr(ma.ModeleAero, nom), nom
+    for ancien in ("DISPERSION", "DICT_LAW", "CONVENTION", "tirer", "tirage_neutre", "plan_disperse", "avec_tirage"):
+        assert not hasattr(ma.ModeleAero, ancien), ancien  # remplacés par le YAML des lois et n_tirage
     source = (PYTHON / "modele_f2py.py").read_text(encoding="utf-8").lower()
     assert "dispersion" not in source and "tirage" not in source
 
 
 @avec_compilateur
 def test_modele_sans_dispersion_du_tout(bibliotheques: dict[str, Any]) -> None:
-    """Une surcouche sans AERDSP ni lois : le modèle calcule, tirage= est refusé proprement."""
-    sans = {k: v for k, v in ma.ModeleAero.DEFAUTS.items() if k not in NEUTRE}
+    """Une surcouche sans AERDSP ni lois (FICHIER_LOIS = None) : le modèle calcule, n_tirage est refusé."""
     SansDispersion = type("SansDispersion", (ma.ModeleAero,), {
-        "PHASES_INIT": ("aerini", "aercfg"), "SONDES": ("probe",), "DEFAUTS": sans,
-        "DISPERSION": {}, "DICT_LAW": {}})
+        "PHASES_INIT": ("aerini", "aercfg"), "SONDES": ("probe",), "FICHIER_LOIS": None})
     modele = SansDispersion(bibliotheques["t0"])
-    assert modele.arguments_dispersion == ()
+    assert modele.arguments_dispersion == () and modele.correspondance() == {}
     df = pd.DataFrame([POINT])
-    assert modele.calcul_aero_elementaire(df)["ierr"].item() == ma.IERR_NOMINAL
+    sortie = modele.calcul_aero_elementaire(df)
+    assert sortie["ierr"].item() == ma.IERR_NOMINAL and "tirage" not in sortie
     with pytest.raises(mf.ErreurModele, match="pas de dispersion"):
-        modele.calcul_aero_elementaire(df, tirage={"CX": {"FE": 1.1}})
-    with pytest.raises(mf.ErreurModele, match="DICT_LAW est vide"):
-        modele.tirer(3)
+        modele.calcul_aero_elementaire(df, n_tirage=3)
+    with pytest.raises(mf.ErreurModele, match="pas de lois"):
+        modele.lois()
 
 
 @avec_compilateur
-def test_modele_sans_cfd_dispersion(modele: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """cfd-dispersion absent : calcul neutre et tirage donné à la main marchent, tirer() le dit."""
+def test_modele_sans_cfd_dispersion(bibliotheques: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """cfd-dispersion absent : un modèle sans lois calcule ; avec des lois, le tirage neutre le réclame, clairement."""
     monkeypatch.setitem(sys.modules, "cfd_dispersion", None)  # import impossible
-    df = pd.DataFrame([POINT])
-    assert modele.calcul_aero_elementaire(df)["ierr"].item() == ma.IERR_NOMINAL
-    assert modele.calcul_aero_elementaire(df, tirage={"CX": {"Biais": 0.01, "FE": 1.1}})["fcx"].item() == 1.1
+    monkeypatch.setattr(ma, "_NEUTRES", {})                    # pas de tirage neutre déjà calculé
+    sans_lois = type("SansLois", (ma.ModeleAero,), {"PHASES_INIT": ("aerini", "aercfg"), "FICHIER_LOIS": None})
+    assert sans_lois(bibliotheques["t0"]).calcul_aero_elementaire(pd.DataFrame([POINT]))["ierr"].item() == 0
     with pytest.raises(mf.ErreurModele, match="cfd-dispersion n'est pas installé"):
-        modele.tirer(3)
+        ma.ModeleAero(bibliotheques["t0"])
 
 
 @avec_compilateur
