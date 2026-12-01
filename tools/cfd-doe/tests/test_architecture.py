@@ -99,3 +99,9 @@ def test_completer_table_est_autonome() -> None:
     chemin = SOURCE / "01_EXEMPLE" / "completer_table.py"
     fautifs = [n for n in _imports(chemin) if n.split(".")[0] == "cfd_doe"]
     assert not fautifs, f"completer_table.py importe {fautifs}"
+
+
+def test_domaine_calcul_est_autonome() -> None:
+    chemin = SOURCE / "01_EXEMPLE" / "domaine_calcul.py"
+    fautifs = [n for n in _imports(chemin) if n.split(".")[0] == "cfd_doe"]
+    assert not fautifs, f"domaine_calcul.py importe {fautifs}"

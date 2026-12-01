@@ -838,6 +838,22 @@ not part of the Bash framework's runtime:
       `domaine=` widens the target beyond the sub-domains' envelope. `exemple_completion.py`
       builds a dummy DOE from a symmetric analytic model and validates every deduced row
       against it (`tests/test_completion.py`). Needs the `[table]` extra (pandas).
+    - **`01_EXEMPLE/domaine_calcul.py`** (user request, same standalone rule — numpy/pandas/
+      matplotlib, `cfd_plot` optional, no `cfd_doe` import, asserted): given a df, the PDV list
+      and the QOIs, the domain is the **product grid** of each PDV's levels (`niveaux=` to widen
+      it, `groupes=` for categorical columns — one domain each, same levels, never interpolated
+      across). `figures_domaine` writes **SVG only** (user request): `01_synthese_pdv` (stacked
+      calculé/partiel/manquant per level), `02_matrice_paires` (corner plot, % computed per cell
+      marginalised over the other PDV, empty cells hatched, computed frontier thick), `03_coupes_
+      <x>_<y>_NN` (one vignette per combination of the other PDV, only incomplete ones by default,
+      `filtre=`, `max_pages=`; interpolable cells = 4 corners computed). `completer_domaine` fills
+      the grid by **1-D sweeps per axis** (Jacobi: estimates averaged over the axes, so order-free),
+      priority interpolation → linear extrapolation → constant (a constant averaged with an exact
+      line breaks multilinear exactness — the bug the tests caught); exact for any multilinear
+      field whatever the holes, and equal to the multilinear interpolant of a computed sub-product.
+      `origine`/`passe` (+ per-QOI when holes differ), metadata copied, integers kept `Int64`.
+      Duplicate rows on a node are refused, naming the columns that separate them.
+      `tests/test_domaine_calcul.py`; `--demo DIR` runs a 5D case.
     - **`00_DOC/02_REMPLISSAGE.md`** documents phase 2 before any code exists: filling methods
       from full factorial to adaptive/multi-fidelity designs, each with its *hypothesis* and its
       run count on one worked example (double symmetry, 5 angles, 8 Mach, one 3-level engine
