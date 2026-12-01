@@ -7,7 +7,10 @@ leurs nœuds) :
   la première borne à autant après la dernière ;
 - **points bleus** : les nœuds de la table, par-dessus ;
 - **zones grisées** : au-delà des bornes, avec la consigne déclarée du côté
-  (« Saturé », « Extrapolé ») ; pointillés aux bornes ; grille fine sous les courbes.
+  (« Saturé », « Extrapolé ») ; pointillés aux bornes ; grille fine sous les courbes ;
+- **zones hachurées** : hors de la condition de lecture de la table, quand
+  l'abscisse est l'entrée conditionnée (« Hors condition », ``mach > 0.8``) —
+  le code n'y lit pas la table, la courbe s'y interrompt.
 
 Ce que les trois tests vérifient s'y lit d'un coup d'œil : la courbe passe par
 les points (lecture), elle est droite entre eux (interpolation), elle est plate
@@ -22,10 +25,12 @@ premier qui varie) :
 - ``cote_a_cote`` (``fold`` « subplot ») : les mêmes figures, une case chacune
   sur une seule planche, échelles communes, sous ``COTE_A_COTE/``.
 
-Chaque courbe du code porte aussi son nom **sur elle-même** (« Code », ou la
-valeur de la condition sur une figure superposée), dans sa couleur et le long
-de sa pente : elle se lit sans la légende, en noir et blanc comme pour un
-lecteur qui confond les couleurs. La légende reste.
+Chaque courbe du code porte aussi son nom **à droite des axes**, hors du tracé,
+en face de son bout et relié à lui par un trait fin (« Code », ou la valeur de
+la condition sur une figure superposée), dans sa couleur : elle se lit sans la
+légende, en noir et blanc comme pour un lecteur qui confond les couleurs, et
+rien ne masque la courbe ni les nœuds. La légende reste (sur une figure
+superposée, plus à droite encore, au-delà des étiquettes).
 
 Arborescence, sous le dossier donné ::
 
@@ -107,70 +112,80 @@ def _grille(ax: Any) -> None:
     ax.grid(True, which="minor", color="0.90", lw=0.4, ls=(0, (1, 2)))
 
 
-def _etiqueter(ax: Any, courbes: Sequence[tuple[Any, str]], bornes: tuple[float, float]) -> list[Any]:
-    """Chaque courbe porte son texte sur elle-même : dans sa couleur, le long de sa pente.
+#: Écart entre le cadre des axes et les étiquettes de droite, et entre deux étiquettes (points).
+DECALAGE_ETIQUETTE = 6.0
+TAILLE_ETIQUETTE = 6.5
 
-    Placé entre les bornes (pas dans les zones grisées), loin des étiquettes
-    déjà posées, des autres courbes et des points de la table — donc au milieu
-    d'une maille plutôt que sur un nœud. L'angle est donné en coordonnées de
-    données (``transform_rotates_text``) : il reste juste si la mise en page
-    change la taille des axes après coup.
+
+def _etiqueter(ax: Any, courbes: Sequence[tuple[Any, str]]) -> tuple[list[Any], float]:
+    """Chaque courbe porte son texte **à droite des axes**, hors du tracé, en face de son bout.
+
+    Le texte est dans la couleur de la courbe, à la hauteur de son dernier
+    point visible ; un trait fin l'y relie. Des étiquettes trop proches sont
+    écartées verticalement (au moins une hauteur de texte), le trait gardant le
+    lien avec la courbe. Tout est donné en coordonnées d'axes / données plus un
+    décalage en points : si la mise en page change la taille des axes après
+    coup, l'étiquette reste en face de sa courbe et à la même distance du cadre.
+
+    Renvoie les annotations et leur largeur totale en points (texte + décalage),
+    pour placer ce qui viendrait encore à droite (la légende superposée).
     """
     import numpy as np
+    from matplotlib.text import Text
+    from matplotlib.transforms import ScaledTranslation, blended_transform_factory
 
-    lo, hi = min(bornes), max(bornes)
-    ax.get_xlim(), ax.get_ylim()  # l'autoscale est paresseux : sans cela, transData mesure de vieilles limites
-    lignes = [ligne for ligne in ax.get_lines() if not str(ligne.get_label()).startswith("_")]
-    obstacles = [ax.transData.transform(np.column_stack([np.asarray(ligne.get_xdata(), float),
-                                                         np.asarray(ligne.get_ydata(), float)]))
-                 for ligne in lignes]
-    cadre = ax.get_window_extent()
-    taille = 6.5  # points
+    x0, x1 = sorted(ax.get_xlim())  # l'autoscale est paresseux : on fige les limites avant de mesurer
+    y0, y1 = sorted(ax.get_ylim())
     pt = ax.figure.dpi / 72.0
-    posees: list[Any] = []
-    textes = []
-    for k, (ligne, texte) in enumerate(courbes):
+    bouts: list[tuple[Any, str, float, float]] = []
+    for ligne, texte in courbes:
         x = np.asarray(ligne.get_xdata(), float)
         y = np.asarray(ligne.get_ydata(), float)
-        ok = np.flatnonzero(np.isfinite(x) & np.isfinite(y) & (x >= lo) & (x <= hi))
-        if ok.size < 3:
+        ok = np.flatnonzero(np.isfinite(x) & np.isfinite(y) & (x >= x0) & (x <= x1))
+        if ok.size == 0:
             continue
-        candidats = ok[1:-1]
-        ecran = ax.transData.transform(np.column_stack([x[candidats], y[candidats]]))
-        dedans = ((ecran[:, 0] > cadre.x0 + 0.06 * cadre.width) & (ecran[:, 0] < cadre.x1 - 0.06 * cadre.width)
-                  & (ecran[:, 1] > cadre.y0 + 0.08 * cadre.height) & (ecran[:, 1] < cadre.y1 - 0.08 * cadre.height))
-        if not dedans.any():
-            dedans[:] = True
-        # Demi-longueur du texte à l'écran : un nœud plus proche serait caché par l'étiquette.
-        demi = (0.3 * taille * len(texte) + 3.0) * pt
-        score = np.full(len(candidats), 4 * demi)
-        if posees:
-            ecart = np.linalg.norm(ecran[:, None, :] - np.asarray(posees)[None, :, :], axis=2).min(axis=1)
-            score = np.minimum(ecart, 4 * demi)
-        proches = np.full(len(candidats), 2 * demi)
-        for autre, points in zip(lignes, obstacles):
-            fini = points[np.all(np.isfinite(points), axis=1)]
-            sans_marqueur = str(autre.get_marker()) in ("None", "none", "")
-            if autre is ligne and sans_marqueur:  # la courbe elle-même ne gêne que par ses marqueurs
-                continue
-            if fini.size:
-                d = np.linalg.norm(ecran[:, None, :] - fini[None, :, :], axis=2).min(axis=1)
-                proches = np.minimum(proches, d)
-        proches = np.where(proches < demi, proches - 10 * demi, proches)  # recouvrir un point : exclu
-        cible = lo + (hi - lo) * (k + 1) / (len(courbes) + 1)  # étalées le long de l'axe
-        score = score + proches - demi * np.abs(x[candidats] - cible) / (hi - lo)
-        score[~dedans] = -np.inf
-        j = int(np.argmax(score))
-        i = int(candidats[j])
-        angle = float(np.degrees(np.arctan2(y[i + 1] - y[i - 1], x[i + 1] - x[i - 1])))
-        posees.append(ecran[j])
-        textes.append(ax.text(
-            x[i], y[i], texte, color=ligne.get_color(), fontsize=taille, ha="center", va="center",
-            rotation=angle, rotation_mode="anchor", transform_rotates_text=True, clip_on=True,
-            zorder=ligne.get_zorder() + 0.6,
-            bbox={"boxstyle": "round,pad=0.12", "facecolor": "white", "edgecolor": "none", "alpha": 0.85},
+        i = int(ok[np.argmax(x[ok])])
+        bouts.append((ligne, texte, float(x[i]), float(np.clip(y[i], y0, y1))))
+    if not bouts:
+        return [], 0.0
+
+    # Étalement vertical, en points : ordre des bouts conservé, écart minimal d'une ligne de texte.
+    ecran = np.array([ax.transData.transform((xb, yb))[1] for _, _, xb, yb in bouts]) / pt
+    ordre = np.argsort(ecran)
+    voulu = ecran[ordre]
+    place = voulu.copy()
+    pas = 1.25 * TAILLE_ETIQUETTE
+    cadre = ax.get_window_extent()
+    bas, haut = cadre.y0 / pt + 0.5 * pas, cadre.y1 / pt - 0.5 * pas
+    for k in range(1, len(place)):
+        place[k] = max(place[k], place[k - 1] + pas)
+    if len(place) and place[-1] > haut:  # débordement en haut : on redescend tout le paquet
+        place[-1] = haut
+        for k in range(len(place) - 2, -1, -1):
+            place[k] = min(place[k], place[k + 1] - pas)
+    if len(place) and place[0] < bas:  # puis on remonte si le bas déborde (trop d'étiquettes : elles débordent en haut)
+        place[0] = bas
+        for k in range(1, len(place)):
+            place[k] = max(place[k], place[k - 1] + pas)
+    decalage = np.empty(len(bouts))
+    decalage[ordre] = place - voulu
+
+    fig = ax.figure
+    bord = blended_transform_factory(ax.transAxes, ax.transData)
+    textes = []
+    for (ligne, texte, xb, yb), dy in zip(bouts, decalage):
+        couleur = ligne.get_color()
+        position = bord + ScaledTranslation(DECALAGE_ETIQUETTE / 72.0, float(dy) / 72.0, fig.dpi_scale_trans)
+        textes.append(ax.annotate(
+            texte, xy=(xb, yb), xycoords="data", xytext=(1.0, yb), textcoords=position,
+            color=couleur, fontsize=TAILLE_ETIQUETTE, ha="left", va="center",
+            annotation_clip=False, clip_on=False, zorder=ligne.get_zorder() + 0.6,
+            arrowprops={"arrowstyle": "-", "color": couleur, "lw": 0.5, "alpha": 0.7,
+                        "shrinkA": 1.0, "shrinkB": 1.5},
         ))
-    return textes
+    rendu = fig.canvas.get_renderer()
+    largeur = max(Text.get_window_extent(t, rendu).width for t in textes) / pt  # le texte seul, sans son trait
+    return textes, DECALAGE_ETIQUETTE + largeur
 
 
 @dataclass(frozen=True)
@@ -190,6 +205,8 @@ class HabillagePolaire:
     unidim: bool
     #: ``(colonne, libellé, unité)`` de chaque axe de condition.
     conditions: tuple[tuple[str, str, str | None], ...] = ()
+    #: ``(min, max)`` que la condition de lecture laisse à l'abscisse ; ``None`` sans condition sur elle.
+    domaine_condition: tuple[float, float] | None = None
 
     def _limites(self) -> tuple[float, float]:
         b0, b1 = self.bornes
@@ -209,11 +226,38 @@ class HabillagePolaire:
                 continue
             ax.axvspan(debut, fin, facecolor=ZONE, edgecolor="none", zorder=0)
             consigne = self.consignes[k]
+            if consigne and self._hors_condition_entiere(debut, fin):
+                consigne = None  # la table n'y est pas lue : pas de consigne à afficher
             if consigne:  # sous les courbes (zorder 1.5) : le texte ne les coupe pas
                 ax.text((debut + fin) / 2, 0.97, CONSIGNES_AFFICHEES.get(consigne, consigne.capitalize()),
                         transform=trans, rotation=90, ha="center", va="top",
                         fontsize=6.5, color="0.35", style="italic", zorder=1.5)
         ax.set_xlim(lo, hi)
+        self._hors_condition(ax, lo, hi)
+
+    def _hors_condition_entiere(self, debut: float, fin: float) -> bool:
+        """``[debut, fin]`` est-il entièrement hors de la condition de lecture ?"""
+        if self.domaine_condition is None:
+            return False
+        c_lo, c_hi = self.domaine_condition
+        return fin <= c_lo or debut >= c_hi
+
+    def _hors_condition(self, ax: Any, lo: float, hi: float) -> None:
+        """Hachures là où le code ne lit pas la table (condition de lecture), sous les courbes."""
+        if self.domaine_condition is None:
+            return
+        from matplotlib.transforms import blended_transform_factory
+
+        trans = blended_transform_factory(ax.transData, ax.transAxes)
+        c_lo, c_hi = self.domaine_condition
+        for debut, fin in ((lo, min(c_lo, hi)), (max(c_hi, lo), hi)):
+            if fin <= debut:
+                continue
+            ax.axvspan(debut, fin, facecolor="none", edgecolor="0.6", hatch="////", lw=0.0, zorder=0.5)
+            ax.axvline(fin if debut == lo else debut, color="0.35", lw=0.6, ls=(0, (4, 2)), zorder=1)
+            ax.text((debut + fin) / 2, 0.03, "Hors condition", transform=trans, ha="center", va="bottom",
+                    fontsize=6.5, color="0.35", style="italic", zorder=1.5,
+                    bbox={"boxstyle": "round,pad=0.15", "facecolor": "white", "edgecolor": "none", "alpha": 0.9})
 
     def _legende_simple(self, cp: Any, ax: Any) -> None:
         from matplotlib.lines import Line2D
@@ -225,10 +269,14 @@ class HabillagePolaire:
         ]
         if any(p > 0 for p in self.prolongements):
             poignees.append(Patch(facecolor=ZONE, edgecolor="none", label="Hors des bornes"))
+        if self.domaine_condition is not None:
+            poignees.append(Patch(facecolor="none", edgecolor="0.6", hatch="////", lw=0.0, label="Hors condition"))
         cp.make_legend(ax, handles=poignees, fontsize=7)
 
-    def _legende_superposee(self, cp: Any, ax: Any) -> None:
+    def _legende_superposee(self, cp: Any, ax: Any, largeur_etiquettes: float) -> None:
+        """À droite des axes, au-delà des étiquettes des courbes (``largeur_etiquettes``, en points)."""
         from matplotlib.lines import Line2D
+        from matplotlib.transforms import ScaledTranslation
 
         prefixe = f"{SOURCE_TABLE} · "
         poignees = []
@@ -238,11 +286,13 @@ class HabillagePolaire:
                 poignees.append(Line2D([], [], color=ligne.get_color(), marker="o", ms=3.5, lw=1.0,
                                        label=_condition(etiquette[len(prefixe):])))
         cp.make_legend(ax, handles=poignees, fontsize=6.5, title="Trait : code — Points : table",
-                       title_fontsize=6.5, loc="center left", bbox_to_anchor=(1.02, 0.5),
+                       title_fontsize=6.5, loc="center left", bbox_to_anchor=(1.0, 0.5),
+                       bbox_transform=ax.transAxes + ScaledTranslation(
+                           (largeur_etiquettes + 2 * DECALAGE_ETIQUETTE) / 72.0, 0.0, ax.figure.dpi_scale_trans),
                        ncol=2 if len(poignees) > 12 else 1)
 
-    def _etiquettes(self, ax: Any) -> None:
-        """« Code » sur la courbe du code ; sur une figure superposée, la valeur de la condition."""
+    def _etiquettes(self, ax: Any) -> float:
+        """« Code » au bout de la courbe du code ; sur une figure superposée, la valeur de la condition."""
         prefixe = f"{SOURCE_CODE} · "
         courbes = []
         for ligne in ax.get_lines():
@@ -251,7 +301,7 @@ class HabillagePolaire:
                 courbes.append((ligne, "Code"))
             elif etiquette.startswith(prefixe):
                 courbes.append((ligne, _condition(etiquette[len(prefixe):])))
-        _etiqueter(ax, courbes, self.bornes)
+        return _etiqueter(ax, courbes)[1]
 
     def __call__(self, fig: Any, ax: Any, context: Any) -> None:
         cp = _cfd_plot()
@@ -260,7 +310,7 @@ class HabillagePolaire:
         for ligne in ax.get_lines():  # les nœuds de la table : des points pleins
             if str(ligne.get_label()).startswith(SOURCE_TABLE):
                 ligne.set_markerfacecolor(ligne.get_color())
-        self._etiquettes(ax)
+        largeur = self._etiquettes(ax)
         if context.fold_layout == "subplot":
             # Une case par valeur de la condition : le titre de la planche une fois, en
             # gras noir ; dans chaque case, ses conditions en gris (même règle qu'ailleurs).
@@ -289,7 +339,7 @@ class HabillagePolaire:
             n = len(str(context.fold_label or "").split(" / "))
             ligne2 = f"{n} valeurs de {superpose} superposées" + (f" — {', '.join(restant)}" if restant else "")
             _entete(cp, fig, ax, f"{self.nom} vs. {self.abscisse}", ligne2)
-            self._legende_superposee(cp, ax)
+            self._legende_superposee(cp, ax, largeur)
         else:
             valeurs = {**context.flight_point, **context.fixed_sweeps}
             conditions = [f"{libelle} = {_texte_valeur(valeurs[col])}{_unite(unite)}"
@@ -353,6 +403,7 @@ def tracer_polaires(
             nom=_libelle(libelles, p.nom)[0], abscisse=nom_x, bornes=p.bornes, consignes=p.consignes,
             prolongements=p.prolongements, superpose=p.superpose, unidim=not p.conditions,
             conditions=tuple((c, *_libelle(libelles, c)) for c in p.conditions),
+            domaine_condition=p.domaine_condition,
         )
         fold = []
         if p.superpose is not None:

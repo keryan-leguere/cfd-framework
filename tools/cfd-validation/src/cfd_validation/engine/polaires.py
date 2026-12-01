@@ -10,11 +10,16 @@ Les polaires ne rendent **pas** de verdict : elles montrent, d'un coup d'œil, c
 que les trois tests vérifient point par point — la courbe passe par les nœuds
 (lecture), elle est droite entre eux (interpolation), elle sature ou se
 prolonge au-delà des bornes selon la consigne (bornes).
+
+Une table lue sous **condition** (``mach > 0.8``) : une courbe dont aucun point
+ne satisfait la condition n'est pas tracée (comptée), et quand l'abscisse est
+l'entrée conditionnée, la partie hors condition est marquée sur la figure.
 """
 
 from __future__ import annotations
 
 import itertools
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -53,6 +58,11 @@ class Polaire:
     bornes: tuple[float, float]
     consignes: tuple[str | None, str | None]
     prolongements: tuple[float, float]
+    #: Ce que la condition de lecture laisse de l'abscisse, ``(min, max)`` (infinis si non bornée) ;
+    #: ``None`` quand l'abscisse n'est pas l'entrée conditionnée.
+    domaine_condition: tuple[float, float] | None = None
+    #: Courbes non tracées : aucun de leurs points ne satisfait la condition de lecture.
+    courbes_hors_condition: int = 0
 
     @property
     def nom(self) -> str:
@@ -112,11 +122,32 @@ def _polaire(
     noeuds = _croiser(conditions, axe, grille, colonnes)
     indices = [np.searchsorted(table.axes[a], noeuds[a].to_numpy()) for a in colonnes]
     noeuds[COLONNE_VALEUR] = table.valeurs[tuple(indices)]
+
+    # Conditions de lecture : une courbe sans aucun point dans la condition n'est pas tracée.
+    gardees = appel.dans_condition.reshape(len(conditions), len(x)).any(axis=1)
+    if not gardees.all():
+        code = code.loc[np.repeat(gardees, len(x))].reset_index(drop=True)
+        noeuds = noeuds.loc[np.repeat(gardees, len(grille))].reset_index(drop=True)
+        conditions = conditions.loc[gardees].reset_index(drop=True)
     return Polaire(
         table=table, axe=axe, conditions=tuple(autres), superpose=_superpose(spec, autres, conditions),
         code=code, noeuds=noeuds, bornes=(float(grille[0]), float(grille[-1])),
         consignes=(c_min, c_max), prolongements=prolongements,
+        domaine_condition=_domaine_condition(table, axe), courbes_hors_condition=int((~gardees).sum()),
     )
+
+
+def _domaine_condition(table: TableReference, axe: str) -> tuple[float, float] | None:
+    """``(min, max)`` que les conditions laissent à l'abscisse quand elle est l'entrée conditionnée."""
+    lo, hi = -math.inf, math.inf
+    trouve = False
+    for c in table.liste_conditions:
+        intervalle = c.intervalle() if c.entree == axe else None
+        if intervalle is None:
+            continue
+        trouve = True
+        lo, hi = max(lo, intervalle[0]), min(hi, intervalle[2])
+    return (lo, hi) if trouve else None
 
 
 def calculer_polaires(

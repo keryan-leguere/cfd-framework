@@ -59,7 +59,8 @@ C                   adimensionnes par LREF
 C       IERR        0  calcul nominal
 C                   1  modele non initialise : AERINI pas appele,
 C                      ou refuse (grille non strictement croissante,
-C                      LREF <= 0)                    (sorties = 0)
+C                      table N/TX/T mal dimensionnee, LREF <= 0)
+C                                                    (sorties = 0)
 C                   2  point hors des tables : sorties calculees
 C                      selon la consigne de chaque axe (ci-dessous)
 C                   3  IPROPU ni 0 ni 1               (sorties = 0)
@@ -73,6 +74,11 @@ C     plus (la grille de TDCXB commence a 0).
 C     Deux tables a lecture indirecte : TDCZR est tabulee en alpha en
 C     RADIANS (lue avec ALPHA / DEG) ; TDCXB en |beta| (lue avec
 C     ABS(BETA), meme valeur pour +beta et -beta).
+C     Une table lue sous condition : TDCXB, seulement pour
+C     MACH > MDCXB (0.8) ; en dessous l'increment vaut 0 et sa sonde
+C     n'est pas ecrite.
+C     Une table au format N/TX/T (aero_dim.inc) : TDCMG, 5D, lue par
+C     INTETX (aero_interp.f).
 C
 C     Les variables locales en SAVE gardent leur valeur d'un appel a
 C     l'autre : c'est ce qui lie les phases.
@@ -116,11 +122,12 @@ C     Locales
       INTEGER IEXG(5)
       DOUBLE PRECISION DEG, ARAD, BRAD, CALFT, ALFT, PHIA
       PARAMETER (DEG = 57.295779513082321D0)
-      LOGICAL CROISS
+      LOGICAL CROISS, CROISL
 C
 C     Fonctions
-      DOUBLE PRECISION INTE1D, INTE2D, INTE5D
-      EXTERNAL INTE1D, INTE2D, INTE5D
+      DOUBLE PRECISION INTE1D, INTE2D, INTETX
+      EXTERNAL INTE1D, INTE2D, INTETX
+      INTEGER K
 C     Force l'edition de liens du BLOCK DATA (sinon les tables
 C     restent a zero quand le modele est pris dans une bibliotheque)
       EXTERNAL AERTBD
@@ -151,6 +158,16 @@ C
       IF (.NOT. CROISS(TMACHP, NP)) RETURN
       IF (.NOT. CROISS(TALFR,  NAR)) RETURN
       IF (.NOT. CROISS(TABETA, NBA)) RETURN
+C     Table N/TX/T : chaque parametre a le nombre de points declare
+C     pour TDCMG, et sa grille (premiers points de la ligne de TXDCMG)
+C     est strictement croissante
+      IF (NTDCMG(1) .NE. NMG .OR. NTDCMG(2) .NE. NAT .OR.
+     &    NTDCMG(3) .NE. NPH .OR. NTDCMG(4) .NE. NDM .OR.
+     &    NTDCMG(5) .NE. NDN) RETURN
+      DO 10 K = 1, 5
+         IF (NTDCMG(K) .GT. NXGMAX) RETURN
+         IF (.NOT. CROISL(TXDCMG, 5, K, NTDCMG(K))) RETURN
+   10 CONTINUE
       IF (LREF .LE. 0.0D0) RETURN
       SXREF = XREF
       SYREF = YREF
@@ -262,12 +279,17 @@ C         recu en degres est converti avant la lecture
       ISAT = MAX(ISAT, IS)
       CZ = CZ + DCZR
 C
-C     1c. Increment de CX en derapage : table en |beta|, symetrique
-      DCXB = INTE2D(TMACH, NM, ISATU, TABETA, NBA, IEXTR, TDCXB, NM,
-     &              MACH, ABS(BETA), IS)
-      VALID_TAB_DCXB = DCXB
-      ISAT = MAX(ISAT, IS)
-      CX = CX + DCXB
+C     1c. Increment de CX en derapage : table en |beta|, symetrique,
+C         lue seulement au-dessus de Mach MDCXB (effet transsonique,
+C         sans objet en subsonique) : en dessous, l'increment est nul
+C         et la sonde n'est pas ecrite
+      IF (MACH .GT. MDCXB) THEN
+         DCXB = INTE2D(TMACH, NM, ISATU, TABETA, NBA, IEXTR, TDCXB, NM,
+     &                 MACH, ABS(BETA), IS)
+         VALID_TAB_DCXB = DCXB
+         ISAT = MAX(ISAT, IS)
+         CX = CX + DCXB
+      END IF
 C
 C     2. Propulsion : increment de CX fonction du Mach seul
       IF (IPROPU .EQ. 1) THEN
@@ -297,8 +319,7 @@ C        doit y etre independante de phiA)
       VG(3) = PHIA
       VG(4) = DM
       VG(5) = DN
-      DCMG = INTE5D(TMACHG, NMG, TALFT, NAT, TPHIA, NPH, TDMG, NDM,
-     &              TDNG, NDN, IEXG, TDCMG, VG, IS)
+      DCMG = INTETX(5, NTDCMG, TXDCMG, 5, IEXG, TDCMG, VG, IS)
       VALID_TAB_DCMG = DCMG
       DCMG = SFDCMG * DCMG
       VALID_DSP_DCMG = DCMG
@@ -332,6 +353,24 @@ C
       CROISS = N .GE. 2
       DO 10 K = 1, N - 1
          IF (XT(K+1) .LE. XT(K)) CROISS = .FALSE.
+   10 CONTINUE
+      RETURN
+      END
+C
+C----------------------------------------------------------------------
+      LOGICAL FUNCTION CROISL(TX, LDX, K, N)
+C
+C     Vrai si la ligne K de TX, TX(K,1..N), est strictement croissante
+C     et N >= 2 (grille d'un parametre d'une table N/TX/T).
+C
+      IMPLICIT NONE
+      INTEGER LDX, K, N
+      DOUBLE PRECISION TX(LDX,*)
+      INTEGER J
+C
+      CROISL = N .GE. 2
+      DO 10 J = 1, N - 1
+         IF (TX(K,J+1) .LE. TX(K,J)) CROISL = .FALSE.
    10 CONTINUE
       RETURN
       END

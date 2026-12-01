@@ -10,6 +10,10 @@ ligne de ``axes_df``, une colonne par axe de la table), dans cet ordre :
 2. les ``fixes`` de la table ;
 3. les colonnes de la table : directement quand une colonne porte le nom d'une
    entrée, sinon par ``vers_entrees`` (la relation inverse de celle du code).
+
+Les **conditions** de lecture de la table (``mach > 0.8``) se jugent sur ce
+point injecté : ``dans_condition`` dit, point par point, si le code doit lire
+la table. Les engines retirent les autres de ce qu'ils jugent et les comptent.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from cfd_validation.core.conditions import masque_conditions
 from cfd_validation.data.tables import ErreurTable, TableReference
 
 __all__ = [
@@ -30,6 +35,7 @@ __all__ = [
     "Combinable",
     "appeler",
     "appeler_combine",
+    "dans_condition",
     "piloter",
     "produit_combinaisons",
     "verifier_combinaisons",
@@ -58,6 +64,27 @@ def verifier_defauts(table: TableReference, defauts: Mapping[str, Any]) -> None:
     inconnues = sorted(set(table.fixes) - set(defauts))
     if inconnues:
         raise ErreurTable(f"table {table.nom} : fixes inconnues du vecteur de défauts : {', '.join(inconnues)}")
+    inconnues = sorted({c.entree for c in table.liste_conditions} - set(defauts))
+    if inconnues:
+        raise ErreurTable(f"table {table.nom} : conditions sur {', '.join(inconnues)}, pas des entrées du modèle "
+                          f"({', '.join(defauts)})")
+
+
+def dans_condition(table: TableReference, entrees: pd.DataFrame) -> np.ndarray:
+    """Vrai pour chaque point injecté où le code doit lire la table (toujours vrai sans condition)."""
+    return masque_conditions(table.liste_conditions, {k: entrees[k].to_numpy() for k in entrees.columns}, len(entrees))
+
+
+def _verifier_conditions(table: TableReference, base: Mapping[str, Any], pilotees: Sequence[str]) -> None:
+    """Une entrée conditionnée que la table ne pilote pas doit, à sa valeur injectée, satisfaire la condition."""
+    for c in table.liste_conditions:
+        if c.entree in pilotees:
+            continue
+        if not bool(c.evaluer(base[c.entree])):
+            raise ErreurTable(
+                f"table {table.nom} : condition {c.decrire()} fausse à la valeur injectée {c.entree} = "
+                f"{base[c.entree]} — aucun point ne serait lu ; fixer {c.entree} dans fixes"
+            )
 
 
 def piloter(
@@ -88,6 +115,7 @@ def piloter(
     conflit = sorted(set(pilotees) & set(table.fixes))
     if conflit:
         raise ErreurTable(f"table {table.nom} : {', '.join(conflit)} à la fois fixée et pilotée par la table")
+    _verifier_conditions(table, {**defauts, **table.fixes}, pilotees)
     return pilote, pilotees
 
 
@@ -99,6 +127,8 @@ class Appel:
     entrees: pd.DataFrame
     code: np.ndarray
     pilotees: tuple[str, ...]
+    #: Vrai où le code doit lire la table (conditions de lecture) ; les autres points ne se jugent pas.
+    dans_condition: np.ndarray
 
 
 def appeler(
@@ -112,7 +142,8 @@ def appeler(
     base = {**defauts, **table.fixes}
     n = len(axes_df)
     entrees = pd.DataFrame({k: (pilote[k] if k in pilote else np.full(n, base[k])) for k in defauts})
-    return Appel(entrees=entrees, code=_evaluer(table, evaluer, entrees), pilotees=pilotees)
+    return Appel(entrees=entrees, code=_evaluer(table, evaluer, entrees), pilotees=pilotees,
+                 dans_condition=dans_condition(table, entrees))
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +200,8 @@ class AppelCombine:
     combinaisons: tuple[Mapping[str, Any], ...]
     ignorees: tuple[str, ...]
     defauts_hors_produit: bool
+    #: Vrai où le code doit lire la table (conditions de lecture) ; les autres points ne se jugent pas.
+    dans_condition: np.ndarray
 
 
 def _evaluer(table: TableReference, evaluer: Callable[[pd.DataFrame], pd.DataFrame], entrees: pd.DataFrame) -> np.ndarray:
@@ -202,6 +235,7 @@ def appeler_combine(
         entrees=entrees, code=_evaluer(table, evaluer, entrees), pilotees=pilotees,
         numero=np.repeat(np.arange(len(liste)), n), combinaisons=tuple(liste),
         ignorees=ignorees, defauts_hors_produit=hors_produit,
+        dans_condition=dans_condition(table, entrees),
     )
 
 

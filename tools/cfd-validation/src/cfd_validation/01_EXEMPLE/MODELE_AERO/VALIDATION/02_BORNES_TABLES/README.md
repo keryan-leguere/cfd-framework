@@ -6,7 +6,7 @@ comme on le lui demande ? Pour chaque table, chaque axe et chaque côté (une
 les autres axes parcourant tous leurs nœuds.
 
 ```bash
-python 02_bornes_tables.py                 # 11 déclarations, 43 faces, 4 615 appels
+python 02_bornes_tables.py                 # 11 déclarations, 41 faces testées, 6 620 appels
 python 02_bornes_tables.py --ecart 0.25    # plus loin
 python 02_bornes_tables.py --defaut        # alpha de CX déclaré « sature » : NON CONFORME (code 2)
 ```
@@ -19,6 +19,7 @@ Consignes du modèle, déclarées dans `../tables_modele.py` (`bornes=`) :
 | α, β | extrapole |
 | alphaT | inatteignable sous 0 (acos ≥ 0), extrapole au-delà de 20° |
 | phiA | inatteignable (atan2 reste dans [−180°, 180°]) |
+| Mach de DCXB, côté min | hors condition : la table n'est lue qu'au-dessus de Mach 0,8 |
 
 Pour chaque face, le rapport donne la consigne **attendue** et le comportement
 **observé** (sature, extrapole, indiscernable, ni l'un ni l'autre). Une

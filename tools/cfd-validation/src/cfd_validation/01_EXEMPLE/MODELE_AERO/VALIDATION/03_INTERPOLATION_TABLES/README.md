@@ -12,7 +12,7 @@ de la table ? Pour chaque table, deux familles de points, chacune un
   d'interpolations 1D) s'y voit alors qu'il passe le long des axes.
 
 ```bash
-python 03_interpolation_tables.py                  # 11 déclarations, 41 134 appels, 158 polaires
+python 03_interpolation_tables.py                  # 11 déclarations, 68 739 appels, 212 figures de polaires
 python 03_interpolation_tables.py --jobs 4         # polaires tracées sur 4 processus
 python 03_interpolation_tables.py --fractions 0.1 0.5 0.9
 python 03_interpolation_tables.py --defaut         # CM relu en palier (simulé) : NON CONFORME (code 2)
@@ -40,15 +40,17 @@ Une figure par condition, plus une figure **superposée** par abscisse
 (`fold` « overlay » de `batch_plot`, dossier `SUPERPOSITION/`) : une couleur par
 valeur de l'axe superposé, trait pour le code, points pour la table ; et une
 planche **côte à côte** (`fold` « subplot », dossier `COTE_A_COTE/`) : une case
-par valeur, échelles communes. Chaque courbe du code porte son nom sur
-elle-même (« Code », ou la valeur de la condition sur la figure superposée) :
-lisible en noir et blanc sans passer par la légende. Tout en SVG, profil
+par valeur, échelles communes. Chaque courbe du code porte son nom dans la
+marge droite, en face de son bout (« Code », ou la valeur de la condition sur
+la figure superposée) : lisible en noir et blanc sans passer par la légende.
+Pour DCXB, lue au-dessus de Mach 0,8 seulement, la partie hors condition est
+hachurée et les courbes à Mach 0,3, 0,6 et 0,8 ne sont pas tracées. Tout en SVG, profil
 « paper ». `--sans-superposition` / `--sans-cote-a-cote` retirent l'un ou
 l'autre regroupement.
 
 Les polaires à tracer sont déclarées dans `../tables_modele.py` (`POLAIRES`) :
 toutes par défaut, ce qui va en 2D (14 courbes pour une 7 × 7) mais pas en 5D
-(3 125) ; DCMG est restreinte à Mach 1, trois incidences, deux azimuts, DN nul.
+(4 775) ; DCMG est restreinte à Mach 1, trois incidences, deux azimuts, DN nul.
 Les libellés des axes (`LIBELLES`, mathtext) y sont aussi.
 
 Les pièces vont dans `SORTIE/<scénario>/` (ou le dossier passé par `--sortie`) :

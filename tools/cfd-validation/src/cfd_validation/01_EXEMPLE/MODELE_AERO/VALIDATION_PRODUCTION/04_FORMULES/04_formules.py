@@ -7,9 +7,9 @@
     python 04_formules.py --points 20000       # plus de points
     python 04_formules.py --graine 7           # un autre tirage
 
-Version de production de ``VALIDATION/04_FORMULES/04_formules.py`` : le code
-est toujours appelé tel quel, aucune option ne modifie ses sorties. Les
-formules et les symétries sont déclarées dans ``../formules_modele.py``.
+Les formules et les symétries sont déclarées dans ``../formules_modele.py``.
+Le code est toujours appelé tel quel : aucune option ne modifie ses sorties.
+Voir ``README.md``.
 
 Code de retour : 0 conforme, 2 non conforme, 1 erreur (module absent, option inconnue).
 """

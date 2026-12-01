@@ -36,6 +36,7 @@ from cfd_validation.report.lecture_tables import (
     ajouter_combinaisons,
     dependances_combinaisons,
     ecrire_journal_rich,
+    lignes_conditions,
     lignes_ignorees,
 )
 
@@ -95,7 +96,8 @@ def _specification(res: ResultatInterpolationTables, complet: bool) -> list[Rend
             texte.append("  (tolérance par défaut)", style=theme.DISCRET)
         notes.add_row(f"({numero})", texte)
     blocs: list[RenderableType] = [g, Text(""), tol_table, Text(""), notes,
-                                   *lignes_ignorees(res.tables, res.combinaisons)]
+                                   *lignes_ignorees(res.tables, res.combinaisons),
+                                   *lignes_conditions(res.tables)]
     if complet:
         for b in res.tables:
             if b.table.description:
@@ -171,7 +173,14 @@ def _polaires(polaires: Sequence[Polaire]) -> list[RenderableType]:
     note = Text("Qualitatives, sans verdict : la courbe du code passe par les nœuds (lecture), droite entre eux "
                 "(interpolation), plate ou prolongée au-delà des bornes selon la consigne (bornes).",
                 style=theme.DISCRET)
-    return [_titre("5. Polaires"), Padding(Group(t, Text(""), note), (0, 0, 1, 2))]
+    blocs: list[RenderableType] = [t, Text(""), note]
+    for p in polaires:
+        if p.courbes_hors_condition:
+            n = p.courbes_hors_condition
+            pl = "s" if n > 1 else ""
+            blocs.append(Text(f"{p.nom} en {p.axe} : {n} courbe{pl} non tracée{pl}, entièrement hors de la "
+                              f"condition de lecture ({p.table.decrire_conditions})", style=theme.DISCRET))
+    return [_titre("5. Polaires"), Padding(Group(*blocs), (0, 0, 1, 2))]
 
 
 def _verdict(res: ResultatInterpolationTables) -> Panel:

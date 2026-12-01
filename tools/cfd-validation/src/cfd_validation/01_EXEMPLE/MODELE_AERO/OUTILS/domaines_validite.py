@@ -18,6 +18,11 @@ de table est ramené aux arguments du calcul :
   ``alpha``, ``beta``) ; on en donne l'étendue, et le plan des deux arguments ;
 - **fixé** : ``fixes`` (DCXP n'est lue que propulsion allumée).
 
+Une table lue **sous condition** (``conditions={"mach": "> 0.8"}`` : DCXB) ne
+couvre l'argument que là où la condition tient, et le côté que la condition
+coupe n'est **pas une limite** du domaine commun : en dessous, le code ne lit
+pas la table, il ne sature ni n'extrapole. Ce côté est marqué « hors condition ».
+
 Les dépendances sont **mesurées** sur le produit des nœuds, pas supposées. Deux
 déclarations d'une même sonde (DCXB, DCXB_NEG : les deux moitiés d'une table en
 |beta|) sont réunies avant d'intersecter : le **domaine commun** d'un argument est
@@ -64,6 +69,7 @@ CONSIGNES = {
     "sature": ("saturé", "---", "0.45"),
     "extrapole": ("extrapolé", "///", VERMILLON),
     "inatteignable": ("inatteignable", None, None),
+    "condition": ("hors condition (table non lue)", "xxx", "0.6"),
     None: ("non déclarée", "...", "0.6"),
 }
 #: Points par maille pour décrire une relation (couplée ou non) entre deux nœuds.
@@ -86,6 +92,7 @@ class Couverture:
     hi: float
     noeuds: np.ndarray = field(default_factory=lambda: np.empty(0))
     consignes: tuple[str | None, str | None] = (None, None)  # côté min, côté max de l'argument
+    condition: str = ""  # la condition de lecture qui coupe l'argument (« mach > 0.8 »)
 
     @property
     def via(self) -> str:
@@ -147,7 +154,32 @@ def couvertures(tables: Sequence[Any], arguments: Sequence[str]) -> list[Couvert
                     resultat.append(_via_un_axe(t, arg, dep[0]))
                 else:
                     resultat.append(_couple(t, arg, dep))
+            else:
+                continue
+            _conditionner(t, resultat[-1])
     return resultat
+
+
+def _conditionner(t: Any, c: Couverture) -> None:
+    """Restreint une couverture à la condition de lecture de sa table sur cet argument.
+
+    Le côté coupé prend la consigne ``condition`` : il ne limite pas le domaine commun.
+    """
+    if c.mode == "fixe":
+        return
+    for cond in getattr(t, "liste_conditions", ()):
+        intervalle = cond.intervalle() if cond.entree == c.argument else None
+        if intervalle is None:
+            continue
+        lo, _, hi, _ = intervalle
+        c_min, c_max = c.consignes
+        if lo > c.lo:
+            c.lo, c_min = min(lo, c.hi), "condition"
+        if hi < c.hi:
+            c.hi, c_max = max(hi, c.lo), "condition"
+        c.consignes = (c_min, c_max)
+        c.noeuds = c.noeuds[cond.evaluer(c.noeuds)]
+        c.condition = " et ".join(x for x in (c.condition, cond.decrire()) if x)
 
 
 def _base(t: Any) -> dict[str, float]:
@@ -190,18 +222,32 @@ class Domaine:
     def lues(self) -> list[Couverture]:
         return [c for c in self.couvertures if c.mode != "fixe"]
 
-    def par_sonde(self) -> dict[str, tuple[float, float]]:
-        """Étendue de chaque table lue (sonde), réunion de ses déclarations (DCXB + DCXB_NEG)."""
+    def par_sonde(self, limites: bool = False) -> dict[str, tuple[float, float]]:
+        """Étendue de chaque table lue (sonde), réunion de ses déclarations (DCXB + DCXB_NEG).
+
+        ``limites`` : un côté coupé par une condition de lecture devient infini — il
+        ne limite pas le domaine commun.
+        """
         sondes: dict[str, tuple[float, float]] = {}
         for c in self.lues:
-            lo, hi = sondes.get(c.sonde, (c.lo, c.hi))
-            sondes[c.sonde] = (min(lo, c.lo), max(hi, c.hi))
+            c_lo = -np.inf if limites and c.consignes[0] == "condition" else c.lo
+            c_hi = np.inf if limites and c.consignes[1] == "condition" else c.hi
+            lo, hi = sondes.get(c.sonde, (c_lo, c_hi))
+            sondes[c.sonde] = (min(lo, c_lo), max(hi, c_hi))
         return sondes
 
     @property
+    def conditionnelles(self) -> list[Couverture]:
+        """Les déclarations dont la condition de lecture coupe cet argument."""
+        return [c for c in self.lues if "condition" in c.consignes]
+
+    @property
     def commun(self) -> tuple[float, float] | None:
-        """Là où toutes les tables lues sont dans leur grille ; ``None`` sans table ou si vide."""
-        etendues = list(self.par_sonde().values())
+        """Là où toutes les tables lues sont dans leur grille ; ``None`` sans table ou si vide.
+
+        Un côté coupé par une condition de lecture n'y compte pas.
+        """
+        etendues = [e for e in self.par_sonde(limites=True).values() if np.isfinite(e).any()]
         if not etendues:
             return None
         lo, hi = max(e[0] for e in etendues), min(e[1] for e in etendues)
@@ -220,7 +266,7 @@ class Domaine:
         noms: dict[str, list[str]] = {}
         for c in self.lues:
             noms.setdefault(c.sonde, []).append(c.table)
-        sondes = self.par_sonde()
+        sondes = self.par_sonde(limites=True)
         bas = [" + ".join(noms[s]) for s, e in sondes.items() if e[0] == commun[0]]
         haut = [" + ".join(noms[s]) for s, e in sondes.items() if e[1] == commun[1]]
         return bas, haut
@@ -270,6 +316,9 @@ def rapport(doms: Sequence[Domaine]) -> str:
             note = f"bas : {', '.join(bas)} ; haut : {', '.join(haut)}" if d.commun else "tables disjointes"
         lignes.append(f"{d.argument:<9} {_intervalle(d.bornes):<16} {_intervalle(d.commun):<16} "
                       f"{_intervalle(d.union):<22} {note}")
+        for c in d.conditionnelles:
+            lignes.append(f"{'':<9} ↳ {c.table} lue seulement si {c.condition} : ce côté ne limite pas "
+                          "le domaine commun")
         if d.bornes and d.commun and (d.bornes[0] < d.commun[0] or d.bornes[1] > d.commun[1]):
             lignes.append(f"{'':<9} ↳ BORNES plus larges que le domaine commun : hors de "
                           f"{_intervalle(d.commun)}, au moins une table sature ou extrapole")
@@ -450,10 +499,11 @@ def figure_remplissage(d: Domaine, libelles: Mapping[str, Any], dossier: Path,
     poignees = [Patch(color=BLEU, label="Grille (traits blancs : nœuds)")]
     if any(c.mode == "couple" for c in rangs):
         poignees.append(Patch(color="#56B4E9", label="Étendue via des axes couplés"))
-    for consigne in ("sature", "extrapole", None):
+    for consigne in ("sature", "extrapole", "condition", None):
         if consigne in vues:
             texte, hachure, teinte = CONSIGNES[consigne]
-            poignees.append(Patch(facecolor="white", edgecolor=teinte, hatch=hachure, label=f"Au-delà : {texte}"))
+            libelle = "Hors condition : table non lue" if consigne == "condition" else f"Au-delà : {texte}"
+            poignees.append(Patch(facecolor="white", edgecolor=teinte, hatch=hachure, label=libelle))
     if d.bornes:
         poignees.append(Patch(color="0.93", label="Hors des BORNES de la classe"))
     ax.legend(handles=poignees, fontsize=6.5, loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False)

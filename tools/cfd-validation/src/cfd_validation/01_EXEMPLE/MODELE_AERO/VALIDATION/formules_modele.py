@@ -73,6 +73,15 @@ def _propulsion(d: pd.DataFrame) -> Any:
     return np.where(d["ipropu"] == 1, d["valid_dsp_dcxp"], 0.0)
 
 
+#: DCXB n'est lue qu'au-dessus de ce Mach (MDCXB de SOURCES/aero_dim.inc).
+MACH_DCXB = 0.8
+
+
+def _derapage(d: pd.DataFrame) -> Any:
+    """ΔCX_β, lu seulement pour Mach > 0.8 (sinon la sonde reste NaN et rien n'est ajouté)."""
+    return np.where(d["mach"] > MACH_DCXB, d["valid_tab_dcxb"], 0.0)
+
+
 def _bras(d: pd.DataFrame) -> tuple[Any, Any, Any]:
     """(R − G) / LREF ; le code range 1/LREF une fois pour toutes à l'init (ULREF) et multiplie."""
     inverse = 1.0 / d["lref"]
@@ -120,10 +129,11 @@ def declarer_formules() -> list[Formule]:
     return [
         *formules,
         Formule("CX", "cx", famille=reconstruction,
-                expression="CX = CX' + ΔCX_β + ipropu·ΔCX_prop' + biais",
-                attendu=lambda d: ((d["valid_dsp_cx"] + d["valid_tab_dcxb"]) + _propulsion(d)) + d["biaicx"],
-                description="Force axiale : table (Mach, α) dispersée, incrément en dérapage, propulsion "
-                            "dispersée si allumée, biais de configuration (AERCFG) ajouté après les sondes."),
+                expression="CX = CX' + [M > 0.8]·ΔCX_β + ipropu·ΔCX_prop' + biais",
+                attendu=lambda d: ((d["valid_dsp_cx"] + _derapage(d)) + _propulsion(d)) + d["biaicx"],
+                description="Force axiale : table (Mach, α) dispersée, incrément en dérapage au-dessus de "
+                            "Mach 0.8, propulsion dispersée si allumée, biais de configuration (AERCFG) "
+                            "ajouté après les sondes."),
         Formule("CY", "cy", famille=reconstruction, expression="CY = CY'",
                 attendu=lambda d: d["valid_dsp_cy"],
                 description="Force latérale : la table (Mach, β) dispersée, seule."),

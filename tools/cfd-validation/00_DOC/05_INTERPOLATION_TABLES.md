@@ -31,7 +31,7 @@ t·g[i+1]` (`core/mailles.py`) : la forme même de l'interpolation, si bien que
 |-------|-----------------|---------|--------|
 | 2D 7×7 | 2 × 6 mailles × 3 fractions × 7 nœuds = 252 | 36 | 288 |
 | 1D 7 | 6 × 3 = 18 | — | 18 |
-| 5D 5⁵ | 5 × 4 × 3 × 625 = 37 500 | 1 024 | 38 524 |
+| 5D 6×5×5×7×5 | Σ (mailles × 3 × nœuds des autres) = 64 425 | 1 920 | 66 345 |
 
 Pourquoi les centres ? Une somme d'interpolations 1D autour du coin bas,
 `V(i,j) + t·ΔV_x + u·ΔV_y`, est **exacte** dès que l'un des axes est sur son
@@ -95,6 +95,13 @@ finement (`core/mailles.abscisses_polaire`) : les nœuds, 7 points par maille,
 et 8 points de chaque côté jusqu'à `ecart × étendue` au-delà des bornes (10 %,
 comme le test des bornes ; rien d'un côté `inatteignable`).
 
+Une table lue **sous condition** (`conditions={"mach": "> 0.8"}`) : les points
+de maille hors condition ne sont pas jugés (comptés au rapport). Sur les
+polaires, quand l'abscisse est l'entrée conditionnée, la partie hors condition
+est **hachurée** (« Hors condition ») et la courbe du code s'y interrompt ; une
+courbe dont la condition est fausse partout (DCXB à Mach 0,6) n'est pas tracée,
+et le rapport le dit.
+
 | Sur la figure | Ce qu'on vérifie | Test |
 |---------------|------------------|------|
 | la courbe vermillon passe par les points bleus (nœuds de la table) | la lecture | 1 |
@@ -129,21 +136,22 @@ desquelles la planche est numérotée — `COTE_A_COTE/CM_vs_alpha_by_MACH.svg`.
 Titre de la planche en gras, conditions de chaque case en gris au-dessus d'elle.
 On y compare des formes sans que les courbes se masquent les unes les autres.
 
-**Étiquettes sur les courbes.** Chaque courbe du code porte son nom sur
-elle-même, dans sa couleur et le long de sa pente : « Code » sur les figures
-par condition et côte à côte, la valeur de la condition (« Mach = 0.95 ») sur
-la figure superposée. Elles se lisent sans la légende, imprimées en noir et
-blanc ou par un lecteur qui confond les couleurs ; la légende reste. Placement
-(`_etiqueter`) : entre les bornes (jamais dans une zone grisée), au milieu d'une
-maille plutôt que sur un nœud — un point plus proche que la demi-longueur du
-texte serait masqué —, loin des autres courbes et des étiquettes déjà posées,
-étalées le long de l'axe. L'angle est donné en coordonnées de données
-(`transform_rotates_text`), il reste juste si la mise en page redimensionne les
-axes.
+**Étiquettes à droite des courbes.** Chaque courbe du code porte son nom dans
+la marge droite, hors du tracé, en face du bout de la courbe et relié à lui par
+un trait fin, dans sa couleur : « Code » sur les figures par condition et côte
+à côte, la valeur de la condition (« Mach = 0.95 ») sur la figure superposée.
+Elles se lisent sans la légende, imprimées en noir et blanc ou par un lecteur
+qui confond les couleurs, et ne masquent ni la courbe ni les nœuds ; la
+légende reste — sur la figure superposée, plus à droite encore, au-delà des
+étiquettes. Placement (`_etiqueter`) : à la hauteur du dernier point visible de
+la courbe ; deux bouts trop proches sont écartés verticalement d'au moins une
+ligne de texte, dans leur ordre, et le trait garde le lien. Positions données
+en coordonnées d'axes / de données plus un décalage en points : elles restent
+justes si la mise en page redimensionne les axes.
 
 **Quelles polaires.** Par défaut, toutes : chaque axe en abscisse, chaque
 combinaison de nœuds des autres axes. C'est raisonnable en 2D (7 × 7 : 14
-courbes, 16 figures) et déraisonnable en 5D (5⁵ : 3 125 courbes). Au-delà de
+courbes, 16 figures) et déraisonnable en 5D (6×5×5×7×5 : 4 775 courbes). Au-delà de
 `courbes_max` (200) la table est refusée, avec la façon de la restreindre :
 
 ```python

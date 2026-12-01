@@ -19,7 +19,7 @@ les scripts qui en ont besoin, identique dans `VALIDATION_PRODUCTION/`).
 
 | Famille | Contrôle | Relation |
 |---|---|---|
-| reconstruction | CX | `CX = CX_tab + ΔCX_β + ipropu·ΔCX_prop + biais` |
+| reconstruction | CX | `CX = CX_tab + [M > 0,8]·ΔCX_β + ipropu·ΔCX_prop + biais` |
 | | CY | `CY = CY_tab` |
 | | CZ | `CZ = CZ_tab + ΔCZ_voil` |
 | transport des moments | Cl | `Cl = Cl_tab + (yref − yg)/lref·CZ − (zref − zg)/lref·CY` |
@@ -88,7 +88,7 @@ point. Trois conseils :
   (`rtol=`, `atol=`, `justification=`) plutôt que de réécrire la formule comme
   le code ;
 - une sonde qui n'est pas lue sur certains points y vaut NaN (ΔCX_prop propulsion
-  éteinte) : `np.where(d["ipropu"] == 1, d["valid_tab_dcxp"], 0.0)`. Un NaN
+  éteinte, ΔCX_β sous Mach 0,8) : `np.where(d["ipropu"] == 1, d["valid_tab_dcxp"], 0.0)`. Un NaN
   laissé là est compté en échec, jamais en accord ;
 - une formule qui utilise une autre sortie (le transport utilise CX) s'appuie
   sur ce que la reconstruction vérifie : déclarer les deux.

@@ -8,10 +8,9 @@
     python 03_interpolation_tables.py --combinaisons  # + chaque point rejoué pour les COMBINAISONS de la classe
     python 03_interpolation_tables.py --combinaisons 3 # chaque entrée de BORNES en 3 valeurs (polaires : aux défauts)
 
-Version de production de ``VALIDATION/03_INTERPOLATION_TABLES/03_interpolation_tables.py`` :
-le code est toujours appelé tel quel, aucune option ne remplace l'évaluateur.
 Les tables, leurs polaires et les libellés des axes sont déclarés dans
-``../tables_modele.py``.
+``../tables_modele.py``. Le code est toujours appelé tel quel : aucune option
+ne remplace l'évaluateur. Voir ``README.md``.
 
 Code de retour : 0 conforme, 2 non conforme, 1 erreur (module absent, option inconnue).
 """

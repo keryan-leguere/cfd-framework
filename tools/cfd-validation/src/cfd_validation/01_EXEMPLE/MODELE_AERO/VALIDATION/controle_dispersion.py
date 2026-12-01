@@ -19,10 +19,13 @@ C6    tirage neutre, nominal stable   le tirage neutre ne change aucune sortie ;
                                       valeur lue dans la table ne dépend pas du tirage
 ====  ==============================  ===============================================
 
-C1 juge le tirage, C4 le code, C2/C3/C5 la chaîne entière : une erreur ET/σ
-(demi-étendue prise pour un écart-type) fait tomber C1, C2 et C5 ; un code qui
-applique mal B ou F fait tomber C3 et C4 ; un argument d'AERDSP branché sur le
-mauvais coefficient, C2, C3 et C4.
+C1 juge le tirage, C4 le code, C2/C3/C5 la chaîne entière. Ce que chaque faute
+fait tomber, vérifié par les tests de cfd-validation :
+
+- ``ET`` (demi-étendue) pris pour un écart-type au tirage : C1, C2 et C5 ;
+- B appliqué après F, ``F·(B + c)`` : C2, C3 et C4 ;
+- un argument d'AERDSP branché sur le mauvais coefficient : C2 à C5 ;
+- la dispersion appliquée avant la sonde de table : C2, C3, C4 et C6.
 
 Pièces : ``RESULTATS/*.csv``, ``FIGURES/`` (synthèses, histogrammes par point de
 vol, quelques tirages), ``resume.json`` (``controles[]``, lu par
@@ -188,8 +191,10 @@ def executer(
 ) -> bool:
     """Le test entier ; rend True si conforme. Les pièces vont dans ``sortie`` (vidé d'abord).
 
-    ``lois_de_tirage`` et ``alterer`` ne servent qu'à la démonstration : tirer
-    dans d'autres lois que celles déclarées, ou modifier les sorties du code.
+    ``lois_de_tirage`` et ``alterer`` ne servent qu'à la démonstration
+    (``VALIDATION/06_DISPERSION``, option ``--defaut``) : tirer dans d'autres lois
+    que celles déclarées, ou modifier les sorties du code. Le script de production
+    ne les passe jamais.
     """
     import cfd_dispersion as cd
     import openturns as ot

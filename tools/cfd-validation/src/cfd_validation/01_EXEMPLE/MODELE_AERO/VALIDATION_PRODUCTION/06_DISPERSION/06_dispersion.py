@@ -7,11 +7,10 @@
     python 06_dispersion.py --tirages 2000     # un plus gros lot
     python 06_dispersion.py --graine 7         # un autre lot
 
-Version de production de ``VALIDATION/06_DISPERSION/06_dispersion.py`` : le
-code est toujours appelé tel quel, aucune option ne modifie ni le tirage ni
-ses sorties. Tout se règle dans ``../dispersion_modele.py`` ; les contrôles sont
-dans ``../controle_dispersion.py``. Nécessite cfd-dispersion (et cfd-plot pour
-les figures).
+Tout se règle dans ``../dispersion_modele.py`` ; les six contrôles sont dans
+``../controle_dispersion.py``. Le code est toujours appelé tel quel : aucune
+option ne modifie ni le tirage ni ses sorties. Nécessite cfd-dispersion (et
+cfd-plot pour les figures). Voir ``README.md``.
 
 Code de retour : 0 conforme, 2 non conforme, 1 erreur (module absent, option inconnue).
 """

@@ -33,12 +33,16 @@ MACH_PROPU = [0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 1.8]  # plus étroite que MACH : vou
 ALPHA_RAD = [-0.35, -0.17, -0.09, 0.0, 0.09, 0.17, 0.35]  # radians, valeurs rondes en rad
 ABETA = [0.0, 1.0, 2.0, 4.0, 6.0, 8.0, 10.0]  # |beta|, degrés
 
-# Table 5D des gouvernes, en angles polaires (carrée : 5⁵ = 3 125 nœuds).
-MACH_GOUV = [0.3, 0.6, 1.0, 1.5, 2.0]  # même plage que MACH
+# Table 5D des gouvernes, en angles polaires, au format N/TX/T (DOC/01_SOURCES.md §4.5) :
+# NTDCMG(5) points par paramètre, TXDCMG(5, 7) les grilles (paramètre en premier
+# indice), TDCMG(6, 5, 5, 7, 5) les valeurs. Non carrée exprès (5 250 nœuds) : une
+# transposition d'axes ou un pas d'index faux ne peut pas passer inaperçu.
+MACH_GOUV = [0.3, 0.6, 0.8, 1.0, 1.5, 2.0]  # même plage que MACH
 ALPHAT = [0.0, 5.0, 10.0, 15.0, 20.0]  # incidence totale, degrés
 PHIA = [-180.0, -90.0, 0.0, 90.0, 180.0]  # azimut aérodynamique, degrés
-DM = [-20.0, -10.0, 0.0, 10.0, 20.0]  # braquage de tangage, degrés
+DM = [-20.0, -15.0, -10.0, 0.0, 10.0, 15.0, 20.0]  # braquage de tangage, degrés
 DN = [-20.0, -10.0, 0.0, 10.0, 20.0]  # braquage de lacet, degrés
+GRILLES_GOUV = (MACH_GOUV, ALPHAT, PHIA, DM, DN)
 
 
 def pic(m: float) -> float:
@@ -127,8 +131,19 @@ def _table(nom: str, f: Callable[[float, float], float], grille2: list[float], n
 
 
 def _table_gouv() -> list[str]:
-    """TDCMG(Mach, alphaT, phiA, DM, DN) : un DATA par tranche (phiA, DM, DN), ordre Fortran."""
-    out = ["C     TDCMG(Mach, alphaT, phiA, DM, DN)"]
+    """Format N/TX/T : NTDCMG, une ligne de TXDCMG par paramètre, puis TDCMG tranche par tranche.
+
+    Les colonnes de TXDCMG au-delà de NTDCMG(K) restent sans DATA, comme
+    dans un code où la ligne est dimensionnée pour le plus long paramètre.
+    """
+    noms = ("Mach", "alphaT (deg)", "phiA (deg)", "DM (deg)", "DN (deg)")
+    out = ["C     NTDCMG : points par parametre (Mach, alphaT, phiA, DM, DN)",
+           "      DATA NTDCMG / " + ", ".join(str(len(g)) for g in GRILLES_GOUV) + " /",
+           "C     TXDCMG(K, J) : J-ieme point du parametre K"]
+    for k, (nom, g) in enumerate(zip(noms, GRILLES_GOUV), start=1):
+        out.append(f"C     parametre {k} : {nom}")
+        out += _data(f"(TXDCMG({k},J),J=1,{len(g)})", g)
+    out.append("C     TDCMG(Mach, alphaT, phiA, DM, DN)")
     for n, dn in enumerate(DN, start=1):
         for m_, dm in enumerate(DM, start=1):
             for k, phi in enumerate(PHIA, start=1):
@@ -150,7 +165,8 @@ def generer() -> str:
         "C     coefficients au point de reference des moments (fixe par",
         "C     AERINI), axes corps FRD, angles en degres.",
         "C     Table propulsive 1D : DCX(Mach).",
-        "C     Table des gouvernes 5D : DCMG(Mach, alphaT, phiA, DM, DN).",
+        "C     Table des gouvernes 5D : DCMG(Mach, alphaT, phiA, DM, DN),",
+        "C     au format N/TX/T (NTDCMG, TXDCMG, TDCMG).",
         "C     DCZR(Mach, alpha) : alpha en RADIANS (table d'un autre code).",
         "C     DCXB(Mach, |beta|) : tabulee en valeur absolue de beta.",
         "C" + "-" * 70,
@@ -186,11 +202,6 @@ def generer() -> str:
     lignes += ["C", "C     Propulsion : increment de CX (effet de jet sur le culot)"]
     lignes += _data("TDCXP", [dcx_propu(m) for m in MACH_PROPU])
     lignes += ["C", "C     Gouvernes : increment de CM, angles polaires"]
-    lignes += _data("TMACHG", MACH_GOUV)
-    lignes += _data("TALFT", ALPHAT)
-    lignes += _data("TPHIA", PHIA)
-    lignes += _data("TDMG", DM)
-    lignes += _data("TDNG", DN)
     lignes += _table_gouv()
     lignes.append("      END")
     trop = [x for x in lignes if len(x) > 72]

@@ -9,14 +9,21 @@ C     NB : points en derapage    NP : points en Mach de la propulsion
 C     NAR : points en incidence de TDCZR (radians)
 C     NBA : points en |derapage| de TDCXB
 C     Les tables des coefficients sont carrees : NM = NA = NB.
-C     Table 5D des gouvernes : NMG x NAT x NPH x NDM x NDN (carree).
+C     Table 5D des gouvernes au format N/TX/T (voir /AERTB5/ plus bas),
+C     NMG x NAT x NPH x NDM x NDN, volontairement NON carree.
 C----------------------------------------------------------------------
       INTEGER NM, NA, NB, NP
       PARAMETER (NM = 7, NA = 7, NB = 7, NP = 7)
       INTEGER NAR, NBA
       PARAMETER (NAR = 7, NBA = 7)
-      INTEGER NMG, NAT, NPH, NDM, NDN
-      PARAMETER (NMG = 5, NAT = 5, NPH = 5, NDM = 5, NDN = 5)
+      INTEGER NMG, NAT, NPH, NDM, NDN, NXGMAX
+      PARAMETER (NMG = 6, NAT = 5, NPH = 5, NDM = 7, NDN = 5)
+C     NXGMAX : nombre de points du plus long parametre de TDCMG
+      PARAMETER (NXGMAX = 7)
+C
+C     DCXB n'est lue qu'au-dessus de ce Mach (increment transsonique)
+      DOUBLE PRECISION MDCXB
+      PARAMETER (MDCXB = 0.8D0)
 C
 C     Consigne hors grille d'un axe (CHERCH) : saturation au bord, ou
 C     extrapolation lineaire de la derniere maille
@@ -40,8 +47,15 @@ C
      &                TCX, TCZ, TCM, TCY, TCL, TCN, TDCXP,
      &                TALFR, TDCZR, TABETA, TDCXB
 C
-C     Gouvernes : grilles (Mach, degres) et increment de CM
-      DOUBLE PRECISION TMACHG(NMG), TALFT(NAT), TPHIA(NPH)
-      DOUBLE PRECISION TDMG(NDM), TDNG(NDN)
+C     Gouvernes : increment de CM, table 5D au format N/TX/T
+C       NTDCMG(K)    nombre de points du parametre K, dans l'ordre
+C                    (1) Mach, (2) alphaT, (3) phiA, (4) DM, (5) DN
+C       TXDCMG(K,J)  J-ieme point du parametre K (Mach, degres),
+C                    J = 1..NTDCMG(K) ; au-dela, inutilise
+C       TDCMG(...)   les valeurs, aux dimensions exactes, premier
+C                    indice selon le parametre 1
+C     Lue par INTETX (aero_interp.f).
+      INTEGER NTDCMG(5)
+      DOUBLE PRECISION TXDCMG(5,NXGMAX)
       DOUBLE PRECISION TDCMG(NMG,NAT,NPH,NDM,NDN)
-      COMMON /AERTB5/ TMACHG, TALFT, TPHIA, TDMG, TDNG, TDCMG
+      COMMON /AERTB5/ TXDCMG, TDCMG, NTDCMG

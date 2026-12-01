@@ -1,55 +1,174 @@
-# Validation du modèle aéro — copie de production
+# Validation du modèle aéro
 
-Les mêmes tests que `../VALIDATION/`, **sans aucune option pour les fausser**.
-C'est cette copie qu'on livre ou qu'on fait tourner pour produire une preuve.
+Ce dossier est la **campagne de validation livrée** du modèle aéro
+(`../SOURCES/`, encapsulé en Python dans `../PYTHON/`). Ses six tests appellent
+le code Fortran compilé tel quel. Chacun produit des pièces traçables : rapport
+complet, CSV, figures, `resume.json` et empreintes SHA-256. Une campagne se
+termine par un récapitulatif, conforme ou non, test par test.
 
-| Démonstration (`../VALIDATION/`)                     | Production (ici)  |
-|------------------------------------------------------|-------------------|
-| `01 --defaut` : une valeur de CM faussée côté référence | absent         |
-| `02 --defaut` : consigne d'alpha de CX déclarée « sature » | absent      |
-| `03 --defaut` : CM relu en palier, simulé en Python    | absent          |
-| `04 --defaut` : Cm décalé de 1e-9 à \|DM\| = 20°       | absent          |
-| `05_INTEGRATION/generer_reference.py`                  | absent : les CSV de `REFERENCE/` sont des données |
-| `06 --defaut lois\|modele` : ET pris pour σ au tirage ; CZ = F·(B + c) | absent |
-| `declarer_tables(modele, cm_faussee=, consigne_cx_alpha=)` | `declarer_tables(modele)` |
-| option inconnue → code 2 (lu « NON CONFORME »)        | option inconnue → code 1 (ERREUR) |
+Aucune option ne fausse un test : ce qui est vérifié est exactement ce que
+déclarent les fichiers de ce dossier.
 
-Le reste est identique : tables, défauts, combinaisons, tolérances et leurs
-justifications, polaires, identifiants `VAL-TAB-01…03`, `VAL-FOR-04`, `VAL-INT-05` et `VAL-DSP-06`,
-CSV de référence du test 5 (copie octet pour octet). Les verdicts et les
-pièces d'un passage nominal sont donc les mêmes dans les deux dossiers.
+## Ce que la campagne établit
+
+| Test | Identifiant | La question |
+|---|---|---|
+| `01_LECTURE_TABLES/` | VAL-TAB-01 | Appelé sur chaque nœud de chaque table, le code rend-il la valeur de la table ? |
+| `02_BORNES_TABLES/` | VAL-TAB-02 | Au-delà des bornes, sature-t-il ou extrapole-t-il comme le veut chaque axe ? |
+| `03_INTERPOLATION_TABLES/` | VAL-TAB-03 | Entre les nœuds, rend-il l'interpolation multilinéaire de la table ? Il trace aussi les polaires. |
+| `04_FORMULES/` | VAL-FOR-04 | Calcule-t-il ses formules (dispersion, reconstruction, transport des moments) et respecte-t-il ses symétries ? |
+| `05_INTEGRATION/` | VAL-INT-05 | Redonne-t-il, cas par cas, les résultats obtenus dans un autre environnement (`REFERENCE/*.csv`) ? |
+| `06_DISPERSION/` | VAL-DSP-06 | Les biais et facteurs tirés suivent-ils les lois du modèle, et le code les applique-t-il comme prévu ? |
+
+Les tests 01 à 03 lisent ce que le code a réellement lu grâce aux **sondes** :
+une copie de chaque valeur lue dans une table (COMMON `/PROBE/`) et de chaque
+valeur dispersée (COMMON `/PRBDSP/`). Le test 04 juge ce que le code fait de
+ces valeurs. Le test 05 juge le résultat final, tel qu'un utilisateur le voit.
+
+## Prérequis
+
+- Python ≥ 3.9 avec `cfd-validation` installé (`pip install -e tools/cfd-validation`).
+- Pour le test 06, `cfd-dispersion` ; pour les figures, `cfd-plot`.
+- Un compilateur Fortran (gfortran) et `numpy.f2py`, pour construire le module, une fois :
+
+  ```bash
+  cd ../PYTHON && bash construire.sh       # écrit aerolib*.so et aerolib.compilation.log
+  ```
+
+`aerolib.compilation.log` garde la trace de la construction : machine,
+compilateur, options réellement passées, SHA-256 des sources et du module.
+
+## Lancer la campagne
+
+```bash
+bash RUN_VALIDATION.sh                   # les six tests, puis le récapitulatif
+bash RUN_VALIDATION.sh --sans-figures    # une option est transmise à chaque test
+```
+
+Depuis `MODELE_AERO/`, `cmake -B build && cmake --build build -t validation_production`
+fait la même chose et construit le module s'il manque.
+
+`CFD_VALIDATION_PYTHON` choisit l'interpréteur (`python3` par défaut). Un test
+se lance aussi seul, depuis son répertoire ; ses options sont dans son README :
+
+```bash
+cd 01_LECTURE_TABLES && python 01_lecture_tables.py --combinaisons
+```
+
+## Lire le résultat
+
+```
+==============================================================================
+RÉCAPITULATIF DE LA VALIDATION — 2026-12-01T10:12:44+00:00 (UTC)
+==============================================================================
+Test                     Verdict       Détail                   Conformes
+------------------------------------------------------------------------------
+01_LECTURE_TABLES        CONFORME      11/11 tables, 41398 appels    100 %
+02_BORNES_TABLES         CONFORME      11/11 tables, 40176 appels    100 %
+03_INTERPOLATION_TABLES  CONFORME      11/11 tables, 420627 appels   100 %
+04_FORMULES              CONFORME      26/26 contrôles, 2000 points    100 %
+05_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes     100 %
+06_DISPERSION            CONFORME      6/6 contrôles, 2000 points    100 %
+------------------------------------------------------------------------------
+6/6 tests conformes — TOUT EST À 100 %
+==============================================================================
+```
+
+- Le pourcentage est la part des valeurs conformes. Il n'est **jamais arrondi à
+  100 %** tant qu'une seule valeur manque.
+- « Appels » compte les valeurs jugées. Un point hors de la condition de
+  lecture d'une table (voir plus bas) est appelé, mais il n'est pas jugé et ne
+  compte pas ici.
+- Code de retour de chaque test : **0** conforme, **2** non conforme, **1**
+  erreur (module absent, option inconnue, fichier illisible). Une erreur ne peut
+  donc jamais être lue comme un verdict.
+- `RUN_VALIDATION.sh` rend 0 si les six tests sont conformes, 1 sinon.
+
+Où sont les pièces :
 
 ```
 VALIDATION_PRODUCTION/
-├── RUN_VALIDATION.sh      lance tous les tests, puis le récapitulatif
-├── recapituler.py         SORTIE/RECAP.txt (copie conforme de ../VALIDATION/)
-├── tables_modele.py       les 10 tables (11 déclarations), sans paramètre de falsification
-├── formules_modele.py     les formules et symétries, copie octet pour octet de la démonstration
-├── dispersion_modele.py   les dispersions à valider (lois de la classe), copie octet pour octet
-├── controle_dispersion.py les contrôles du test 06, copie octet pour octet
-├── 01_LECTURE_TABLES/
-├── 02_BORNES_TABLES/
-├── 03_INTERPOLATION_TABLES/
-├── 04_FORMULES/           04_formules.py (sans --defaut)
-├── 05_INTEGRATION/        05_integration.py + REFERENCE/*.csv
-└── 06_DISPERSION/         06_dispersion.py (sans --defaut)
+├── SORTIE/RECAP.txt                        le récapitulatif ci-dessus
+└── <TEST>/SORTIE/
+    ├── RUN_VALIDATION.txt                  la sortie terminal du test
+    └── RUN_VALIDATION/                     ses pièces
+        ├── <test>.log                      le rapport complet, puis le SHA-256 de chaque autre pièce
+        ├── resume.json                     verdict et chiffres, lus par recapituler.py
+        ├── RESULTATS/*.csv                 une ligne par appel : entrées, valeur attendue, valeur du code, écart, ULP, statut
+        └── FIGURES/ (ou POLAIRES/)         les figures, en SVG
 ```
 
-```bash
-cd ../PYTHON && bash construire.sh      # une fois
-cd ../VALIDATION_PRODUCTION
-bash RUN_VALIDATION.sh                  # ou, depuis MODELE_AERO/ : cmake --build build -t validation_production
-```
+Un test lancé à la main écrit ses pièces dans `<TEST>/SORTIE/<scénario>/`, ou
+dans le dossier passé par `--sortie`.
 
-Comme pour la démonstration, chaque test est lancé dans son répertoire : ses
-pièces vont dans `<TEST>/SORTIE/RUN_VALIDATION/`, le récapitulatif dans
-`VALIDATION_PRODUCTION/SORTIE/RECAP.txt`.
+## Ce qui est déclaré, et où
 
-**À garder synchronisé** : une table, un défaut ou une tolérance modifiés dans
-`../VALIDATION/tables_modele.py` doivent l'être ici aussi, comme un CSV
-ajouté à `REFERENCE/` ou un alias ajouté au helper du test 5. Les tests du paquet
-vérifient que les deux déclarations donnent les mêmes tables, et qu'aucun
-script d'ici n'accepte `--defaut`.
+Les tests n'écrivent ni une valeur de table ni une tolérance. Tout ce qu'ils
+vérifient est déclaré une fois, dans quatre fichiers :
 
-Pour ajouter un test, voir « Ajouter un test » dans `../VALIDATION/README.md`
-(étape 4 : la copie de production).
+| Fichier | Ce qu'il déclare |
+|---|---|
+| `tables_modele.py` | Les tables (10 tables, 11 déclarations). Pour chacune : valeurs et grilles **lues dans le COMMON** du code, sonde, passage des colonnes aux entrées du modèle, consigne hors bornes par axe, conditions de lecture, tolérance et sa justification. S'y ajoutent les polaires à tracer et les libellés des figures. |
+| `formules_modele.py` | Les formules et les symétries que le code doit respecter (test 04). |
+| `dispersion_modele.py` | Les sondes, les points de vol et la taille du lot du test 06. Les lois n'y sont pas recopiées : elles viennent de `../PYTHON/lois_dispersion.yaml`. |
+| `05_INTEGRATION/REFERENCE/` | Les résultats de l'autre environnement, un CSV par campagne. |
+
+Les **valeurs par défaut** des arguments ne s'écrivent pas ici. Elles servent
+d'entrée quand une table ne pilote pas un argument, et viennent du modèle :
+
+- `../PYTHON/defauts_init.yaml` pour les phases d'initialisation ;
+- le tirage neutre des lois pour les dispersions ;
+- `ModeleAero.DEFAUTS_CALCUL` pour le calcul.
+
+Un modèle à qui il manque une valeur est refusé avant le premier appel
+(code 1).
+
+Trois façons de déclarer une table méritent d'être connues. Elles sont
+détaillées dans `../DOC/01_SOURCES.md` §4.4 à 4.6.
+
+- **Lecture indirecte.** DCZR est tabulée en radians, alors que le code reçoit
+  des degrés. DCXB est tabulée en |β| ; elle est déclarée deux fois, pour β > 0
+  et pour β < 0. Dans les deux cas, `vers_entrees` refait le passage inverse de
+  celui du code.
+- **Format N/TX/T.** La table 5D des gouvernes, DCMG, est stockée en trois
+  tableaux :
+  - `NTDCMG(5)`, le nombre de points de chaque paramètre ;
+  - `TXDCMG(5, 7)`, les grilles, le paramètre en premier indice ;
+  - `TDCMG(6, 5, 5, 7, 5)`, les valeurs.
+
+  `TableReference.depuis_ntx` en tire grilles et valeurs.
+- **Lecture sous condition.** DCXB n'est lue qu'au-dessus de Mach 0,8, ce que
+  déclare `conditions={"mach": "> 0.8"}`. Ses nœuds à Mach 0,3, 0,6 et 0,8 sont
+  appelés mais pas jugés, et le rapport les compte « hors condition ». C'est la
+  formule de CX (test 04) qui vérifie que le code n'ajoute rien en dessous.
+
+## Pour un autre code
+
+On garde la structure et les scripts, et on réécrit les fichiers de
+déclaration :
+
+1. `tables_modele.py` : `declarer_tables`, `POLAIRES`, `LIBELLES`. Les grilles
+   et les valeurs se lisent dans le COMMON (`modele.lire("bloc.variable")`),
+   jamais recopiées.
+2. `formules_modele.py` : une `Formule` par relation de la spécification, une
+   `Symetrie` par symétrie.
+3. `dispersion_modele.py` : `SONDES` et `POINTS_DE_VOL`.
+4. `05_INTEGRATION/REFERENCE/` : les CSV de l'autre environnement. Les alias
+   d'en-têtes (`ALIAS`) et les tolérances sont dans `05_integration.py`.
+
+Les mécanismes sont décrits dans `cfd-validation/00_DOC/` : `03_LECTURE_TABLES.md`,
+`04_BORNES_TABLES.md`, `05_INTERPOLATION_TABLES.md`, `06_FORMULES.md`.
+
+## Synchronisation avec la démonstration
+
+`../VALIDATION/` contient les mêmes tests, plus une option `--defaut` par test
+qui le fausse exprès pour montrer à quoi ressemble un échec. Ce dossier-ci en
+est la copie de livraison. Toute modification de l'un se reporte dans l'autre.
+
+Les tests de `cfd-validation` vérifient que :
+
+- les deux `tables_modele.py` déclarent les mêmes tables ;
+- `formules_modele.py`, `dispersion_modele.py`, `controle_dispersion.py`,
+  `recapituler.py` et les CSV de `REFERENCE/` sont identiques octet pour octet ;
+- les deux `RUN_VALIDATION.sh` ne diffèrent que par leurs commentaires ;
+- aucun script d'ici n'accepte `--defaut`.

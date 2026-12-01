@@ -11,13 +11,20 @@ Une table, c'est :
   inverse : (alphaT, phiA) → (alpha, beta)) ;
 - les entrées **fixées** pour cette table (``ipropu = 1`` pour qu'une table de
   propulsion soit seulement lue) ;
+- les **conditions** de lecture (``mach > 0.8`` pour une table que le code ne
+  lit qu'en transsonique) : un point qui n'y satisfait pas n'est pas appelé,
+  il est compté « hors condition » et n'est pas jugé ;
 - la tolérance et sa justification — par défaut l'identité bit pour bit, ce que
   doit rendre une interpolation dont les poids valent 0 ou 1 sur un nœud.
+
+Une table stockée au format **N/TX/T** — ``NT(K)`` points par paramètre,
+``TX(K, J)`` leurs grilles, ``T(N1, …, Nn)`` les valeurs — se déclare par
+``TableReference.depuis_ntx``, qui en extrait grilles et valeurs.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,6 +33,7 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from cfd_validation.core.bornes import CONSIGNES
+from cfd_validation.core.conditions import Condition, analyser_conditions, decrire_conditions
 from cfd_validation.core.noeuds import (
     coordonnees_noeuds,
     decrire_forme,
@@ -72,6 +80,11 @@ class TableReference:
         la table n'en sont pas (``alphat`` → ``alpha``, ``beta``).
     fixes
         Entrées imposées pour cette table, par-dessus les défauts.
+    conditions
+        Où le code lit la table : ``{"mach": "> 0.8"}``, ou une liste de
+        comparaisons combinées par ET (``{"mach": ["> 0.8", "<= 1.5"]}``), sur
+        des entrées du modèle. Un point injecté qui n'y satisfait pas n'est pas
+        appelé : il est compté « hors condition », jamais jugé.
     rtol, atol, justification
         Tolérance ; par défaut identité bit pour bit (``JUSTIFICATION_NOEUD``).
     description
@@ -94,6 +107,7 @@ class TableReference:
     justification: str | None = None
     description: str = ""
     bornes: Mapping[str, Any] = field(default_factory=dict)
+    conditions: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.nom or not str(self.nom).strip():
@@ -117,6 +131,11 @@ class TableReference:
         object.__setattr__(self, "fixes", dict(self.fixes))
         object.__setattr__(self, "bornes", self._lire_bornes(grilles))
         try:
+            analyser_conditions(self.conditions, quoi=f"table {self.nom}, condition")
+        except ValueError as erreur:
+            raise ErreurTable(str(erreur)) from None
+        object.__setattr__(self, "conditions", dict(self.conditions))
+        try:
             self.tolerance  # noqa: B018 — valide rtol/atol dès la déclaration
         except (TypeError, ValueError) as erreur:
             raise ErreurTable(f"table {self.nom} : {erreur}") from None
@@ -135,6 +154,57 @@ class TableReference:
                 )
             propres[axe] = (str(paire[0]), str(paire[1]))
         return propres
+
+    @classmethod
+    def depuis_ntx(
+        cls, nom: str, nt: Any, tx: Any, valeurs: Any, axes: Sequence[str], **kw: Any
+    ) -> TableReference:
+        """Une table au format N/TX/T, telle que le code la stocke.
+
+        - ``nt`` : ``NT(K)``, le nombre de points du paramètre K ;
+        - ``tx`` : ``TX(K, J)``, le J-ième point du paramètre K — le paramètre en
+          **premier** indice, la ligne remplie jusqu'à ``NT(K)``, le reste ignoré ;
+        - ``valeurs`` : ``T(N1, …, Nn)``, premier indice selon le premier
+          paramètre ; aux dimensions exactes ou dimensionné plus grand (seul
+          ``T(1:N1, …, 1:Nn)`` est lu) ;
+        - ``axes`` : le nom de chaque paramètre, dans l'ordre de K.
+
+        Pour un code f2py, les trois tableaux sont les variables du COMMON :
+        ``TableReference.depuis_ntx("CM", lire("bloc.ntcm"), lire("bloc.txcm"),
+        lire("bloc.tcm"), axes=("mach", "alpha", …), sonde=…)``. Le reste des
+        arguments (sonde, consignes, tolérance…) est celui de ``TableReference``.
+        """
+        n = np.asarray(nt).ravel()
+        x = np.asarray(tx, dtype=np.float64)
+        v = np.asarray(valeurs, dtype=np.float64)
+        noms = [str(a) for a in axes]
+        if x.ndim != 2:
+            raise ErreurTable(f"table {nom} : TX doit avoir 2 dimensions (paramètre, point), reçu {x.ndim}")
+        if not np.all(np.equal(np.mod(n, 1), 0)) or np.any(n < 2):
+            raise ErreurTable(f"table {nom} : NT = {n.tolist()} — attendu des entiers ≥ 2")
+        tailles = {"axes déclarés": len(noms), "NT": n.size, "lignes de TX": x.shape[0], "dimensions de T": v.ndim}
+        if len(set(tailles.values())) != 1:
+            raise ErreurTable(f"table {nom} : nombres de paramètres incohérents — "
+                              + ", ".join(f"{k} {w}" for k, w in tailles.items()))
+        k_n = [int(k) for k in n]
+        for k, (a, nk) in enumerate(zip(noms, k_n)):
+            if nk > x.shape[1]:
+                raise ErreurTable(f"table {nom} : NT({k + 1}) = {nk} pour {a}, mais TX n'a que {x.shape[1]} colonnes")
+            if nk > v.shape[k]:
+                raise ErreurTable(f"table {nom} : NT({k + 1}) = {nk} pour {a}, mais T n'a que {v.shape[k]} "
+                                  f"valeurs selon son indice {k + 1}")
+        grilles = {a: x[k, :nk].copy() for k, (a, nk) in enumerate(zip(noms, k_n))}
+        return cls(nom, v[tuple(slice(0, nk) for nk in k_n)], grilles, **kw)
+
+    @property
+    def liste_conditions(self) -> tuple[Condition, ...]:
+        """Les conditions de lecture, analysées."""
+        return analyser_conditions(self.conditions)
+
+    @property
+    def decrire_conditions(self) -> str:
+        """``mach > 0.8`` ; chaîne vide sans condition."""
+        return decrire_conditions(self.liste_conditions)
 
     @property
     def grilles(self) -> tuple[NDArray[np.float64], ...]:

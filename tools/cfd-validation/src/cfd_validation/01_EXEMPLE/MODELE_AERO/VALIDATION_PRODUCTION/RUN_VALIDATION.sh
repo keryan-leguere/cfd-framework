@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Lance tous les tests de validation du modèle, puis écrit le récapitulatif.
-# Copie de production de ../VALIDATION/ : aucun script n'a d'option pour fausser
-# un test (--defaut de la démonstration). Une option inconnue fait sortir le
-# test en 1 (ERREUR), jamais en 2 (NON CONFORME).
+# Lance les six tests de validation du modèle, puis écrit le récapitulatif.
+# Aucun script n'a d'option pour fausser un test. Une option inconnue fait
+# sortir le test en 1 (ERREUR), jamais en 2 (NON CONFORME) : une erreur d'appel
+# ne peut pas passer pour un verdict.
 #
 #   bash RUN_VALIDATION.sh                  # tous les tests
 #   bash RUN_VALIDATION.sh --sans-figures   # options transmises à chaque test
 #
-# Le module f2py doit être construit avant (l'utilisateur le fait lui-même) :
+# Le module f2py doit être construit avant ; ce script ne le construit pas :
 #   cd ../PYTHON && bash construire.sh
+# (ou, depuis MODELE_AERO/ : cmake --build build -t validation_production)
 #
 # Chaque test est lancé **dans son répertoire**, comme à la main (cd <TEST>) :
 #   <TEST>/SORTIE/RUN_VALIDATION/      ses pièces (resume.json, journal, CSV, figures)

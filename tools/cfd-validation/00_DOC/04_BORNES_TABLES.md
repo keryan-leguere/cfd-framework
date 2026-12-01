@@ -45,6 +45,12 @@ le rapport le dit.
 Un axe non déclaré prend `consigne_defaut` (`sature`), marquée d'un `*` au
 rapport : une consigne par défaut n'est pas une exigence vérifiée.
 
+Une table lue **sous condition** (`conditions={"mach": "> 0.8"}`,
+`03_LECTURE_TABLES.md` §4) ne juge pas les points hors condition. Une face dont
+aucun point n'y satisfait — Mach− d'une table lue au-dessus de 0,8 — devient
+« hors condition » : non testée, et dite au rapport, comme une face
+`inatteignable`.
+
 ## 3. Les points
 
 Pour chaque **face** (un axe, un côté), l'axe est placé à
@@ -56,7 +62,7 @@ lecture Fortran. C'est la face de la table, déplacée vers l'extérieur :
 |-------|-------|-----------------|--------|
 | 2D 7×7 | 4 | 7 | 28 |
 | 1D 7 | 2 | 1 | 2 |
-| 5D 5⁵ | 10, dont 3 inatteignables | 625 | 4 375 |
+| 5D 6×5×5×7×5 | 10, dont 3 inatteignables | 750 à 1 050 | 6 400 |
 
 Une fraction de l'**étendue**, et non de la borne : « 10 % de la borne » n'a
 pas de sens pour α ∈ [−20°, 20°] (−22° ? −18° ?), ni pour une borne nulle.

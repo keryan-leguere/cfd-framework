@@ -8,9 +8,10 @@
     python 01_lecture_tables.py --combinaisons 3            # chaque entrée bornée en 3 valeurs (BORNES)
     python 01_lecture_tables.py --combinaisons alpha=5 dm=0 # les défauts, alpha en 5, sans dm
 
-Version de production de ``VALIDATION/01_LECTURE_TABLES/01_lecture_tables.py`` :
-aucune option ne fausse la référence. Les tables sont déclarées dans
-``../tables_modele.py``.
+Les tables sont déclarées dans ``../tables_modele.py`` : valeurs et grilles lues
+dans le COMMON du code, sondes, passage aux entrées, conditions de lecture,
+tolérances. Aucune option ne modifie ni la référence ni le code appelé : ce qui
+est déclaré est exactement ce qui est vérifié. Voir ``README.md``.
 
 Code de retour : 0 conforme, 2 non conforme, 1 erreur (module absent, option inconnue).
 """

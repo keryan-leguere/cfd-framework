@@ -90,13 +90,14 @@ def _specification(res: ResultatLectureTables, complet: bool) -> list[Renderable
     # Une justification n'est écrite qu'une fois : sept tables au critère par défaut
     # ne répètent pas sept fois le même paragraphe.
     renvois: dict[tuple[str, str], int] = {}
-    t = _table("Table", "Axes → entrées", "Sonde", "Fixées", "Critère", insecables=(0, 2))
+    t = _table("Table", "Axes → entrées", "Sonde", "Fixées / lue si", "Critère", insecables=(0, 2))
     for b in res.tables:
         tab = b.table
         passage = ", ".join(tab.noms_axes)
         if tab.vers_entrees is not None:
             passage += f"\n→ {', '.join(b.entrees_pilotees)} (inversion)"
-        fixes = "  ".join(f"{k}={_v(v)}" for k, v in tab.fixes.items()) or "—"
+        fixes = "\n".join(x for x in ("  ".join(f"{k}={_v(v)}" for k, v in tab.fixes.items()),
+                                       tab.decrire_conditions) if x) or "—"
         tol = b.tolerance
         cle = (tol.justification or "", tol.origine)
         numero = renvois.setdefault(cle, len(renvois) + 1)
@@ -111,6 +112,7 @@ def _specification(res: ResultatLectureTables, complet: bool) -> list[Renderable
         notes.add_row(f"({numero})", texte)
     blocs: list[RenderableType] = [g, Text(""), t, Text(""), notes]
     blocs += lignes_ignorees(res.tables, res.combinaisons)
+    blocs += lignes_conditions(res.tables, "nœud")
     if complet:
         for b in res.tables:
             if b.table.description:
@@ -172,6 +174,17 @@ def lignes_ignorees(tables: Sequence[Any], combinaisons: Any) -> list[Renderable
         return []
     return [Text(""), *(Text(f"{nom} : {', '.join(noms)} non combiné(s) (piloté par la table ou fixé)",
                              style=theme.DISCRET) for nom, noms in ignorees)]
+
+
+def lignes_conditions(tables: Sequence[Any], quoi: str = "point") -> list[RenderableType]:
+    """Les tables lues sous condition : la condition, et ce qu'elle a retiré du jugement."""
+    def compte(n: int) -> str:
+        return f"{n} {quoi}{'s' if n > 1 else ''} hors condition, appelé{'s' if n > 1 else ''} mais non jugé{'s' if n > 1 else ''}"
+
+    lignes = [Text.assemble((f"{b.nom} : ", theme.DISCRET), f"lue si {b.table.decrire_conditions}",
+                            (f" — {compte(b.n_hors_condition)}", theme.DISCRET))
+              for b in tables if b.table.liste_conditions]
+    return [Text(""), *lignes] if lignes else []
 
 
 def dependances_combinaisons(b: Combinable, *, complet: bool, sujet: str = "La lecture",

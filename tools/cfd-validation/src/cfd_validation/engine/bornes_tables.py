@@ -26,7 +26,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +95,8 @@ TOLERANCE_SATURATION = Tolerance(
 OBSERVE_INDISCERNABLE = "indiscernable"
 OBSERVE_AUTRE = "ni l'un ni l'autre"
 OBSERVE_NAN = "sonde non atteinte"
+#: Consigne affichée d'une face dont aucun point ne satisfait les conditions de lecture de la table.
+HORS_CONDITION = "hors condition"
 FLECHE = {"min": "−", "max": "+"}
 
 
@@ -163,6 +165,8 @@ class BilanBornes(Combinable):
     combinaisons: tuple[Mapping[str, Any], ...] = ({},)
     combinaisons_ignorees: tuple[str, ...] = ()
     defauts_hors_produit: bool = False
+    #: Points hors des conditions de lecture de la table : appelés, pas jugés.
+    n_hors_condition: int = 0
 
     @property
     def nom(self) -> str:
@@ -206,6 +210,8 @@ class BilanBornes(Combinable):
             "sonde": t.sonde,
             "inversion": t.vers_entrees is not None,
             "fixes": {k: _json(v) for k, v in t.fixes.items()},
+            "conditions": t.decrire_conditions,
+            "hors_condition": self.n_hors_condition,
             **self.resume_combinaisons(),
             "sha256_table": self.empreinte.sha256,
             "faces": [
@@ -394,6 +400,17 @@ def _verifier_table(
     consignes = np.array([testees[i].consigne for i in cles["num_face"]])
     attendu = np.where(consignes == SATURE, v_sat, v_ext)
 
+    # Conditions de lecture : les points hors condition ne se jugent pas ; une face
+    # qui n'en garde aucun rejoint les faces non testées, sous « hors condition ».
+    m = appel.dans_condition
+    cles, code, entrees = cles.loc[m].reset_index(drop=True), code[m], entrees.loc[m].reset_index(drop=True)
+    v_sat, v_ext, consignes, attendu = v_sat[m], v_ext[m], consignes[m], attendu[m]
+    restantes = set(cles["num_face"])
+    non_testees = non_testees + tuple(replace(f, consigne=HORS_CONDITION)
+                                      for i, f in enumerate(testees) if i not in restantes)
+    if not restantes:
+        raise ErreurTable(f"table {table.nom} : aucune face ne satisfait la condition {table.decrire_conditions}")
+
     resultats = cles.drop(columns="num_face").copy()
     resultats.insert(3, "consigne", consignes)
     for k in entrees.columns:
@@ -408,6 +425,8 @@ def _verifier_table(
     bilans = []
     for numero, f in enumerate(testees):
         dans = (cles["num_face"] == numero).to_numpy()
+        if not dans.any():
+            continue
         tol = tolerance_face(table, f.consigne)
         e = comparer_numerique(attendu[dans], code[dans], tol)
         idx = resultats.index[dans]
@@ -435,7 +454,7 @@ def _verifier_table(
         table=table, resultats=resultats, faces=tuple(bilans), non_testees=non_testees,
         entrees_pilotees=pilotees, empreinte=empreinte_table(table.table_plate()),
         combinaisons=appel.combinaisons, combinaisons_ignorees=appel.ignorees,
-        defauts_hors_produit=appel.defauts_hors_produit,
+        defauts_hors_produit=appel.defauts_hors_produit, n_hors_condition=int((~m).sum()),
     )
 
 

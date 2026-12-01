@@ -71,6 +71,43 @@ plus.
 Fortran, premier indice le plus rapide, qui est celui des `DATA`. La k-ième
 valeur listée dans le source est le k-ième point de la figure et du CSV.
 
+### Table au format N/TX/T
+
+Certains codes ne nomment pas une grille par axe : une table à n paramètres y
+tient en trois tableaux.
+
+| Tableau | Contenu |
+|---|---|
+| `NT(n)` | le nombre de points de chaque paramètre |
+| `TX(n, NMAX)` | les grilles, **le paramètre en premier indice** : `TX(K, J)` est le J-ième point du paramètre K, la ligne remplie jusqu'à `NT(K)` |
+| `T(N1, …, Nn)` | les valeurs, premier indice selon le premier paramètre |
+
+```fortran
+      INTEGER NTCM(5)
+      DOUBLE PRECISION TXCM(5, 12), TCM(12, N2, N3, N4, N5)
+      DATA NTCM / 12, ... /
+      DATA (TXCM(1,J),J=1,12) / ... /      ! les 12 points du premier paramètre
+```
+
+`TableReference.depuis_ntx` en tire grilles et valeurs ; il ne reste qu'à
+nommer les paramètres, dans l'ordre de K :
+
+```python
+TableReference.depuis_ntx(
+    "CM", modele.lire("bloc.ntcm"), modele.lire("bloc.txcm"), modele.lire("bloc.tcm"),
+    axes=("mach", "alpha", "beta", "dm", "dn"),
+    sonde="valid_tab_cm",                          # le reste comme TableReference
+)
+```
+
+La grille du paramètre K est `TX[K, :NT[K]]` ; les valeurs sont
+`T[:NT[0], …, :NT[n−1]]`, ce qui accepte aussi un `T` dimensionné plus grand
+que la table. Un nombre de paramètres qui diffère entre `NT`, `TX`, `T` et
+`axes`, ou un `NT(K)` qui dépasse `TX` ou `T`, est refusé et nommé ; une grille
+lue de travers (une colonne de `TX` au lieu d'une ligne) n'est pas strictement
+croissante, et `TableReference` la refuse. Exemple réel : DCMG du modèle aéro
+(`MODELE_AERO/DOC/01_SOURCES.md` §4.5).
+
 ## 4. Des colonnes de la table aux entrées du modèle
 
 `defauts` donne la valeur de **chaque** entrée du modèle ; ses clés sont la
@@ -85,6 +122,31 @@ liste des entrées. Pour chaque nœud, le point injecté est construit ainsi :
 
 Une colonne qui n'est pas une entrée, sans `vers_entrees`, est refusée et
 nommée.
+
+**Conditions de lecture.** Une table que le code ne lit que sur une plage
+d'entrée se déclare avec `conditions`, le pendant de `fixes` pour une plage :
+
+```python
+TableReference("DCXB", ..., conditions={"mach": "> 0.8"})          # lue au-dessus de Mach 0.8
+TableReference("T", ..., conditions={"mach": ["> 0.8", "<= 1.5"]}) # plusieurs : ET
+```
+
+Une condition compare une **entrée du modèle** à un nombre (`>`, `>=`, `<`,
+`<=`, `==`, `!=`) ; elle se juge sur le point injecté, après les étapes 1 à 3.
+Un point qui n'y satisfait pas est **appelé mais pas jugé** : il ne compte ni
+comme conforme ni comme échec, il est compté « hors condition » dans le
+rapport et dans `resume.json` (`conditions`, `hors_condition`). Ce que le code
+rend hors de la condition (NaN, zéro, autre chose) n'est pas l'affaire du test
+de lecture : c'est celle des formules qui l'emploient.
+
+Les trois tests de table appliquent la même règle : un nœud, un point de face
+ou un point de maille hors condition n'est pas jugé ; une face des bornes dont
+aucun point n'y satisfait est « hors condition », non testée, comme une face
+`inatteignable` ; les polaires hachurent la partie de l'abscisse hors condition
+et ne tracent pas une courbe qui y est tout entière. Une condition sur une
+entrée que la table ne pilote pas doit être vraie à sa valeur injectée : sinon
+aucun point ne serait lu, et la déclaration est refusée — fixer l'entrée dans
+`fixes`.
 
 ```python
 # Table en (mach, alphat, phia, dm, dn) ; le code calcule
@@ -144,7 +206,7 @@ dans une copie compilée à part.
 |----------------|---------------|-------------------|
 | CY lue avec la grille d'alpha au lieu de celle de beta | CY non conforme, 42/49 (justes : β = 0, où les deux grilles coïncident) | idem, « lecture fausse » |
 | sonde de CX écrite après l'incrément propulsif | **conforme** | CX non conforme, « dépend de ipropu » |
-| DM et DN permutés à l'appel de la table 5D | DCMG non conforme, 2 500/3 125 (justes : DM = DN) | idem, « lecture fausse » |
+| DM et DN permutés à l'appel de la table 5D (grille 5⁵ de l'époque) | DCMG non conforme, 2 500/3 125 (justes : DM = DN) | idem, « lecture fausse » |
 
 Coût : le produit des valeurs, multiplié par le nombre de nœuds. Le rapport
 l'annonce (« Comb. », « Appels »).
@@ -166,8 +228,8 @@ entier). L'option de `01_lecture_tables.py` les lit :
 
 Le dossier de sortie suit le choix (`SORTIE/combinaisons_3_alpha5`), et l'en-tête
 du rapport liste les valeurs. Une spécification mal écrite sort en 1, jamais en
-2 (« non conforme »). Avec `--combinaisons 3` sur l'exemple : 827 037 appels,
-CX rejouée pour 3⁶ × 2 = 1 458 combinaisons, conforme, 51 s.
+2 (« non conforme »). Avec `--combinaisons 3` sur l'exemple : 880 551 appels jugés,
+CX rejouée pour 3⁶ × 2 = 1 458 combinaisons, conforme, environ une minute.
 
 Un niveau impair garde le défaut dans le produit, ce qui permet l'attribution.
 Exemple : la sonde de CN est posée après l'effet de la gouverne de direction,

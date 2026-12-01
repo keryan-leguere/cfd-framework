@@ -66,19 +66,19 @@ SOURCES/
 ├── aero_dim.inc     dimensions (PARAMETER), COMMON /AERTAB/ et /AERTB5/ des tables
 ├── aero_probe.inc   COMMON /PROBE/ et /PRBDSP/ : les sondes VALID_TAB_* et VALID_DSP_*
 ├── aero_tables.f    BLOCK DATA AERTBD : toutes les valeurs, en dur (généré)
-├── aero_interp.f    CHERCH, INTE1D, INTE2D, INTE5D : recherche de maille, interpolation
-└── aero_modele.f    SUBROUTINE AERO, ENTRY AERINI, AERCFG, AERDSP, AERCAL ; fonction CROISS
+├── aero_interp.f    CHERCH, INTE1D, INTE2D, INTETX : recherche de maille, interpolation
+└── aero_modele.f    SUBROUTINE AERO, ENTRY AERINI, AERCFG, AERDSP, AERCAL ; fonctions CROISS, CROISL
 ```
 
 Graphe d'appel :
 
 ```
-AERINI ──► CROISS                       (contrôle des grilles)
+AERINI ──► CROISS, CROISL               (contrôle des grilles, et du format N/TX/T)
 AERCFG                                  (biais sur CX, gardé en SAVE)
 AERDSP                                  (biais et facteurs des dispersions, gardés en SAVE)
 AERCAL ──► INTE2D ──► CHERCH            (6 coefficients, 2 tables chacun en x/y)
        ├─► INTE1D ──► CHERCH            (propulsion, si IPROPU = 1)
-       └─► INTE5D ──► CHERCH ×5         (gouvernes, en angles polaires)
+       └─► INTETX ──► CHERCH ×5         (gouvernes, 5D au format N/TX/T, en angles polaires)
               tables lues dans COMMON /AERTAB/ et /AERTB5/, remplies par BLOCK DATA AERTBD
               chaque valeur lue recopiée dans COMMON /PROBE/ (VALID_TAB_<TABLE>),
               puis dispersée et recopiée dans COMMON /PRBDSP/ (VALID_DSP_<TABLE>)
@@ -145,7 +145,8 @@ restent à zéro, sans erreur ni avertissement.
 
 ## 4. Les tables
 
-Toutes **carrées**, 7 × 7, coefficients au point de référence des moments.
+Les tables 2D sont **carrées**, 7 × 7, coefficients au point de référence des
+moments ; la 5D des gouvernes ne l'est pas, exprès (§4.5).
 Les tables livrées ont été établies en `(1,2 ; 0 ; 0) m` avec `LREF = 0,2 m` :
 ce sont les valeurs par défaut de `ModeleAero` côté Python, pas des
 constantes du Fortran.
@@ -159,9 +160,9 @@ constantes du Fortran.
 | `TCL` | Mach, β        | `TBETA`            |
 | `TCN` | Mach, β        | `TBETA`            |
 | `TDCXP` | Mach seul    | grille `TMACHP` propre |
-| `TDCMG` | Mach, alphaT, phiA, DM, DN | 5D, 5 × 5 × 5 × 5 × 5 |
+| `TDCMG` | Mach, alphaT, phiA, DM, DN | 5D, 6 × 5 × 5 × 7 × 5, format N/TX/T (§4.5) |
 | `TDCZR` | Mach, α **en radians** | `TALFR` (§4.4) |
-| `TDCXB` | Mach, **\|β\|** | `TABETA` (§4.4) |
+| `TDCXB` | Mach, **\|β\|** | `TABETA` (§4.4) ; lue seulement pour Mach > 0,8 (§4.6) |
 
 | Grille   | Valeurs                                       |
 |----------|-----------------------------------------------|
@@ -169,10 +170,6 @@ constantes du Fortran.
 | `TALPHA` | −20 −10 −5 0 5 10 20 (deg)                    |
 | `TBETA`  | −10 −5 −2 0 2 5 10 (deg)                      |
 | `TMACHP` | 0,4 0,6 0,8 1,0 1,2 1,5 1,8                   |
-| `TMACHG` | 0,3 0,6 1,0 1,5 2,0                           |
-| `TALFT`  | 0 5 10 15 20 (deg), incidence totale          |
-| `TPHIA`  | −180 −90 0 90 180 (deg), azimut aérodynamique |
-| `TDMG`, `TDNG` | −20 −10 0 10 20 (deg)                   |
 | `TALFR`  | −0,35 −0,17 −0,09 0 0,09 0,17 0,35 (**rad**)  |
 | `TABETA` | 0 1 2 4 6 8 10 (deg), valeur absolue de β     |
 
@@ -182,7 +179,7 @@ propulsive, et le diagnostic `IERR = 2` dépend alors de `IPROPU`.
 
 Rangement mémoire : `TCX(I,J)`, `I` sur Mach, `J` sur α — l'ordre Fortran, un
 `DATA` par colonne d'α dans `aero_tables.f`. Pour la table 5D, un `DATA` par
-tranche (phiA, DM, DN), soit 25 valeurs, Mach le plus rapide.
+tranche (phiA, DM, DN), soit 30 valeurs (6 Mach × 5 alphaT), Mach le plus rapide.
 
 **Table des gouvernes, en angles polaires.** Elle n'est pas tabulée sur les
 entrées du modèle mais sur l'incidence totale et l'azimut, que `AERCAL`
@@ -276,10 +273,87 @@ repliée (|β|, |φ|, un angle ramené dans un secteur) se déclare une fois par
 
 **Preuve.** `tests/test_modele_aero.py::test_lecture_indirecte_faute_detectee`
 compile deux variantes fautives du Fortran. Avec `BETA` lu au lieu de
-`ABS(BETA)`, `DCXB` reste conforme et **seule** `DCXB_NEG` échoue (1 554 nœuds
-sur 1 813). Avec l'angle lu en degrés dans la table en radians, seule `DCZR`
+`ABS(BETA)`, `DCXB` reste conforme et **seule** `DCXB_NEG` échoue (24 de ses 28 nœuds
+jugés, tous sauf |β| = 0). Avec l'angle lu en degrés dans la table en radians, seule `DCZR`
 échoue. Les tests 2 et 3 et le test d'intégration échouent aussi, chacun sur sa
 table.
+
+### 4.5 Une table au format N/TX/T : les gouvernes
+
+C'est le format du code réel que cet exemple imite : une table à N paramètres
+se décrit en **trois** tableaux, au lieu d'une grille nommée par axe.
+
+```fortran
+      INTEGER NTDCMG(5)                    ! NT(K) : nombre de points du paramètre K
+      DOUBLE PRECISION TXDCMG(5, NXGMAX)   ! TX(K, J) : J-ième point du paramètre K
+      DOUBLE PRECISION TDCMG(NMG, NAT, NPH, NDM, NDN)   ! les valeurs, dimensions exactes
+      DATA NTDCMG / 6, 5, 5, 7, 5 /
+      DATA (TXDCMG(1,J),J=1,6) / 0.3D0, 0.6D0, 0.8D0, 1.0D0, 1.5D0, 2.0D0 /
+      ...
+```
+
+- **Le paramètre est le premier indice** de `TX` : la ligne `K` porte la grille
+  du paramètre `K`, remplie jusqu'à `NT(K)`, le reste inutilisé (`NXGMAX` = 7,
+  le plus long : DM). En mémoire, deux points d'un même paramètre sont donc
+  espacés de 5 : `INTETX` recopie la ligne dans un vecteur avant `CHERCH`.
+- **Les valeurs sont aux dimensions exactes** : `TDCMG(6, 5, 5, 7, 5)`, premier
+  indice le plus rapide. `INTETX` les voit en 1D et calcule l'index à partir de
+  `NT` (Fortran 77 n'admet pas `NT(K)` dans une borne de dimension).
+- **Non carrée, exprès** : 6 Mach, 5 alphaT, 5 phiA, 7 DM, 5 DN, 5 250 nœuds. Une
+  transposition, un pas d'index faux ou une grille lue en colonne au lieu de la
+  ligne donnent des valeurs fausses ; sur une table carrée, certains passeraient.
+- **AERINI vérifie le format** : `NTDCMG` égal aux dimensions déclarées, au plus
+  `NXGMAX`, et chaque ligne de `TXDCMG` strictement croissante sur ses `NT(K)`
+  points (`CROISL`). Sinon, le modèle reste non initialisé (`IERR = 1`).
+
+`INTETX(ND, NT, TX, LDX, IEXT, TAB, V, ISAT)` est générique : `ND` ≤ 6
+paramètres, `LDX` la première dimension déclarée de `TX`. La même routine lit
+toute autre table du même format.
+
+Côté validation, `TableReference.depuis_ntx` lit les trois tableaux du COMMON et
+rend la table, grilles comprises ; seuls les noms des paramètres restent à
+donner, dans l'ordre de `K` :
+
+```python
+TableReference.depuis_ntx("DCMG", lire("aertb5.ntdcmg"), lire("aertb5.txdcmg"), lire("aertb5.tdcmg"),
+                          axes=("mach", "alphat", "phia", "dm", "dn"), sonde="valid_tab_dcmg", ...)
+```
+
+**Preuve.** `test_lecture_indirecte_faute_detectee` compile deux fautes de
+`INTETX` : le pas d'index pris sur `LDX` au lieu de `NT(K)`, et la grille lue en
+`TX(J, K)`. Dans les deux cas, seule `DCMG` échoue au test de lecture.
+
+### 4.6 Une table lue sous condition : DCXB au-dessus de Mach 0,8
+
+Une table ne vaut parfois que sur une partie du domaine. L'incrément de
+traînée en dérapage est ici transsonique : `AERCAL` ne lit `TDCXB` que pour
+`MACH > MDCXB` (0,8, `aero_dim.inc`) ; en dessous, l'incrément est nul et la
+sonde `VALID_TAB_DCXB` n'est pas écrite (elle reste NaN).
+
+```fortran
+      IF (MACH .GT. MDCXB) THEN
+         DCXB = INTE2D(TMACH, NM, ISATU, TABETA, NBA, IEXTR, TDCXB, NM,
+     &                 MACH, ABS(BETA), IS)
+         VALID_TAB_DCXB = DCXB
+         ...
+      END IF
+```
+
+La déclaration le dit, comme `fixes` dit qu'une table n'est lue que propulsion
+allumée :
+
+```python
+TableReference("DCXB", ..., conditions={"mach": "> 0.8"})
+```
+
+Les nœuds de Mach 0,3, 0,6 et 0,8 sont appelés mais **pas jugés** : les trois
+tests de table les comptent « hors condition », la face Mach− du test des
+bornes est « hors condition » (non testée), et les polaires hachurent la zone
+où la table n'est pas lue. Ce que le code fait hors de la condition n'est pas
+l'affaire des tests de table — c'est celle des formules (test 04), dont la
+reconstruction de CX n'ajoute `ΔCX_β` qu'au-dessus de Mach 0,8 : un code qui
+lirait la table dès Mach 0,5 passe les tests 01 à 03 et échoue à la formule de
+CX (`test_formules_faute_fortran_detectee`, faute « condition »).
 
 ## 5. Interpolation et transport
 
@@ -296,7 +370,7 @@ exactement 0 ou 1. On peut donc exiger l'égalité exacte entre une sortie
 calculée sur un nœud et la table (lisible depuis Python : `aerolib.aertab.tcx`).
 
 **Hors des grilles**, chaque axe suit sa **consigne**, passée à `CHERCH` par
-`INTE1D` / `INTE2D` / `INTE5D` (constantes `ISATU`, `IEXTR` de `aero_dim.inc`) :
+`INTE1D` / `INTE2D` / `INTETX` (constantes `ISATU`, `IEXTR` de `aero_dim.inc`) :
 
 - `ISATU` : saturation — `T` borné à 0 ou 1, la valeur au bord de la grille ;
 - `IEXTR` : extrapolation linéaire — `T` laissé hors de [0, 1], la dernière

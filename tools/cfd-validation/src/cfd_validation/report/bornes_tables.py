@@ -20,7 +20,12 @@ from rich.text import Text
 from cfd_validation.core.bornes import INATTEIGNABLE
 from cfd_validation.core.format import formater, pourcentage
 from cfd_validation.core.tolerance import ORIGINE_DEFAUT, Tolerance
-from cfd_validation.engine.bornes_tables import BilanBornes, ResultatBornesTables, tolerance_face
+from cfd_validation.engine.bornes_tables import (
+    HORS_CONDITION,
+    BilanBornes,
+    ResultatBornesTables,
+    tolerance_face,
+)
 from cfd_validation.report import theme
 from cfd_validation.report.console import _grille, _table, _titre, _valeur
 from cfd_validation.report.lecture_tables import (
@@ -30,6 +35,7 @@ from cfd_validation.report.lecture_tables import (
     ajouter_combinaisons,
     dependances_combinaisons,
     ecrire_journal_rich,
+    lignes_conditions,
     lignes_ignorees,
 )
 
@@ -60,7 +66,7 @@ def _identification(res: ResultatBornesTables) -> list[RenderableType]:
 
 
 def _consigne(texte: str, origine: str) -> Text:
-    t = Text(texte, style=theme.DISCRET if texte == INATTEIGNABLE else "")
+    t = Text(texte, style=theme.DISCRET if texte in (INATTEIGNABLE, HORS_CONDITION) else "")
     if origine == ORIGINE_DEFAUT:
         t.append("*", style=theme.ATTENTION)
     return t
@@ -76,7 +82,8 @@ def _specification(res: ResultatBornesTables, complet: bool) -> list[RenderableT
     g.add_row("Points", "une face par axe et par côté : cet axe hors bornes, les autres sur tous leurs nœuds")
     ajouter_combinaisons(g, res.combinaisons, "chaque point")
     g.add_row("Consignes", "sature (valeur au bord), extrapole (dernière maille prolongée), "
-                           "inatteignable (aucune entrée n'y mène : non testé)")
+                           "inatteignable (aucune entrée n'y mène : non testé), hors condition (la table "
+                           "n'y est pas lue : non testé)")
     g.add_row("Défaut", Text.assemble(f"{res.consigne_defaut} ", ("(*)", theme.ATTENTION),
                                       " pour un axe dont la table ne déclare pas la consigne"))
     g.add_row("Critère", "|code − attendu| ≤ atol + rtol·|attendu| ; l'attendu est calculé sur la table")
@@ -109,7 +116,8 @@ def _specification(res: ResultatBornesTables, complet: bool) -> list[RenderableT
             texte.append("  (tolérance par défaut)", style=theme.DISCRET)
         notes.add_row(f"({numero})", texte)
     blocs: list[RenderableType] = [g, Text(""), t, Text(""), tol_table, Text(""), notes,
-                                   *lignes_ignorees(res.tables, res.combinaisons)]
+                                   *lignes_ignorees(res.tables, res.combinaisons),
+                                   *lignes_conditions(res.tables)]
     if complet:
         for b in res.tables:
             if b.table.description:
@@ -132,7 +140,8 @@ def _resultats(res: ResultatBornesTables) -> list[RenderableType]:
             non_testees.append(f"{b.nom} {' '.join(f.nom for f in b.non_testees)}")
     blocs: list[RenderableType] = [t]
     if non_testees:
-        blocs += [Text(""), Text("Non testées (inatteignables) : " + " ; ".join(non_testees), style=theme.DISCRET)]
+        blocs += [Text(""), Text("Non testées (inatteignables ou hors condition) : " + " ; ".join(non_testees),
+                                 style=theme.DISCRET)]
     return [_titre("3. Résultats par face"), Padding(Group(*blocs), (0, 0, 1, 2))]
 
 
@@ -183,7 +192,7 @@ def _verdict(res: ResultatBornesTables) -> Panel:
     n_faces = sum(len(b.faces) for b in res.tables)
     n_nt = sum(len(b.non_testees) for b in res.tables)
     lignes: list[RenderableType] = [Text(
-        f"{len(res.tables)} tables, {n_faces} faces testées ({n_nt} inatteignables), {n} appels : "
+        f"{len(res.tables)} tables, {n_faces} faces testées ({n_nt} non testées), {n} appels : "
         f"{n_id} identiques ({pourcentage(n_id, n)}), {n_tol} dans la tolérance, {n_ech} en échec."
     )]
     for b in res.tables:

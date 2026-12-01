@@ -246,30 +246,33 @@ def test_polaires_svg_batch_plot(tmp_path: Path) -> None:
     assert "Code" in (tmp_path / "T/POLAIRE_X/Y_-10/T_vs_x.svg").read_text()  # texte non vectorisé : svg.fonttype
 
 
-def test_etiquettes_sur_les_courbes() -> None:
-    """Une étiquette par courbe du code, dans sa couleur, entre les bornes, jamais sur un nœud de la table."""
+def test_etiquettes_a_droite_des_courbes() -> None:
+    """Une étiquette par courbe du code, dans sa couleur, à droite des axes, en face du bout de sa courbe."""
     pytest.importorskip("cfd_plot")
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    from cfd_validation.report.figures_polaires import _etiqueter
+    from cfd_validation.report.figures_polaires import TAILLE_ETIQUETTE, _etiqueter
 
     fig, ax = plt.subplots()
     x = np.linspace(-12.0, 12.0, 97)
-    noeuds = np.arange(-10.0, 11.0, 5.0)
-    decalages = ((0.0, "C0"), (8.0, "C1"), (-8.0, "C2"))  # trois polaires parallèles, nœuds sur chacune
+    decalages = ((0.0, "C0"), (8.0, "C1"), (-8.0, "C2"), (0.3, "C3"))  # C0 et C3 finissent presque au même endroit
     codes = [ax.plot(x, 0.5 * x + d, color=c, label=f"code · y={d:g}")[0] for d, c in decalages]
-    for d, c in decalages:
-        ax.plot(noeuds, 0.5 * noeuds + d, "o", color=c, label="table")
-    textes = _etiqueter(ax, [(ligne, ligne.get_label()) for ligne in codes], (-10.0, 10.0))
-    assert len(textes) == 3 and [t.get_color() for t in textes] == ["C0", "C1", "C2"]
-    for t in textes:
-        xt, _ = t.get_position()
-        assert -10.0 < xt < 10.0 and np.min(np.abs(noeuds - xt)) > 0.5  # entre deux nœuds
-    positions = [t.get_position()[0] for t in textes]
-    assert len({round(v, 3) for v in positions}) == 3  # étalées, pas empilées
+    textes, largeur = _etiqueter(ax, [(ligne, ligne.get_label()) for ligne in codes])
+    assert len(textes) == 4 and [t.get_color() for t in textes] == ["C0", "C1", "C2", "C3"]
+    fig.canvas.draw()
+    cadre = ax.get_window_extent()
+    from matplotlib.text import Text
+
+    boites = [Text.get_window_extent(t) for t in textes]  # le texte seul, sans son trait
+    assert all(b.x0 > cadre.x1 for b in boites)  # hors du tracé, à droite
+    assert largeur > 0 and max(b.x1 for b in boites) <= cadre.x1 + largeur * fig.dpi / 72 + 1
+    for t in textes:  # chaque trait part du bout de sa courbe
+        assert t.xy == pytest.approx((12.0, 6.0 + float(t.get_text().split("=")[1])))
+    hauteurs = sorted((b.y0 + b.y1) / 2 for b in boites)  # écartées d'au moins une ligne de texte
+    assert min(np.diff(hauteurs)) >= 1.2 * TAILLE_ETIQUETTE * fig.dpi / 72
     plt.close(fig)
 
 

@@ -6,8 +6,8 @@
     python 05_integration.py                   # REFERENCE/*.csv contre le module construit ici
     python 05_integration.py --reference DIR   # d'autres CSV de référence
 
-Version de production de ``VALIDATION/05_INTEGRATION/05_integration.py`` : le
-code est toujours appelé tel quel, aucune option ne modifie ses sorties.
+Le code est toujours appelé tel quel : aucune option ne modifie ses sorties.
+Voir ``README.md``.
 
 ``REFERENCE/`` contient les CSV obtenus ailleurs (autre machine, autre
 compilateur, ancienne chaîne de calcul), un fichier par campagne, avec les
@@ -27,9 +27,9 @@ en-têtes de l'outil qui les a écrits. Le script :
    lignes appariées sur leurs entrées, campagne comprise — un échec se
    rattache donc aussi à son fichier.
 
-Les CSV de l'exemple (copie de ceux de ``VALIDATION/05_INTEGRATION/REFERENCE/``)
-viennent du même Fortran compilé en ``-O3 -ffast-math`` : quelques ULP
-d'écart, que la tolérance déclarée (et justifiée) absorbe.
+Les CSV livrés viennent du même Fortran compilé en ``-O3 -ffast-math
+-march=native`` : au plus 2 ULP d'écart, que la tolérance déclarée (et
+justifiée) absorbe.
 
 Code de retour : 0 conforme, 2 non conforme, 1 erreur (lecture, module absent, option inconnue).
 """
@@ -132,9 +132,10 @@ def lire_reference(dossier: Path, entrees: list[str], sorties: list[str]) -> pd.
 #: Tolérances : quelques ULP entre deux compilations, rien de plus.
 RTOL, ATOL = 1e-12, 1e-14
 JUSTIFICATION = (
-    "Même Fortran, autre compilation (-O3 -ffast-math contre -O2) : réassociation des sommes de "
-    "l'interpolation et du transport des moments, écarts mesurés ≤ 1e-14 relatif (Cm près de zéro) ; "
-    "1e-12 laisse un facteur 100, l'absolu 1e-14 couvre les sorties nulles par symétrie (CY, Cl, Cn à β = 0)."
+    "Même Fortran, autre compilation (-O3 -ffast-math -march=native contre les options par défaut) : "
+    "réassociation des sommes de l'interpolation et du transport des moments, écarts mesurés ≤ 2 ULP "
+    "(3.3e-16 relatif) ; 1e-12 laisse un facteur supérieur à 1000, l'absolu 1e-14 couvre les sorties "
+    "nulles par symétrie (CY, Cl, Cn à β = 0)."
 )
 #: Figures en SVG seul, comme celles des tests de table (le paquet sort PNG + PDF par défaut).
 FORMATS = ("svg",)

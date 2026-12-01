@@ -145,6 +145,8 @@ class BilanInterpolation(Combinable):
     combinaisons: tuple[Mapping[str, Any], ...] = ({},)
     combinaisons_ignorees: tuple[str, ...] = ()
     defauts_hors_produit: bool = False
+    #: Points hors des conditions de lecture de la table : appelés, pas jugés.
+    n_hors_condition: int = 0
 
     @property
     def nom(self) -> str:
@@ -188,6 +190,8 @@ class BilanInterpolation(Combinable):
             "sonde": t.sonde,
             "inversion": t.vers_entrees is not None,
             "fixes": {k: _json(v) for k, v in t.fixes.items()},
+            "conditions": t.decrire_conditions,
+            "hors_condition": self.n_hors_condition,
             **self.resume_combinaisons(),
             "sha256_table": self.empreinte.sha256,
             "groupes": [
@@ -401,10 +405,18 @@ def _verifier_table(
                                  [(EXTRAPOLE, EXTRAPOLE)] * d), n_comb)
     tol = tolerance_interpolation(table)
 
+    # Conditions de lecture : les points hors condition ne se jugent pas.
+    m = appel.dans_condition
+    if not m.any():
+        raise ErreurTable(f"table {table.nom} : aucun point ne satisfait la condition {table.decrire_conditions}")
+    groupe_avant = cles["num_groupe"].to_numpy()
+    cles, code, attendu = cles.loc[m].reset_index(drop=True), code[m], attendu[m]
+    entrees = appel.entrees.loc[m].reset_index(drop=True)
+
     resultats = cles.drop(columns="num_groupe").copy()
-    for k in appel.entrees.columns:
+    for k in entrees.columns:
         if k not in resultats.columns:
-            resultats[k] = appel.entrees[k].to_numpy()
+            resultats[k] = entrees[k].to_numpy()
     e = comparer_numerique(attendu, code, tol)
     resultats["valeur_ATTENDUE"] = attendu
     resultats["valeur_CODE"] = code
@@ -417,10 +429,13 @@ def _verifier_table(
     bilans = []
     for numero, g in enumerate(groupes):
         dans = (cles["num_groupe"] == numero).to_numpy()
+        if not dans.any():  # groupe tout entier hors condition
+            continue
         statut = e.statut[dans]
         mailles = resultats.loc[dans, "maille"].to_numpy()
         en_echec = statut >= st.ECART
         coins = np.tile(_coins(table, tous_indices[numero], tous_poids[numero]), (n_comb, 1))
+        coins = coins[m[groupe_avant == numero]]
         bilans.append(BilanGroupe(
             groupe=g, tolerance=tol, n_points=int(dans.sum()), n_mailles=len(set(mailles)),
             n_identiques=int((statut == st.IDENTIQUE).sum()), n_toleres=int((statut == st.TOLERE).sum()),
@@ -434,7 +449,7 @@ def _verifier_table(
         table=table, resultats=resultats, groupes=tuple(bilans),
         entrees_pilotees=appel.pilotees, empreinte=empreinte_table(table.table_plate()),
         combinaisons=appel.combinaisons, combinaisons_ignorees=appel.ignorees,
-        defauts_hors_produit=appel.defauts_hors_produit,
+        defauts_hors_produit=appel.defauts_hors_produit, n_hors_condition=int((~m).sum()),
     )
 
 

@@ -59,8 +59,8 @@ attendus entre les deux environnements, et la justification dit pourquoi.
 `generer_reference.py` n'existe que pour l'exemple : il produit `REFERENCE/`
 avec le même Fortran compilé en `-O3 -ffast-math -march=native`
 (`FFLAGS="…" bash construire.sh aerolib_autre`), écrit sous deux conventions
-d'en-tête. Écarts mesurés contre `-O2` : au plus 1 ULP sur la plupart des
-sorties, 64 ULP (8,6e-15 relatif) sur Cm près de zéro, IERR identique.
+d'en-tête. Écarts mesurés contre la compilation par défaut : au plus 2 ULP
+(3,3e-16 relatif), IERR identique.
 
 ## Pièces (`SORTIE/<scénario>/`)
 

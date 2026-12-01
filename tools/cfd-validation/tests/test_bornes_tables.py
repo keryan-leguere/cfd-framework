@@ -262,7 +262,7 @@ def test_rapport_5d_en_80_colonnes() -> None:
     texte = console.export_text()
     assert all(len(ligne) <= 80 for ligne in texte.splitlines())
     assert "b− : attendu extrapole, observé sature" in texte and "NON CONFORME" in texte
-    assert "Non testées (inatteignables) : G5 a−" in texte
+    assert "Non testées (inatteignables ou hors condition) : G5 a−" in " ".join(texte.split())
 
 
 def test_figure_svg(tmp_path: Path) -> None:

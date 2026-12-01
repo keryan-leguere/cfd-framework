@@ -8,9 +8,9 @@
     python 02_bornes_tables.py --combinaisons  # + chaque point rejoué pour les COMBINAISONS de la classe
     python 02_bornes_tables.py --combinaisons 3 dn=0  # chaque entrée de BORNES en 3 valeurs, sans dn
 
-Version de production de ``VALIDATION/02_BORNES_TABLES/02_bornes_tables.py`` :
-aucune option ne change les consignes déclarées. Les tables et leurs consignes
-hors bornes sont déclarées dans ``../tables_modele.py``.
+Les tables et leur consigne hors bornes, axe par axe, sont déclarées dans
+``../tables_modele.py``. Aucune option ne change une consigne déclarée : ce qui
+est déclaré est exactement ce qui est vérifié. Voir ``README.md``.
 
 Code de retour : 0 conforme, 2 non conforme, 1 erreur (module absent, option inconnue).
 """

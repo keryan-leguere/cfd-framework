@@ -4,8 +4,8 @@ Un projet organisé comme on aimerait recevoir un code à vérifier : les
 sources, la documentation, l'encapsulation Python et la validation qui passe
 par elle. Le modèle est **factice** mais a la forme des vrais : Mach, α, β,
 CDG, propulsion et braquages en entrée, six coefficients en sortie, tables
-carrées en dur dans un `BLOCK DATA` (six 2D, une 1D, une 5D en angles
-polaires), initialisation (constantes du calcul), configuration (biais sur CX) puis
+en dur dans un `BLOCK DATA` (six 2D carrées, une 1D, deux 2D à lecture indirecte dont une
+lue seulement au-dessus de Mach 0,8, une 5D en angles polaires au format N/TX/T), initialisation (constantes du calcul), configuration (biais sur CX) puis
 calcul par trois `ENTRY`, une sonde de validation après chaque lecture de table, et une consigne
 hors grille par axe (saturation en Mach, extrapolation linéaire en α et β).
 
@@ -15,7 +15,7 @@ MODELE_AERO/
 │   ├── aero_dim.inc         dimensions et COMMON des tables
 │   ├── aero_probe.inc       COMMON /PROBE/ et /PRBDSP/ : sondes avant et après dispersion
 │   ├── aero_tables.f        BLOCK DATA : les tables en dur (généré)
-│   ├── aero_interp.f        interpolation 1D / 2D / 5D avec saturation
+│   ├── aero_interp.f        interpolation 1D / 2D / ND (format N/TX/T), consigne hors grille par axe
 │   └── aero_modele.f        AERO : ENTRY AERINI (init), AERCFG (biais sur CX), AERDSP (dispersions), AERCAL
 ├── DOC/
 │   └── 01_SOURCES.md        ce que font les sources, conventions, codes d'erreur
@@ -160,8 +160,13 @@ même sonde, sont réunies.
   hachurée au-delà), l'histogramme des nœuds dessous.
 - `03_plan_alpha_beta.svg` : la grille polaire de DCMG dans le plan (α, β). Le
   domaine commun 1D ne suffit pas pour une table couplée : α et β sont chacun dans
-  la grille, pas leur produit — les coins du rectangle (~5 %) sont hors de αT ≤ 20°,
+  la grille, pas leur produit — les coins du rectangle (~4 %) sont hors de αT ≤ 20°,
   hachurés et chiffrés.
+
+Une table lue sous condition (DCXB, Mach > 0,8) ne couvre l'argument qu'au-delà
+de la condition, et ce côté ne limite pas le domaine commun : en dessous, le code
+ne lit pas la table, il ne sature ni n'extrapole. Le rapport le dit, et la figure
+de remplissage hachure ce côté « hors condition ».
 
 `gitignore.exemple` ne s'applique pas tel quel : le copier en `.gitignore` à la
 racine d'un projet du même genre.

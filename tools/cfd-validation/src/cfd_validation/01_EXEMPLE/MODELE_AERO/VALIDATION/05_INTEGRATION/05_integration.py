@@ -130,9 +130,10 @@ def lire_reference(dossier: Path, entrees: list[str], sorties: list[str]) -> pd.
 #: Tolérances : quelques ULP entre deux compilations, rien de plus.
 RTOL, ATOL = 1e-12, 1e-14
 JUSTIFICATION = (
-    "Même Fortran, autre compilation (-O3 -ffast-math contre -O2) : réassociation des sommes de "
-    "l'interpolation et du transport des moments, écarts mesurés ≤ 1e-14 relatif (Cm près de zéro) ; "
-    "1e-12 laisse un facteur 100, l'absolu 1e-14 couvre les sorties nulles par symétrie (CY, Cl, Cn à β = 0)."
+    "Même Fortran, autre compilation (-O3 -ffast-math -march=native contre les options par défaut) : "
+    "réassociation des sommes de l'interpolation et du transport des moments, écarts mesurés ≤ 2 ULP "
+    "(3.3e-16 relatif) ; 1e-12 laisse un facteur supérieur à 1000, l'absolu 1e-14 couvre les sorties "
+    "nulles par symétrie (CY, Cl, Cn à β = 0)."
 )
 #: Figures en SVG seul, comme celles des tests de table (le paquet sort PNG + PDF par défaut).
 FORMATS = ("svg",)

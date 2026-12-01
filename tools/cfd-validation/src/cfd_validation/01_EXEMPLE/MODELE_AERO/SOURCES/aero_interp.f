@@ -1,6 +1,7 @@
 C----------------------------------------------------------------------
 C     AERO_INTERP.F -- interpolation lineaire 1D, bilineaire 2D et
-C     multilineaire 5D, avec une consigne hors grille PAR AXE :
+C     multilineaire ND (table au format N/TX/T), avec une consigne
+C     hors grille PAR AXE :
 C
 C       IEXT = ISATU (0) : saturation, la valeur au bord de la grille ;
 C       IEXT = IEXTR (1) : extrapolation lineaire, prolongement de la
@@ -99,44 +100,60 @@ C
       END
 C
 C----------------------------------------------------------------------
-      DOUBLE PRECISION FUNCTION INTE5D(X1, N1, X2, N2, X3, N3, X4, N4,
-     &                                 X5, N5, IEXT, TAB, V, ISAT)
+      DOUBLE PRECISION FUNCTION INTETX(ND, NT, TX, LDX, IEXT, TAB, V,
+     &                                 ISAT)
 C
-C     Interpolation multilineaire de TAB(X1, X2, X3, X4, X5) au point
-C     V(1..5) : somme sur les 32 coins de la maille, chaque coin pese
-C     le produit des poids (1-T) ou T de ses cinq axes. Sur un noeud,
-C     les poids valent exactement 0 ou 1 : valeur de la table au bit
-C     pres. TAB(N1,N2,N3,N4,N5), premier indice selon X1.
-C     IEXT(1..5) : consigne hors grille de chaque axe.
+C     Interpolation multilineaire d'une table au format N/TX/T :
+C
+C       NT(K)      nombre de points du parametre K, K = 1..ND
+C       TX(K,J)    J-ieme point du parametre K, TX declare TX(LDX,*)
+C                  (LDX >= ND : premier indice = le parametre)
+C       TAB(...)   les valeurs, aux dimensions exactes NT(1) x ...
+C                  x NT(ND), premier indice le plus rapide
+C
+C     au point V(1..ND), ND <= NDMAX. Somme sur les 2**ND coins de la
+C     maille, chaque coin pese le produit des poids (1-T) ou T de ses
+C     axes : sur un noeud, valeur de la table au bit pres.
+C     IEXT(1..ND) : consigne hors grille de chaque axe (CHERCH).
+C
+C     Les points d'un parametre sont espaces de LDX en memoire : ils
+C     sont recopies dans XK avant CHERCH. TAB est vu en 1D et indexe a
+C     la main (F77 n'admet pas NT(K) dans une borne de dimension).
 C
       IMPLICIT NONE
-      INTEGER N1, N2, N3, N4, N5, IEXT(5), ISAT
-      DOUBLE PRECISION X1(N1), X2(N2), X3(N3), X4(N4), X5(N5)
-      DOUBLE PRECISION TAB(N1,N2,N3,N4,N5), V(5)
-      INTEGER IB(5), IS(5), K, D, IC(5)
-      DOUBLE PRECISION T(5), P, S
+      INTEGER NDMAX, NXMAX
+      PARAMETER (NDMAX = 6, NXMAX = 64)
+      INTEGER ND, NT(ND), LDX, IEXT(ND), ISAT
+      DOUBLE PRECISION TX(LDX,*), TAB(*), V(ND)
+      INTEGER IB(NDMAX), IS, K, D, J, IPAS, L
+      DOUBLE PRECISION T(NDMAX), XK(NXMAX), P, S
 C
-      CALL CHERCH(X1, N1, V(1), IEXT(1), IB(1), T(1), IS(1))
-      CALL CHERCH(X2, N2, V(2), IEXT(2), IB(2), T(2), IS(2))
-      CALL CHERCH(X3, N3, V(3), IEXT(3), IB(3), T(3), IS(3))
-      CALL CHERCH(X4, N4, V(4), IEXT(4), IB(4), T(4), IS(4))
-      CALL CHERCH(X5, N5, V(5), IEXT(5), IB(5), T(5), IS(5))
-      ISAT = MAX(IS(1), IS(2), IS(3), IS(4), IS(5))
+      ISAT = 0
+      DO 20 D = 1, ND
+         DO 10 J = 1, NT(D)
+            XK(J) = TX(D, J)
+   10    CONTINUE
+         CALL CHERCH(XK, NT(D), V(D), IEXT(D), IB(D), T(D), IS)
+         ISAT = MAX(ISAT, IS)
+   20 CONTINUE
 C
       S = 0.0D0
-      DO 20 K = 0, 31
+      DO 40 K = 0, 2**ND - 1
          P = 1.0D0
-         DO 10 D = 1, 5
+         L = 1
+         IPAS = 1
+         DO 30 D = 1, ND
             IF (MOD(K / 2**(D-1), 2) .EQ. 1) THEN
-               IC(D) = IB(D) + 1
+               L = L + IB(D) * IPAS
                P = P * T(D)
             ELSE
-               IC(D) = IB(D)
+               L = L + (IB(D) - 1) * IPAS
                P = P * (1.0D0 - T(D))
             END IF
-   10    CONTINUE
-         S = S + P * TAB(IC(1), IC(2), IC(3), IC(4), IC(5))
-   20 CONTINUE
-      INTE5D = S
+            IPAS = IPAS * NT(D)
+   30    CONTINUE
+         S = S + P * TAB(L)
+   40 CONTINUE
+      INTETX = S
       RETURN
       END

@@ -53,9 +53,9 @@ RÉCAPITULATIF DE LA VALIDATION — 2026-11-21T23:42:01+00:00 (UTC)
 ==============================================================================
 Test                     Verdict       Détail                   Conformes
 ------------------------------------------------------------------------------
-01_LECTURE_TABLES        CONFORME      11/11 tables, 32327 appels    100 %
-02_BORNES_TABLES         CONFORME      11/11 tables, 30791 appels    100 %
-03_INTERPOLATION_TABLES  CONFORME      11/11 tables, 289514 appels   100 %
+01_LECTURE_TABLES        CONFORME      11/11 tables, 41398 appels    100 %
+02_BORNES_TABLES         CONFORME      11/11 tables, 40176 appels    100 %
+03_INTERPOLATION_TABLES  CONFORME      11/11 tables, 420627 appels   100 %
 04_FORMULES              CONFORME      26/26 contrôles, 2000 points    100 %
 05_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes     100 %
 06_DISPERSION            CONFORME      6/6 contrôles, 2000 points    100 %
@@ -83,7 +83,7 @@ dans la classe du modèle, `PYTHON/modele_aero.py`, nulle part ailleurs :
 ou `ModeleAero.BORNES` discrétisées — `--combinaisons 3` met chaque entrée
 bornée en 3 valeurs, bornes comprises ; `--combinaisons alpha=5 dm=0` ne change
 qu'alpha et retire dm. Coût de `--combinaisons 3` sur l'exemple : test 01,
-827 037 appels (51 s) ; test 02, 587 628 appels (53 s).
+880 551 appels jugés ; test 02, 667 818 ; environ une minute chacun.
 
 **Les tables** (valeurs et grilles lues dans le COMMON, sondes, passage aux
 entrées, consignes hors bornes, polaires à tracer, libellés des axes) sont déclarées une seule fois, dans
@@ -92,8 +92,8 @@ ce fichier qu'on réécrit.
 
 **Les formules** sont déclarées, de même, dans `formules_modele.py` : chaque
 `Formule` dit ce qu'une sortie doit valoir en fonction de ce que rend le code
-(entrées, sondes, autres sorties) — `CX = CX_tab + ΔCX_β + ipropu·ΔCX_prop +
-biais`, le transport des moments au CDG — et chaque `Symetrie` comment le code
+(entrées, sondes, autres sorties) — `CX = CX_tab + [M > 0,8]·ΔCX_β +
+ipropu·ΔCX_prop + biais`, le transport des moments au CDG — et chaque `Symetrie` comment le code
 se comporte au point miroir (β, yg, δn changés de signe : CY, Cl, Cn impairs).
 Pour un autre code, on y écrit ses propres formules : une ligne par formule,
 voir `04_FORMULES/README.md`.

@@ -16,6 +16,8 @@ Pour chaque table, en ordre de lecture Fortran :
 
 La combinaison 0 est toujours celle des défauts. Une sonde que le code n'a pas
 atteinte (NaN) est ``NON_FINI`` : elle ne passe jamais pour une lecture juste.
+Un point hors des **conditions** de lecture de la table (``mach > 0.8``) n'est
+pas jugé : il est retiré des résultats et compté (``n_hors_condition``).
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from cfd_validation.engine.environnement import (
 )
 from cfd_validation.engine.injection import (
     Combinable,
+    dans_condition,
     piloter,
     produit_combinaisons,
     verifier_combinaisons,
@@ -92,6 +95,8 @@ class BilanTable(Combinable):
     empreinte: Empreinte
     #: Les défauts ne sont pas un élément du produit des combinaisons (combinaison 0 en plus).
     defauts_hors_produit: bool = False
+    #: Points hors des conditions de lecture de la table : appelés, pas jugés.
+    n_hors_condition: int = 0
 
     @property
     def nom(self) -> str:
@@ -161,6 +166,8 @@ class BilanTable(Combinable):
             "inversion": t.vers_entrees is not None,
             "entrees_pilotees": list(self.entrees_pilotees),
             "fixes": {k: _json(v) for k, v in t.fixes.items()},
+            "conditions": t.decrire_conditions,
+            "hors_condition": self.n_hors_condition,
             **self.resume_combinaisons(),
             "tolerance": {
                 "rtol": self.tolerance.rtol,
@@ -306,6 +313,11 @@ def _relire(
 
     ref = np.tile(np.asarray(table.valeurs, dtype=np.float64).ravel(order="F"), len(liste))
     code = pd.to_numeric(sortie[table.sonde], errors="coerce").to_numpy(dtype=np.float64)
+    dans = dans_condition(table, entrees)
+    if not dans.any():
+        raise ErreurTable(f"table {table.nom} : aucun nœud ne satisfait la condition {table.decrire_conditions}")
+    cles, entrees = cles.loc[dans].reset_index(drop=True), entrees.loc[dans].reset_index(drop=True)
+    ref, code = ref[dans], code[dans]
     e = comparer_numerique(ref, code, table.tolerance)
 
     resultats = cles.copy()
@@ -329,6 +341,7 @@ def _relire(
         combinaisons_ignorees=ignorees,
         defauts_hors_produit=hors_produit,
         empreinte=empreinte_table(table.table_plate()),
+        n_hors_condition=int((~dans).sum()),
     )
 
 

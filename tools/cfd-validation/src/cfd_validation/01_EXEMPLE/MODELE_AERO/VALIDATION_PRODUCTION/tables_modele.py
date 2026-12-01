@@ -15,7 +15,7 @@ Consignes du modèle (SOURCES/aero_modele.f) :
 
 | Axe                 | Consigne                                              |
 |---------------------|-------------------------------------------------------|
-| Mach (toutes)       | sature                                                |
+| Mach (toutes)       | sature (DCXB : lue seulement au-dessus de 0.8)        |
 | alpha, beta         | extrapole                                             |
 | alphaT (5D)         | inatteignable sous 0 (acos ≥ 0), extrapole au-delà     |
 | phiA (5D)           | inatteignable (atan2 reste dans [−180, 180])          |
@@ -40,6 +40,19 @@ Deux tables à lecture **indirecte**, les cas pratiques de construction
   (``DCXB_NEG``) : c'est la seconde qui prouve que le code prend bien la valeur
   absolue, y compris au-delà de la borne (|beta| > 10 par β < −10). Côté min,
   ``|beta| < 0`` n'existe pas : ``inatteignable``.
+
+Une table lue **sous condition** : DCXB n'est lue que pour Mach > 0.8 (le
+``IF (MACH .GT. MDCXB)`` d'AERCAL). Sa déclaration le dit,
+``conditions={"mach": "> 0.8"}`` : les nœuds de Mach 0.3, 0.6 et 0.8 sont
+appelés mais pas jugés, et les trois tests les comptent « hors condition ».
+C'est le pendant de ``fixes`` (``ipropu = 1`` pour DCXP) quand la table ne vaut
+que sur une plage d'entrée plutôt qu'en un point.
+
+Une table au **format N/TX/T** : DCMG est stockée comme
+``NTDCMG(5)`` (points par paramètre), ``TXDCMG(5, 7)`` (les grilles, le
+paramètre en premier indice) et ``TDCMG(6, 5, 5, 7, 5)`` (les valeurs).
+``TableReference.depuis_ntx`` en tire grilles et valeurs ; seuls les noms des
+paramètres restent à donner, dans l'ordre de K.
 """
 
 from __future__ import annotations
@@ -103,7 +116,8 @@ LIBELLES: dict[str, str | tuple[str, str]] = {
 }
 
 #: Polaires : toutes par défaut (2D : une courbe par nœud de l'autre axe, dans les deux sens).
-#: La 5D en aurait 3 125 : on retient Mach 1, trois incidences, deux azimuts, DN nul.
+#: La 5D (6 × 5 × 5 × 7 × 5 nœuds) en aurait 4 775, toutes abscisses confondues : on retient
+#: Mach 1, trois incidences, deux azimuts, DN nul.
 POLAIRES: dict[str, Polaires] = {
     "DCMG": Polaires(
         abscisses=("alphat", "phia", "dm"),
@@ -184,17 +198,18 @@ def declarer_tables(modele: ModeleAero) -> list[TableReference]:
                            "1 ULP d'angle fois la pente reste sous 1e-15 ; 1e-12 relatif laisse un facteur 1000."
                        ),
                        description="incrément de CZ de la voilure, tabulé en alpha en radians"),
-        # Table en |beta| : déclarée des deux côtés, même table, même sonde.
+        # Table en |beta| : déclarée des deux côtés, même table, même sonde. Lue au-dessus de
+        # Mach 0.8 seulement (IF (MACH .GT. MDCXB) dans AERCAL) : en dessous, rien à juger.
         *(TableReference(nom, lire("aertab.tdcxb"), {"mach": lire("aertab.tmach"), "abeta": lire("aertab.tabeta")},
-                         sonde="valid_tab_dcxb", vers_entrees=vers_beta,
+                         sonde="valid_tab_dcxb", vers_entrees=vers_beta, conditions={"mach": "> 0.8"},
                          bornes={"mach": "sature", "abeta": ("inatteignable", "extrapole")},
                          description=f"incrément de CX en dérapage, tabulé en |beta| — lu par beta {signe} 0")
           for nom, vers_beta, signe in (("DCXB", beta_positif, ">"), ("DCXB_NEG", beta_negatif, "<"))),
-        # 5D, en angles polaires : alphat et phia ne sont pas des entrées du modèle.
-        TableReference(
-            "DCMG", lire("aertb5.tdcmg"),
-            {"mach": lire("aertb5.tmachg"), "alphat": lire("aertb5.talft"), "phia": lire("aertb5.tphia"),
-             "dm": lire("aertb5.tdmg"), "dn": lire("aertb5.tdng")},
+        # 5D au format N/TX/T (NTDCMG, TXDCMG, TDCMG), en angles polaires : alphat et phia
+        # ne sont pas des entrées du modèle.
+        TableReference.depuis_ntx(
+            "DCMG", lire("aertb5.ntdcmg"), lire("aertb5.txdcmg"), lire("aertb5.tdcmg"),
+            axes=("mach", "alphat", "phia", "dm", "dn"),
             sonde="valid_tab_dcmg",
             vers_entrees=polaire_vers_cartesien,
             bornes={"mach": "sature", "alphat": ("inatteignable", "extrapole"), "phia": "inatteignable",

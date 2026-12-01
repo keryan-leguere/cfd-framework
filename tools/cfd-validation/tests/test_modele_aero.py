@@ -332,8 +332,10 @@ def test_noeuds_au_bit_pres(modele: Any, bibliotheques: dict[str, Any]) -> None:
     for i, j in itertools.product(range(7), range(7)):
         r = modele.calcul_point(**INIT, mach=tab.tmach[i], alpha=tab.talpha[j], beta=0.0, **neutre)
         assert r["ierr"] == ma.IERR_NOMINAL
-        assert r["valid_tab_dcxb"] == 0.0  # |beta| = 0 : première colonne de TDCXB, nulle
-        assert [r["cx"], r["cz"], r["cm"]] == [float(tab.tcx[i, j]) + r["valid_tab_dcxb"],
+        # |beta| = 0 : première colonne de TDCXB, nulle ; sous Mach 0.8, TDCXB n'est pas lue (sonde NaN)
+        lue = tab.tmach[i] > 0.8
+        assert r["valid_tab_dcxb"] == 0.0 if lue else math.isnan(r["valid_tab_dcxb"])
+        assert [r["cx"], r["cz"], r["cm"]] == [float(tab.tcx[i, j]) + (r["valid_tab_dcxb"] if lue else 0.0),
                                                float(tab.tcz[i, j]) + r["valid_tab_dczr"], float(tab.tcm[i, j])]
         r = modele.calcul_point(**INIT, mach=tab.tmach[i], alpha=0.0, beta=tab.tbeta[j], **neutre)
         assert [r["cy"], r["cl"], r["cn"]] == [float(tab.tcy[i, j]), float(tab.tcl[i, j]), float(tab.tcn[i, j])]
@@ -682,7 +684,7 @@ def test_lire_common(modele: Any, bibliotheques: dict[str, Any]) -> None:
     assert tcx.shape == (7, 7) and np.array_equal(tcx, bibliotheques["t0"].aertab.tcx)
     tcx[0, 0] = 99.0  # une copie : la table du code n'est pas touchée
     assert bibliotheques["t0"].aertab.tcx[0, 0] != 99.0
-    assert modele.lire("AERTB5.TDCMG").shape == (5, 5, 5, 5, 5)
+    assert modele.lire("AERTB5.TDCMG").shape == (6, 5, 5, 7, 5)
     with pytest.raises(mf.ErreurModele, match="aertab, aertb5, prbdsp, probe"):
         modele.lire("inconnu.x")
     with pytest.raises(mf.ErreurModele, match="tmach"):
@@ -714,7 +716,10 @@ def test_lecture_tables_conforme(bibliotheques: dict[str, Any], tmp_path: Path) 
     assert set(tables) == TABLES_DECLAREES
     assert all(t["conforme"] for t in tables.values())
     assert all(t["tolerees"] == 0 for n, t in tables.items() if n != "DCMG")  # aux nœuds, bit pour bit hors 5D
-    assert tables["DCMG"]["noeuds"] == 3125 and tables["DCMG"]["inversion"]
+    assert tables["DCMG"]["noeuds"] == 5250 and tables["DCMG"]["inversion"]  # 6 × 5 × 5 × 7 × 5
+    for nom in ("DCXB", "DCXB_NEG"):  # lue au-dessus de Mach 0.8 : les 3 Mach du dessous × 7 |beta|
+        assert tables[nom]["conditions"] == "mach > 0.8" and tables[nom]["hors_condition"] == 21
+        assert tables[nom]["appels"] == 28
     resultats = pd.read_csv(tmp_path / "L" / "RESULTATS" / "CX.csv")
     assert {"valeur_TAB", "valeur_CODE", "ecart", "conforme"} <= set(resultats.columns)
     assert (tmp_path / "L" / "TABLES" / "DCMG.csv").exists()
@@ -787,7 +792,7 @@ def test_domaine_verifie_a_la_construction(bibliotheques: dict[str, Any]) -> Non
 
 @avec_compilateur
 def test_lecture_tables_combinaisons_par_les_bornes(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
-    """--combinaisons 3 : toutes les entrées bornées en 3 valeurs, produit complet — 827 037 appels, conforme."""
+    """--combinaisons 3 : toutes les entrées bornées en 3 valeurs, produit complet — 880 551 appels jugés, conforme."""
     res = _lecture(bibliotheques, tmp_path / "C3", "--combinaisons", "3", "--sans-figures")
     assert res.returncode == 0, res.stdout + res.stderr
     resume = json.loads((tmp_path / "C3" / "resume.json").read_text())
@@ -797,7 +802,7 @@ def test_lecture_tables_combinaisons_par_les_bornes(bibliotheques: dict[str, Any
     assert tables["CX"]["combinaisons"] == 3 ** 6 * 2 and tables["CX"]["combinaisons_ignorees"] == ["mach", "alpha"]
     assert tables["DCXP"]["combinaisons"] == 3 ** 7  # ipropu fixée
     assert tables["DCMG"]["combinaisons"] == 3 ** 3 * 2  # alpha, beta, dm, dn pilotés par la 5D
-    assert sum(t["appels"] for t in tables.values()) == 827_037
+    assert sum(t["appels"] for t in tables.values()) == 880_551  # appels jugés : DCXB hors condition exclus
     assert resume["combinaisons"]["alpha"] == [-20.0, 0.0, 20.0] and resume["combinaisons"]["ipropu"] == [0, 1]
     assert "combinaisons_3" in (tmp_path / "C3" / "lecture_tables.log").read_text()
 
@@ -817,8 +822,8 @@ def test_combinaisons_erreur_d_appel(copie: str, script: str, tmp_path: Path) ->
 
 
 @avec_compilateur
-@pytest.mark.parametrize(("script", "appels"), [("02_BORNES_TABLES/02_bornes_tables.py", 30_791),
-                                                ("03_INTERPOLATION_TABLES/03_interpolation_tables.py", 289_514)])
+@pytest.mark.parametrize(("script", "appels"), [("02_BORNES_TABLES/02_bornes_tables.py", 40_176),
+                                                ("03_INTERPOLATION_TABLES/03_interpolation_tables.py", 420_627)])
 def test_bornes_interpolation_combinaisons(bibliotheques: dict[str, Any], tmp_path: Path, script: str, appels: int) -> None:
     """--combinaisons sur 02 et 03 : les COMBINAISONS de la classe, conforme ; scénario et dossier suivent."""
     res = subprocess.run([sys.executable, str(VALIDATION / script), "--module", "aerolib_t0",
@@ -927,9 +932,9 @@ def test_recapitulatif(tmp_path: Path) -> None:
 
 def _verifier_run_validation(stdout: str, copie: Path) -> None:
     """Verdicts, appels (--combinaisons sur les trois tests de table) et emplacement des pièces."""
-    assert "6/6 tests conformes — TOUT EST À 100 %" in stdout and "11/11 tables, 32327 appels" in stdout
-    assert "02_BORNES_TABLES         CONFORME      11/11 tables, 30791 appels" in stdout
-    assert "03_INTERPOLATION_TABLES  CONFORME      11/11 tables, 289514 appels" in stdout
+    assert "6/6 tests conformes — TOUT EST À 100 %" in stdout and "11/11 tables, 41398 appels" in stdout
+    assert "02_BORNES_TABLES         CONFORME      11/11 tables, 40176 appels" in stdout
+    assert "03_INTERPOLATION_TABLES  CONFORME      11/11 tables, 420627 appels" in stdout
     assert "04_FORMULES              CONFORME      26/26 contrôles, 2000 points" in stdout
     assert "05_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes" in stdout
     assert "06_DISPERSION            CONFORME      6/6 contrôles, 2000 points" in stdout
@@ -1210,7 +1215,8 @@ def test_cmake_meme_commande_que_construire(tmp_path: Path) -> None:
         conf = subprocess.run(["cmake", "-S", str(PROJET), "-B", str(build), "-G", "Unix Makefiles",
                                f"-DPYTHON={sys.executable}", *options], capture_output=True, text=True, check=False)
         assert conf.returncode == 0, conf.stderr
-        make = subprocess.run(["make", "-n", "-C", str(build), "modele"], capture_output=True, text=True, check=False)
+        # -B : la commande est affichée même si le module construit est plus récent que les sources
+        make = subprocess.run(["make", "-n", "-B", "-C", str(build), "modele"], capture_output=True, text=True, check=False)
         assert make.returncode == 0, make.stderr
         return next(ligne for ligne in make.stdout.splitlines() if "construire.sh" in ligne)
 
@@ -1265,9 +1271,11 @@ def test_bornes_tables_conforme(bibliotheques: dict[str, Any], tmp_path: Path) -
     dcmg = tables["DCMG"]
     assert sorted(f["face"] for f in dcmg["non_testees"]) == ["alphat−", "phia+", "phia−"]
     assert {f["face"]: f["observe"] for f in dcmg["faces"]}["alphat+"] == "extrapole"
-    assert dcmg["appels"] == 7 * 625
+    assert dcmg["appels"] == 2 * 875 + 1050 + 2 * 750 + 2 * 1050  # mach±, alphat+, dm±, dn± (6×5×5×7×5)
     for nom in ("DCXB", "DCXB_NEG"):  # |beta| < 0 n'existe pas ; au-delà de 10, des deux côtés, extrapole
-        assert [f["face"] for f in tables[nom]["non_testees"]] == ["abeta−"]
+        # sous Mach 0.3, la table n'est pas lue (condition mach > 0.8) : face hors condition
+        assert [(f["face"], f["consigne"]) for f in tables[nom]["non_testees"]] == [
+            ("abeta−", "inatteignable"), ("mach−", "hors condition")]
         assert {f["face"]: f["observe"] for f in tables[nom]["faces"]}["abeta+"] == "extrapole"
     assert {f["face"]: f["observe"] for f in tables["DCZR"]["faces"]} == {
         "mach−": "sature", "mach+": "sature", "alpha_rad−": "extrapole", "alpha_rad+": "extrapole"}
@@ -1305,7 +1313,7 @@ def test_interpolation_tables_conforme(bibliotheques: dict[str, Any], tmp_path: 
     assert res.returncode == 0, res.stdout + res.stderr
     resume = json.loads((tmp_path / "I" / "resume.json").read_text())
     tables = {t["nom"]: t for t in resume["tables"]}
-    assert set(tables) == TABLES_DECLAREES and resume["appels"] == 41134
+    assert set(tables) == TABLES_DECLAREES and resume["appels"] == 68739
     assert {g["groupe"] for g in tables["DCMG"]["groupes"]} == {"mach", "alphat", "phia", "dm", "dn", "centres"}
     assert {g["observe"] for t in tables.values() for g in t["groupes"]} == {"linéaire"}
 
@@ -1332,11 +1340,11 @@ def test_interpolation_palier_detecte_et_polaires(bibliotheques: dict[str, Any],
 # -- cas pratiques de construction : table en radians, table en |beta| ----------
 
 
-def _construire_fautif(tmp_path: Path, nom: str, avant: str, apres: str) -> Path:
-    """Une copie du projet, une faute injectée dans aero_modele.f, compilée sous ``nom``."""
+def _construire_fautif(tmp_path: Path, nom: str, avant: str, apres: str, fichier: str = "aero_modele.f") -> Path:
+    """Une copie du projet, une faute injectée dans ``SOURCES/<fichier>``, compilée sous ``nom``."""
     copie = tmp_path / nom
     shutil.copytree(PROJET, copie, ignore=shutil.ignore_patterns("*.so", "*.log", "SORTIE", "__pycache__"))
-    source = copie / "SOURCES" / "aero_modele.f"
+    source = copie / "SOURCES" / fichier
     texte = source.read_text()
     assert texte.count(avant) == 1, avant
     source.write_text(texte.replace(avant, apres))
@@ -1355,17 +1363,43 @@ def _lecture_copie(copie: Path, sortie: Path) -> dict[str, Any]:
 
 
 @avec_compilateur
-@pytest.mark.parametrize(("faute", "avant", "apres", "seule_en_echec"), [
+@pytest.mark.parametrize(("faute", "fichier", "avant", "apres", "seule_en_echec"), [
     # le code oublie la valeur absolue : beta > 0 ne voit rien, seule DCXB_NEG échoue
-    ("abs", "MACH, ABS(BETA), IS)", "MACH, BETA, IS)", "DCXB_NEG"),
+    ("abs", "aero_modele.f", "MACH, ABS(BETA), IS)", "MACH, BETA, IS)", "DCXB_NEG"),
     # le code lit la table en radians avec l'angle en degrés
-    ("rad", "     &              MACH, ARAD, IS)", "     &              MACH, ALPHA, IS)", "DCZR"),
+    ("rad", "aero_modele.f", "     &              MACH, ARAD, IS)", "     &              MACH, ALPHA, IS)", "DCZR"),
+    # format N/TX/T : le pas d'index pris sur la dimension de TX (LDX = 5) au lieu de NT(K)
+    ("pas", "aero_interp.f", "            IPAS = IPAS * NT(D)", "            IPAS = IPAS * LDX", "DCMG"),
+    # format N/TX/T : la grille lue en TX(J,K) (colonne) au lieu de TX(K,J) (ligne)
+    ("tx", "aero_interp.f", "            XK(J) = TX(D, J)", "            XK(J) = TX(J, D)", "DCMG"),
 ])
-def test_lecture_indirecte_faute_detectee(tmp_path: Path, faute: str, avant: str, apres: str,
+def test_lecture_indirecte_faute_detectee(tmp_path: Path, faute: str, fichier: str, avant: str, apres: str,
                                           seule_en_echec: str) -> None:
     """Chaque déclaration indirecte attrape la faute qui la concerne, et elle seule."""
-    tables = _lecture_copie(_construire_fautif(tmp_path, faute, avant, apres), tmp_path / "L")
+    tables = _lecture_copie(_construire_fautif(tmp_path, faute, avant, apres, fichier), tmp_path / "L")
     assert [n for n, t in tables.items() if not t["conforme"]] == [seule_en_echec]
+
+
+def test_table_ntx_relue_dans_le_common(bibliotheques: dict[str, Any]) -> None:
+    """DCMG au format N/TX/T : NT, une ligne de TX par paramètre, T aux dimensions exactes ; non carrée."""
+    modele = ma.ModeleAero("aerolib_t0", dossier=bibliotheques["dossier"])
+    nt, tx = modele.lire("aertb5.ntdcmg"), modele.lire("aertb5.txdcmg")
+    assert nt.tolist() == [6, 5, 5, 7, 5] and tx.shape == (5, 7)
+    t = next(t for t in _charger_tables(VALIDATION, "tables_ntx").declarer_tables(modele) if t.nom == "DCMG")
+    assert t.forme == (6, 5, 5, 7, 5) and t.n_noeuds == 5250
+    assert t.axes["mach"].tolist() == [0.3, 0.6, 0.8, 1.0, 1.5, 2.0] and t.axes["dm"].size == 7
+    assert np.array_equal(t.valeurs, modele.lire("aertb5.tdcmg"))
+
+
+@avec_compilateur
+def test_condition_de_lecture_dcxb(bibliotheques: dict[str, Any]) -> None:
+    """DCXB n'est lue qu'au-dessus de Mach 0.8 : sonde NaN et incrément nul en dessous."""
+    modele = ma.ModeleAero("aerolib_t0", dossier=bibliotheques["dossier"])
+    df = pd.DataFrame({"mach": [0.8, 0.80001, 1.5], "alpha": 0.0, "beta": 5.0, "xg": 1.2, "yg": 0.0, "zg": 0.0,
+                       "ipropu": 0, "dm": 0.0, "dn": 0.0})
+    r = modele.calcul_aero_elementaire(df)
+    assert np.isnan(r["valid_tab_dcxb"].iloc[0]) and not np.isnan(r["valid_tab_dcxb"].iloc[1:]).any()
+    assert r["cx"].iloc[0] == r["valid_dsp_cx"].iloc[0] + r["biaicx"].iloc[0]
 
 
 def test_declarations_indirectes() -> None:
@@ -1779,6 +1813,9 @@ def test_formules_production_meme_verdict(bibliotheques: dict[str, Any], tmp_pat
     # |DN| à l'entrée de la table des gouvernes : les sondes lisent ce que lit le code, toutes les
     # formules passent ; seule la symétrie latérale (δn → −δn) voit que Cm ne suit plus
     ("miroir", "      VG(5) = DN", "      VG(5) = ABS(DN)", ["latérale · cm"]),
+    # condition de lecture élargie : les tests de table ne jugent pas ce qui est hors condition,
+    # la reconstruction de CX voit l'incrément ajouté entre Mach 0.5 et 0.8
+    ("condition", "      IF (MACH .GT. MDCXB) THEN", "      IF (MACH .GE. 0.5D0) THEN", ["CX"]),
 ])
 def test_formules_faute_fortran_detectee(tmp_path: Path, faute: str, avant: str, apres: str,
                                          en_echec: list[str]) -> None:
