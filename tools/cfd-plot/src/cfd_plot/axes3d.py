@@ -35,6 +35,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from matplotlib.colors import to_rgba
 from matplotlib.ticker import MaxNLocator, NullLocator
 from matplotlib.transforms import Bbox
 from numpy.typing import ArrayLike
@@ -99,7 +100,8 @@ def tidy_axes3d(
         axis.set_minor_locator(NullLocator())
         bins = max(min_bins, round(nbins * side / longest))
         axis.set_major_locator(MaxNLocator(nbins=bins, steps=[1, 2, 2.5, 5, 10]))
-        axis.set_pane_color(pane_color)
+        # RGBA, not a name: Matplotlib < 3.6 reads the alpha as ``color[-1]`` ("white" → "e").
+        axis.set_pane_color(to_rgba(pane_color))
         axis.pane.set_edgecolor(pane_edge)
     ax.grid(grid)
 

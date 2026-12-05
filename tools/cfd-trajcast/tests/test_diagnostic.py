@@ -47,6 +47,20 @@ def test_pyvista_trop_ancien_refuse_et_numpy2_nomme() -> None:
     assert "0.43.10" in sonde.detail and "≥ 0.44" in sonde.detail and "NumPy 2" in sonde.detail
 
 
+@pytest.mark.parametrize(("pyvista", "vtk", "ok"), [
+    ("0.44.2", "9.4.2", True),    # mesuré : importe
+    ("0.44.2", "9.5.2", False),   # mesuré : vtkCapsuleSource introuvable
+    ("0.43.10", "9.6.2", False),  # machine air-gap : vtkCompositePolyDataMapper2 introuvable
+    ("0.45.0", "9.6.2", True),
+])
+def test_pyvista_ancien_avec_vtk_9_5_nomme_l_incompatibilite(pyvista: str, vtk: str, ok: bool) -> None:
+    sonde = next(s for s in sonder_versions({**_versions_ok(), "pyvista": pyvista, "vtk": vtk})
+                 if s.nom == "pyvista")
+    assert sonde.ok is ok
+    if not ok:
+        assert f"VTK {vtk}" in sonde.detail and "pyvista ≥ 0.45" in sonde.detail
+
+
 def test_version_absente_et_conforme() -> None:
     versions = {**_versions_ok(), "trimesh": None, "vtk": "9.6.2"}
     sondes = {s.nom: s for s in sonder_versions(versions)}

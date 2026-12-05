@@ -58,7 +58,7 @@ FENETRES: dict[str, dict[str, str]] = {
 
 #: Minimums de ``pyproject.toml`` (un test vérifie qu'ils n'ont pas divergé).
 VERSIONS_MINIMALES: dict[str, str] = {
-    "numpy": "1.22",
+    "numpy": "1.21",
     "vtk": "9.3",
     "pyvista": "0.44",
     "trimesh": "4.0",
@@ -66,6 +66,13 @@ VERSIONS_MINIMALES: dict[str, str] = {
     "pillow": "9.1",
     "imageio-ffmpeg": "0.5",
 }
+
+#: VTK 9.5 a retiré vtkCompositePolyDataMapper2 et vtkCapsuleSource ; pyvista les importe
+#: jusqu'à 0.44.x et meurt alors à l'import, avant toute fenêtre. Mesuré (Python 3.9) :
+#: pyvista 0.43.10 / 0.44.2 importent avec VTK 9.3 et 9.4, plus avec VTK 9.5 ou 9.6 ;
+#: 0.45.0 importe avec les quatre.
+VTK_SANS_ANCIENS_MAPPEURS = (9, 5)
+PYVISTA_POUR_VTK_9_5 = (0, 45)
 
 #: Étapes de la sonde, dans l'ordre où elle les annonce.
 ETAPES = ("import", "fenetre", "rendu")
@@ -122,12 +129,20 @@ def sonder_versions(installees: dict[str, str | None] | None = None) -> list[Son
         v = lues.get(dist)
         if v is None:
             sondes.append(Sonde(dist, False, f"absent ; ≥ {minimum} exigé", "version"))
-        elif _tuple_version(v) < _tuple_version(minimum):
-            detail = f"{v} — trop ancien, ≥ {minimum} exigé"
-            numpy = lues.get("numpy")
-            if dist == "pyvista" and numpy and _tuple_version(numpy) >= (2,):
-                detail += f" (pyvista < 0.44 est antérieur à NumPy 2, installé ici en {numpy})"
-            sondes.append(Sonde(dist, False, detail, "version"))
+            continue
+        raisons = []
+        if _tuple_version(v) < _tuple_version(minimum):
+            raisons.append(f"trop ancien, ≥ {minimum} exigé")
+        if dist == "pyvista":
+            numpy, vtk = lues.get("numpy"), lues.get("vtk")
+            if numpy and _tuple_version(numpy) >= (2,) and _tuple_version(v) < (0, 44):
+                raisons.append(f"pyvista < 0.44 est antérieur à NumPy 2, installé ici en {numpy}")
+            if (vtk and _tuple_version(vtk) >= VTK_SANS_ANCIENS_MAPPEURS
+                    and _tuple_version(v) < PYVISTA_POUR_VTK_9_5):
+                raisons.append(f"incompatible avec VTK {vtk} (import de vtkCompositePolyDataMapper2, "
+                               "retiré en VTK 9.5) : pyvista ≥ 0.45, ou VTK < 9.5")
+        if raisons:
+            sondes.append(Sonde(dist, False, f"{v} — " + " ; ".join(raisons), "version"))
         else:
             sondes.append(Sonde(dist, True, v, "version"))
     return sondes

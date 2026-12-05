@@ -92,6 +92,25 @@ class ErreurFigure(RuntimeError):
     """cfd-plot absent, ou demande impossible."""
 
 
+def sans_mise_en_page(fig: Any) -> None:
+    """Coupe la mise en page automatique de *fig* (moteur ``"none"``).
+
+    ``Figure.set_layout_engine`` n'existe qu'à partir de Matplotlib 3.6 ; avant, « constrained »
+    et « tight » sont deux booléens indépendants. Une machine fournit souvent un Matplotlib plus
+    ancien que celui demandé (paquet système, module, conteneur) : on sonde la méthode plutôt
+    qu'un numéro de version.
+    """
+    regler = getattr(fig, "set_layout_engine", None)
+    if regler is not None:
+        regler("none")
+        return
+    # Matplotlib < 3.6.
+    if hasattr(fig, "set_constrained_layout"):
+        fig.set_constrained_layout(False)
+    if hasattr(fig, "set_tight_layout"):
+        fig.set_tight_layout(False)
+
+
 def _cfd_plot() -> Any:
     try:
         import cfd_plot  # type: ignore[import-untyped,unused-ignore]
@@ -113,14 +132,26 @@ def cfd_plot_disponible() -> bool:
 
 
 # -- nombres ----------------------------------------------------------------------------
-_ESPACE_FINE = "\u2009"
 _MOINS = "\u2212"
+
+
+def _espace_fine() -> str:
+    """L'espace fine (U+2009) si Matplotlib sait la trouver, sinon l'insécable (U+00A0).
+
+    TeX Gyre Termes (style ``paper``) n'a pas l'espace fine : Matplotlib ≥ 3.6 la prend
+    glyphe par glyphe dans la police suivante de la liste (repli de police), Matplotlib < 3.6
+    n'a pas ce repli et dessine un carré vide — Termes a l'insécable.
+    """
+    import matplotlib.font_manager as fm
+
+    return "\u2009" if hasattr(fm.FontManager, "_find_fonts_by_props") else "\u00a0"
 
 
 def _nombre(v: float, decimales: int = 0) -> str:
     """``-1250`` → ``−1 250`` (espace fine, vrai signe moins) ; ``3.7`` (1 déc.) → ``3,7``."""
-    texte = f"{v:,.{decimales}f}".replace(",", _ESPACE_FINE).replace(".", ",").replace("-", _MOINS)
-    if not texte.strip(_MOINS + "0," + _ESPACE_FINE):  # « −0 », « −0,0 » : pas de signe
+    fine = _espace_fine()
+    texte = f"{v:,.{decimales}f}".replace(",", fine).replace(".", ",").replace("-", _MOINS)
+    if not texte.strip(_MOINS + "0," + fine):  # « −0 », « −0,0 » : pas de signe
         return texte.lstrip(_MOINS)
     return texte
 
@@ -268,7 +299,14 @@ def _axes(cp: Any, fig: Any, scene: _Scene, rect: Sequence[float], projection: s
     el, az = scene.regard()
     ax.view_init(elev=el, azim=az)
     if projection == "persp":
-        ax.set_proj_type("persp", focal_length=1 / np.tan(np.radians(scene.params.champ) / 2))
+        try:
+            ax.set_proj_type("persp", focal_length=1 / np.tan(np.radians(scene.params.champ) / 2))
+        except TypeError:  # Matplotlib < 3.6 : pas de focal_length, champ fixe de 90°
+            import warnings
+
+            warnings.warn(f"Matplotlib < 3.6 : perspective à champ fixe de 90° (champ demandé "
+                          f"{scene.params.champ:g}°)", stacklevel=2)
+            ax.set_proj_type("persp")
     else:
         ax.set_proj_type("ortho")
     return ax
@@ -316,7 +354,7 @@ def _poly_fusee(ax: Any, scene: _Scene, t: float, zorder: float) -> Any:
 def _proxy_fusee(echelle: float) -> Any:
     from matplotlib.patches import Patch
 
-    texte = f"Maquette (agrandie ×\u2009{_nombre(echelle)})" if echelle > 1 else "Maquette"
+    texte = f"Maquette (agrandie ×{_espace_fine()}{_nombre(echelle)})" if echelle > 1 else "Maquette"
     return Patch(facecolor="0.55", edgecolor="0.30", linewidth=0.5, label=texte)
 
 
@@ -387,7 +425,7 @@ def figure_ensemble(
         # installé (interface) et chargerait Qt sans en avoir besoin (cf. gui/_qt.py).
         fig = Figure(figsize=(6.0, 6.0))
         FigureCanvasAgg(fig)
-        fig.set_layout_engine("none")
+        sans_mise_en_page(fig)
         ax = _axes(cp, fig, scene, (0.0, 0.0, 1.0, 1.0), projection)
         trace_sol = _decor(ax, scene)
         (ligne,) = ax.plot(*scene.xyz.T, color="black", linewidth=1.4, zorder=2.0, label="Trajectoire")
@@ -483,7 +521,7 @@ def animation_ensemble(
     with cp.style_context("paper"):
         fig = Figure(figsize=(largeur_px / dpi, hauteur_px / dpi), dpi=dpi)
         FigureCanvasAgg(fig)
-        fig.set_layout_engine("none")
+        sans_mise_en_page(fig)
         ax = _axes(cp, fig, scene, (0.0, 0.07, 0.66, 0.90), "ortho", ecart_titre_bas=44.0)
         cp.fit_box3d(ax, fill=0.80)  # taille imposée : seul le zoom s'ajuste
         _decor(ax, scene)
@@ -515,7 +553,7 @@ def animation_ensemble(
             etiquettes.append((te, point, texte))
         if scene.evenements:
             fig.text(x0, 0.58, "Événements", fontsize=10, color="0.35")
-        fig.text(x0, 0.03, f"Maquette agrandie ×\u2009{_nombre(scene.echelle)}"
+        fig.text(x0, 0.03, f"Maquette agrandie ×{_espace_fine()}{_nombre(scene.echelle)}"
                  if scene.echelle > 1 else "", fontsize=8, color="0.40")
 
         vitesses = trajectoire.vitesse_a(t_vol)

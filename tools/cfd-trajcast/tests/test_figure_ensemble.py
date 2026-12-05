@@ -108,7 +108,9 @@ def test_repere_lu_dans_le_yaml(tmp_path: Path, exemple: Path) -> None:
 
 # -- figure --------------------------------------------------------------------------------
 def test_nombres_a_la_francaise() -> None:
-    assert fe._nombre(-1250) == "−1\u2009250"
+    assert fe._nombre(-1250) == f"−1{fe._espace_fine()}250"
+    # Espace fine si Matplotlib a le repli de police (≥ 3.6), insécable sinon (Termes n'a pas U+2009).
+    assert fe._espace_fine() in ("\u2009", "\u00a0")
     assert fe._nombre(-0.2) == "0" and fe._secondes(0.0) == "0,0\u00a0s"
     assert fe._secondes(40.565) == "40,6\u00a0s"
 
@@ -148,8 +150,15 @@ def test_figure_ecrit_les_trois_formats(tmp_path: Path, traj: Trajectoire, maque
 
 
 def test_figure_poses_explicites_et_erreurs(tmp_path: Path, traj: Trajectoire, maquette: Maquette) -> None:
-    f = fe.figure_ensemble(traj, maquette, None, tmp_path / "a", poses=[3.744, 4.0], formats=("svg",),
-                           projection="persp", legende=False)
+    import contextlib
+
+    import matplotlib.figure
+
+    # Matplotlib < 3.6 n'a pas focal_length : champ fixe de 90°, dit par un avertissement.
+    ancien = not hasattr(matplotlib.figure.Figure, "set_layout_engine")
+    with pytest.warns(UserWarning, match="champ fixe") if ancien else contextlib.nullcontext():
+        f = fe.figure_ensemble(traj, maquette, None, tmp_path / "a", poses=[3.744, 4.0],
+                               formats=("svg",), projection="persp", legende=False)
     assert f.poses == (3.744, 4.0) and f.projection == "persp" and len(f.fichiers) == 1
     with pytest.raises(fe.ErreurFigure, match="formats"):
         fe.figure_ensemble(traj, maquette, None, tmp_path / "b", formats=("jpg",))

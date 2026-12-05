@@ -61,7 +61,7 @@ class Courbes:
         fig.clear()
         self.axes, self.curseurs = [], []
         with cp.style_context("paper"):
-            fig.set_layout_engine("none")
+            fe.sans_mise_en_page(fig)
             if not self.cles:
                 fig.text(0.5, 0.5, "Cocher des grandeurs dans la liste", ha="center", va="center", color="0.5")
                 return
@@ -109,7 +109,7 @@ class PanneauVent:
         vent = etat.vent
         altitude = etat.trajectoire.positions[:, 2]
         with cp.style_context("paper"):
-            figure.set_layout_engine("none")
+            fe.sans_mise_en_page(figure)
             self.hodo = figure.add_axes((0.10, 0.17, 0.38, 0.72))
             self.vz = figure.add_axes((0.62, 0.17, 0.34, 0.72))
             nuage = self.hodo.scatter(vent[:, 0], vent[:, 1], c=altitude, s=4, cmap="viridis", linewidths=0)

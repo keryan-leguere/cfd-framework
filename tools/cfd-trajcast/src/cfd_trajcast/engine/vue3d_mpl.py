@@ -92,7 +92,7 @@ class VueMpl:
         self.options = options or OptionsVue()
         self.t = etat.debut
         with cp.style_context("paper"):
-            figure.set_layout_engine("none")
+            fe.sans_mise_en_page(figure)
             self.ax = fe.axes_ensemble(cp, figure, self.scene, (0.02, 0.02, 0.96, 0.96), "ortho",
                                        ecart_titre_bas=50.0)
             zoom_boite = cp.fit_box3d(self.ax, fill=0.80)

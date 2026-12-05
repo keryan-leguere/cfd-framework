@@ -43,6 +43,7 @@ from cfd_trajcast.engine.figure_ensemble import (
     _cfd_plot,
     _nombre,
     _secondes,
+    sans_mise_en_page,
 )
 from cfd_trajcast.engine.schema_ensemble import _resoudre_poses
 
@@ -268,7 +269,7 @@ def _dessiner(cp: Any, d: DonneesVent, choisis: tuple[float, ...], largeur_cm: f
 
     fig = Figure(figsize=(largeur, hauteur))
     FigureCanvasAgg(fig)
-    fig.set_layout_engine("none")
+    sans_mise_en_page(fig)
     ax_p = fig.add_axes(rect(gauche, marge_haut, utile, h_profil))
     _profil(ax_p, d)
     ax_p.plot(d.t, d.altitude, color="black", linewidth=1.2, zorder=2.0)
@@ -394,7 +395,7 @@ def animation_vent(
     with cp.style_context("paper"):
         fig = Figure(figsize=(largeur_px / dpi, hauteur_px / dpi), dpi=dpi)
         FigureCanvasAgg(fig)
-        fig.set_layout_engine("none")
+        sans_mise_en_page(fig)
         rapport = largeur_px / hauteur_px
         cote = 0.66  # hauteur relative de la rose ; largeur relative = cote / rapport (carrée)
         ax_r = fig.add_axes((0.05, 0.12, cote / rapport, cote), projection="polar")
