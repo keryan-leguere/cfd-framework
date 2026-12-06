@@ -440,11 +440,17 @@ def tracer_polaires(
     cote_a_cote: bool = True,
     formats: Sequence[str] = FORMATS_TABLES,
     n_jobs: int = 1,
+    crochets: Sequence[Any] = (),
 ) -> list[Path]:
     """Les polaires sous ``dossier/<TABLE>/`` ; lève ``FiguresIndisponibles`` sans cfd-plot.
 
     ``superposer`` / ``cote_a_cote`` : les deux regroupements sur l'axe
     ``Polaires.superposer`` (sinon le premier qui varie ; rien pour une table 1D).
+
+    ``crochets`` : d'autres ``on_before_save(fig, ax, context)`` de ``batch_plot``,
+    appelés **après** l'habillage (zones, légende, titres posés), dans l'ordre —
+    ce qu'un appelant ajoute à toutes ces polaires (un faisceau de dispersion).
+    Picklables pour garder ``n_jobs``.
     """
     import matplotlib as mpl
 
@@ -475,6 +481,6 @@ def tracer_polaires(
             fichiers += cp.batch_plot(
                 configuration_dict=configuration, y_axis_dict=y, sweep_dict=balayage, flight_point_dict=points,
                 output_base=racine / _fichier(p.nom), style_profile="paper", formats=tuple(formats),
-                on_before_save=habillage, report=False, verbose=False, n_jobs=n_jobs, fold=fold or None,
+                on_before_save=[habillage, *crochets] if crochets else habillage, report=False, verbose=False, n_jobs=n_jobs, fold=fold or None,
             )
     return [Path(f) for f in fichiers]

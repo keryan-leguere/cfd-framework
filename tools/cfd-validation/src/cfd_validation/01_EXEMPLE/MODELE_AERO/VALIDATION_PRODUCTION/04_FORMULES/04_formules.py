@@ -22,7 +22,13 @@ from pathlib import Path
 ICI = Path(__file__).resolve().parent
 sys.path.insert(0, str(ICI.parent))  # VALIDATION_PRODUCTION/ : tables_modele, formules_modele
 
-from formules_modele import GRAINE, POINTS, declarer_formules, declarer_symetries, points_formules  # noqa: E402
+from formules_modele import (  # noqa: E402
+    GRAINE,
+    POINTS,
+    declarer_formules,
+    declarer_symetries,
+    points_formules,
+)
 from tables_modele import PYTHON, analyseur, charger_modele, metadonnees  # noqa: E402
 
 from cfd_validation import valider_formules  # noqa: E402

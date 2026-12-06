@@ -1,12 +1,12 @@
-# 05 — Test d'intégration
+# 06 — Test d'intégration
 
 Le code construit ici redonne-t-il, cas par cas, les résultats obtenus dans un
 **autre environnement** (autre machine, autre compilateur, ancienne chaîne de
 calcul) ?
 
 ```
-05_INTEGRATION/
-├── 05_integration.py       le test
+06_INTEGRATION/
+├── 06_integration.py       le test
 ├── generer_reference.py    fabrique REFERENCE/ pour l'exemple (démonstration seulement)
 └── REFERENCE/              les CSV de l'autre environnement, un par campagne
     ├── campagne_A_incidence.csv    459 lignes, en-têtes « Alpha (deg) »
@@ -15,9 +15,9 @@ calcul) ?
 ```
 
 ```bash
-python 05_integration.py               # conforme : quelques ULP d'écart, dans la tolérance
-python 05_integration.py --defaut      # Cm décalé de 1e-9 à |DM| = 20° : NON CONFORME, attribué à dm
-python 05_integration.py --reference /ailleurs/CSV
+python 06_integration.py               # conforme : quelques ULP d'écart, dans la tolérance
+python 06_integration.py --defaut      # Cm décalé de 1e-9 à |DM| = 20° : NON CONFORME, attribué à dm
+python 06_integration.py --reference /ailleurs/CSV
 ```
 
 ## Ce que fait le script

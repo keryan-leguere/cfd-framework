@@ -2,12 +2,13 @@
 """Test des dispersions du modèle aéro : les bonnes lois, et le modèle qui y répond.
 
     cd ../../PYTHON && bash construire.sh     # une fois
-    cd ../VALIDATION/06_DISPERSION
-    python 06_dispersion.py                    # 500 tirages des lois du modèle (lois_dispersion.yaml), 4 points de vol
-    python 06_dispersion.py --tirages 2000     # un plus gros lot
-    python 06_dispersion.py --graine 7         # un autre lot
-    python 06_dispersion.py --defaut lois      # ET pris pour un écart-type au tirage : NON CONFORME
-    python 06_dispersion.py --defaut modele    # le code applique F·(B + c) sur CZ : NON CONFORME
+    cd ../VALIDATION/05_DISPERSION
+    python 05_dispersion.py                    # 500 tirages des lois du modèle (lois_dispersion.yaml), 4 points de vol
+    python 05_dispersion.py --tirages 2000     # un plus gros lot
+    python 05_dispersion.py --graine 7         # un autre lot
+    python 05_dispersion.py --polaires 100     # faisceaux de 100 tirages sur les polaires
+    python 05_dispersion.py --defaut lois      # ET pris pour un écart-type au tirage : NON CONFORME
+    python 05_dispersion.py --defaut modele    # le code applique F·(B + c) sur CZ : NON CONFORME
 
 Tout se règle dans ``../dispersion_modele.py`` (lois reprises de la classe,
 sondes, points de vol, taille du lot, tolérances) ; les contrôles sont dans
@@ -63,8 +64,15 @@ def main() -> int:
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
     p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/<scénario>)")
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer les figures")
+    p.add_argument("--polaires", type=int, default=cfg.N_POLAIRES, metavar="N",
+                   help=f"tirages par faisceau des polaires dispersées (défaut {cfg.N_POLAIRES})")
+    p.add_argument("--sans-polaires", action="store_true",
+                   help="ni polaires dispersées ni leurs chiffres (~30 s de moins) ; --sans-figures les omet aussi")
     p.add_argument("--jobs", type=int, default=1, help="processus pour les figures (défaut 1)")
     args = p.parse_args()
+    if args.polaires < 1:
+        print("erreur : --polaires doit valoir au moins 1", file=sys.stderr)
+        return 1
     if args.tirages < 20:
         print("erreur : --tirages doit valoir au moins 20 (en deçà, rien ne se juge)", file=sys.stderr)
         return 1
@@ -87,13 +95,15 @@ def main() -> int:
         conforme = controle_dispersion.executer(
             modele,
             sortie=args.sortie or ICI / "SORTIE" / scenario,
-            identifiant="VAL-DSP-06",
+            identifiant="VAL-DSP-05",
             scenario=scenario,
             metadonnees=metadonnees(modele, scenario),
             n_tirages=args.tirages,
             graine=args.graine,
             figures=not args.sans_figures,
             jobs=args.jobs,
+            polaires=not (args.sans_polaires or args.sans_figures),
+            n_polaires=args.polaires,
             **options,
         )
     except ValueError as erreur:

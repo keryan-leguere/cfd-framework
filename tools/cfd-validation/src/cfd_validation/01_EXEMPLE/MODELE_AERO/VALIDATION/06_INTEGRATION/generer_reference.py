@@ -2,14 +2,14 @@
 """Fabrique les CSV de REFERENCE/ comme s'ils venaient d'un autre environnement.
 
     cd ../../PYTHON && FFLAGS="-O3 -ffast-math -march=native" bash construire.sh aerolib_autre
-    cd ../VALIDATION/05_INTEGRATION
+    cd ../VALIDATION/06_INTEGRATION
     python generer_reference.py --module aerolib_autre
 
 Dans la vraie vie, ce script n'existe pas : les CSV arrivent d'ailleurs (une
 autre machine, un autre compilateur, l'ancienne chaîne de calcul), avec leurs
 propres noms de colonnes. Ici on les fabrique pour l'exemple, avec le même code
 compilé autrement (``-O3 -ffast-math``), et on les écrit avec des en-têtes
-« étrangers » que ``05_integration.py`` doit ramener aux noms du modèle :
+« étrangers » que ``06_integration.py`` doit ramener aux noms du modèle :
 
 - campagne A : outil d'export n° 1, unités entre parenthèses (``Alpha (deg)``) ;
 - campagnes B et C : outil n° 2, en majuscules, unités entre crochets

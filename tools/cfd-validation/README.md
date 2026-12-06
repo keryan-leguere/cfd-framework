@@ -141,7 +141,7 @@ res = valider_formules(
 
 Exemple complet sur un code Fortran encapsulé par f2py :
 `src/cfd_validation/01_EXEMPLE/MODELE_AERO/` (`VALIDATION/01_LECTURE_TABLES/`, `02_BORNES_TABLES/`,
-`03_INTERPOLATION_TABLES/`, `04_FORMULES/`, `05_INTEGRATION/`, tous les tests par `bash VALIDATION/RUN_VALIDATION.sh`).
+`03_INTERPOLATION_TABLES/`, `04_FORMULES/`, `06_INTEGRATION/`, tous les tests par `bash VALIDATION/RUN_VALIDATION.sh`).
 
 ## Documentation
 

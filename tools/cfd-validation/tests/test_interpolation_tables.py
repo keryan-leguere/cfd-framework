@@ -246,6 +246,30 @@ def test_polaires_svg_batch_plot(tmp_path: Path) -> None:
     assert "Code" in (tmp_path / "T/POLAIRE_X/Y_-10/T_vs_x.svg").read_text()  # texte non vectorisé : svg.fonttype
 
 
+
+def test_polaires_crochets_apres_habillage(tmp_path: Path) -> None:
+    """``crochets`` : appelés sur chaque figure, après l'habillage (légende posée), dans l'ordre."""
+    pytest.importorskip("cfd_plot")
+    from cfd_validation.report.figures_polaires import tracer_polaires
+
+    appels: list[tuple[str, str, bool]] = []
+
+    def crochet(nom: str) -> Callable[..., None]:
+        def appeler(fig: Any, ax: Any, context: Any) -> None:
+            del fig
+            appels.append((nom, str(context.flight_point), ax.get_legend() is not None))
+            ax.text(0.5, 0.5, f"crochet {nom}", transform=ax.transAxes)
+
+        return appeler
+
+    px, _ = calculer_polaires([table()], code(), DEFAUTS)
+    fichiers = tracer_polaires([px], tmp_path, superposer=False, cote_a_cote=False, crochets=(crochet("a"), crochet("b")))
+    assert len(fichiers) == px.n_courbes == len(appels) // 2
+    assert [n for n, _, _ in appels] == ["a", "b"] * px.n_courbes  # dans l'ordre, figure après figure
+    assert all(legende for _, _, legende in appels)  # l'habillage est passé avant
+    assert all("crochet b" in f.read_text() for f in fichiers)
+
+
 def test_etiquettes_a_droite_des_courbes() -> None:
     """Une étiquette par courbe du code, dans sa couleur, à droite des axes, en face du bout de sa courbe."""
     pytest.importorskip("cfd_plot")

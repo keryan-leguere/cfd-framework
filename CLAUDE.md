@@ -779,8 +779,8 @@ not part of the Bash framework's runtime:
       justified `1e-14 + 1e-12·|r|` (mirror cell weights 1 − t: ≤ 4.4e-16 measured), points in
       `BORNES` + `DOMAINE_INIT` (init args vary too). Script `VALIDATION/04_FORMULES/04_formules.py`
       (`--points`, `--graine`, `--defaut` = ΔCX_prop added twice with Cm/Cn re-transported → only CX
-      fails, attributed to ipropu V = 1), `VAL-FOR-04`; the integration test became **05**
-      (`05_INTEGRATION/05_integration.py`, `VAL-INT-05`, user request). Proven on two compiled Fortran
+      fails, attributed to ipropu V = 1), `VAL-FOR-04`; the integration test became **06**
+      (`06_INTEGRATION/06_integration.py`, `VAL-INT-06`, user request — first 05, then swapped with dispersion). Proven on two compiled Fortran
       faults (`test_formules_faute_fortran_detectee`): Cn transport sign → Cn formula only (still odd);
       `VG(5) = ABS(DN)` → lateral Cm symmetry only (probes reproduce the wrong read). `recapituler.py`
       reads `controles[]` (`k/n contrôles, N points`). Tests: `tests/test_formules.py` (fake code).
@@ -861,7 +861,7 @@ not part of the Bash framework's runtime:
       FILE.yaml [--sortie CSV]` (user request) runs flight points from YAML (`exemple_pdv.yaml`):
       `fonction`, `sortie` (relative to the YAML), `sondes` (bool, default false — true adds the `valid_tab_*` columns and *requires* the probe COMMON, false never reads it), `commun`, `pdv` = one block or a list, each block
       the cross product of its keys (last fastest), a key = scalar / list / `{de, a, pas}` (bounds
-      included) / `{de, a, n}`; errors name the spot (`pdv[0].alpha`), exit 1; CMake target `pdv`. `VALIDATION_PRODUCTION/` (user request) is the **deliverable copy** of `VALIDATION/` with no fault option (`--defaut`, `cm_faussee`, `consigne_cx_alpha`, `cm_en_palier` absent; `declarer_tables(modele)` only); an unknown option exits **1** (`tables_modele.analyseur`), never 2, so it cannot read as « non conforme »; `recapituler.py` byte-identical and `RUN_VALIDATION.sh` identical outside comments — both asserted, as are identical tables/tolerances from the two declarations; CMake target `validation_production`; kept in sync by hand. `VALIDATION/05_INTEGRATION/` (user request, VAL-INT-05): `REFERENCE/*.csv` stand for results from another environment (here the same Fortran built `-O3 -ffast-math -march=native` by `generer_reference.py`, demo only, under two foreign header conventions `Alpha (deg)` / `ALPHA [deg]`, propulsion ON/OFF; ≤ 1 ULP mostly, 64 ULP on Cm near zero); `05_integration.py` declares **no column list** (user request): `colonnes_modele(modele)` reads them from the f2py module — inputs = `colonnes_entree` (init args, then AERCAL's), outputs = AERCAL's (`cx…cn, ierr`, no probes); init args are **mandatory** in the reference (user request: never a class `DEFAUTS`; missing column or empty input cell → exit 1 naming file and column), so the module is loaded before reading. Holds the helper `normaliser_colonnes(df, attendus)` (`nom_type`: strip unit in ()/[], lower, `_`, then `ALIAS`; unknown/duplicate columns refused) and its own `lire_reference` (glob `*.csv`, `cfd_validation.lire_table`, `campagne` column, `attrs["fichiers"]` = SHA-256) — the package's `lire_dossier` was removed (user request; `lire_table`, `ErreurLecture` still exported), replays the inputs through `calcul_aero_elementaire` and calls `valider_integration` with `campagne` as an input (failures attributable to a file), rtol 1e-12/atol 1e-14 justified, `ierr` exact; `--defaut` shifts Cm by 1e-9 at |DM| = 20 → attributed to dm (V = 1). Production copy has the CSVs byte-identical, no generator. `recapituler.py` now reads integration `resume.json` (`k/n sorties, N lignes`, %). Package changes made for it: integration report gives each distinct justification once as a numbered note; per-input figures (04/05/06) drop inputs with a single level; integration figure titles bold (`axes.titleweight`/`figure.titleweight`), subtitles grey, legends capitalised; long category tick labels rotated. `VALIDATION/` holds **one directory per
+      included) / `{de, a, n}`; errors name the spot (`pdv[0].alpha`), exit 1; CMake target `pdv`. `VALIDATION_PRODUCTION/` (user request) is the **deliverable copy** of `VALIDATION/` with no fault option (`--defaut`, `cm_faussee`, `consigne_cx_alpha`, `cm_en_palier` absent; `declarer_tables(modele)` only); an unknown option exits **1** (`tables_modele.analyseur`), never 2, so it cannot read as « non conforme »; `recapituler.py` byte-identical and `RUN_VALIDATION.sh` identical outside comments — both asserted, as are identical tables/tolerances from the two declarations; CMake target `validation_production`; kept in sync by hand. `VALIDATION/06_INTEGRATION/` (user request, VAL-INT-06): `REFERENCE/*.csv` stand for results from another environment (here the same Fortran built `-O3 -ffast-math -march=native` by `generer_reference.py`, demo only, under two foreign header conventions `Alpha (deg)` / `ALPHA [deg]`, propulsion ON/OFF; ≤ 1 ULP mostly, 64 ULP on Cm near zero); `06_integration.py` declares **no column list** (user request): `colonnes_modele(modele)` reads them from the f2py module — inputs = `colonnes_entree` (init args, then AERCAL's), outputs = AERCAL's (`cx…cn, ierr`, no probes); init args are **mandatory** in the reference (user request: never a class `DEFAUTS`; missing column or empty input cell → exit 1 naming file and column), so the module is loaded before reading. Holds the helper `normaliser_colonnes(df, attendus)` (`nom_type`: strip unit in ()/[], lower, `_`, then `ALIAS`; unknown/duplicate columns refused) and its own `lire_reference` (glob `*.csv`, `cfd_validation.lire_table`, `campagne` column, `attrs["fichiers"]` = SHA-256) — the package's `lire_dossier` was removed (user request; `lire_table`, `ErreurLecture` still exported), replays the inputs through `calcul_aero_elementaire` and calls `valider_integration` with `campagne` as an input (failures attributable to a file), rtol 1e-12/atol 1e-14 justified, `ierr` exact; `--defaut` shifts Cm by 1e-9 at |DM| = 20 → attributed to dm (V = 1). Production copy has the CSVs byte-identical, no generator. `recapituler.py` now reads integration `resume.json` (`k/n sorties, N lignes`, %). Package changes made for it: integration report gives each distinct justification once as a numbered note; per-input figures (04/05/06) drop inputs with a single level; integration figure titles bold (`axes.titleweight`/`figure.titleweight`), subtitles grey, legends capitalised; long category tick labels rotated. `VALIDATION/` holds **one directory per
       test** (user request) + `RUN_VALIDATION.sh` (explicit `TESTS=(dir|script|options)` list, `--combinaisons` on 01–03; script
       contract: accepts `--sortie DIR`, writes `resume.json`, exits 0/2; extra options forwarded; each test runs
       **in its own directory** (user request: `cd <TEST>`), pieces in `<TEST>/SORTIE/RUN_VALIDATION/` + `.txt`,
@@ -904,10 +904,10 @@ not part of the Bash framework's runtime:
       **`vers_cfd_dispersion(sortie)`** (user decision: conversion on demand, no duplicated
       columns) renames `bcx…` to `<COEFF>_Biais/_FE` (+ `<COEFF>`/`<COEFF>_nominal` from the
       probes) — what `valider_lot` and the `*_par_pdv` figures read; laws come from `lois()`.
-      `colonnes_du_tirage(tirage)` is what test 06 uses to build its own lot (`--defaut lois` draws
+      `colonnes_du_tirage(tirage)` is what test 05 uses to build its own lot (`--defaut lois` draws
       from other laws). A code without `/PRBDSP/` only warns (examples and YAML, `sondes: true`
       included — it now reads the probe COMMONs present, error only if none; tested on a real
-      build without it; only test 06 requires it). YAML key `tirage: neutre | {n, graine, methode}`
+      build without it; only test 05 requires it). YAML key `tirage: neutre | {n, graine, methode}`
       (explicit `{CX: {Biais, FE}}` removed — write `bcx…` in `commun`). Example dicts are
       hand-aligned in columns (user request), and `OUTILS/squelettes.aligner` aligns everything
       generated. OUTILS: `generer_classe` writes `FICHIER_DEFAUTS` (+ `FICHIER_LOIS` when the
@@ -918,7 +918,7 @@ not part of the Bash framework's runtime:
       shipped YAMLs are generated, drift-tested. `exemple_dispersion.py`
       = batch_plot on the neutral polar + `hook_dispersion_tableau(lot, serie=<curve LABEL>)` — the
       hook finds the curve by label; the config key silently leaves the figure undecorated.
-      **Test 06** `VALIDATION/06_DISPERSION/` (`VAL-DSP-06`, needs cfd-dispersion): config
+      **Test 05** `VALIDATION/05_DISPERSION/` (`VAL-DSP-05`, needs cfd-dispersion): config
       `dispersion_modele.py` (laws/convention/mapping read from the model's YAML, probes, 4 flight points chosen so every
       coefficient is read, non-zero and varying; refused otherwise), engine `controle_dispersion.py`
       (both byte-identical in production): C1 drawn laws (`valider_lot`, Šidák), C2 laws **applied**
@@ -928,9 +928,25 @@ not part of the Bash framework's runtime:
       changes nothing + table read independent of the draw. `--defaut lois` (ET doubled) → C1 C2 C5;
       `--defaut modele` (CZ = F·(B + c)) → C2 C3 C4; Fortran faults (FCY↔FCL wiring → C2–C5;
       dispersion before the table probe → C2 C3 C4 C6) tested. Figures ~60 s single-process
-      (`--jobs`). Test 04 now reconstructs from `valid_dsp_*`, draws AERDSP args in `DOMAINE_INIT`,
+      (`--jobs`). **Dispersed polars** (user request, no verdict): `polaires_dispersion.py`
+      (byte-identical in production) redraws test 03's polars (`tables_modele.POLAIRES`) of every
+      dispersed table (`sonde` swapped to `valid_dsp_*`; DCZR/DCXB are not dispersed) with the fan
+      of the lot's first `N_POLAIRES` = 50 draws (`--polaires N`, `--sans-polaires`; `--sans-figures`
+      skips them too): one `calculer_polaires` call whose evaluator stacks neutral + n draws (draw
+      outer loop, neutral rows returned as the "code"), then `tracer_polaires(…, crochets=(Faisceau,))`
+      — the package's `tracer_polaires` gained `crochets=` (extra `on_before_save` hooks run after the
+      habillage, in order; test `test_polaires_crochets_apres_habillage`). `Faisceau` (frozen, picklable)
+      wraps cfd-dispersion's `hook_dispersion_tableau(lois=…)` (min–max band + ±1/2/3σ from the law at
+      the neutral value); side-by-side panels get a precomputed common `ylim` *before* the hook since
+      batch_plot syncs limits before hooks; σ labels placed where the band is widest and inside the
+      table bounds (`fractions_sigma`); factor-only law on a zero nominal says so instead of stacking
+      labels; draws outside the law's exact support drawn red (none can be — `--defaut lois` shows 29
+      on CX(α)); legend below the axes, law spelt out as its title, in an empty cell of a sheet or
+      under the bottom row (deferred to the last panel's call, since the next panel's habillage drops
+      legends). Report table + `RESULTATS/polaires_faisceaux.csv` (hors support, |z| max, ±1/2σ
+      shares vs the law's), `resume.json` `polaires`. Test 04 now reconstructs from `valid_dsp_*`, draws AERDSP args in `DOMAINE_INIT`,
       +8 AERDSP formulas (26 controls); symmetries pin the biases that break them (`bcn` lateral,
-      `bcz`/`bcm` longitudinal — a bias is an asymmetry). Test 05 REFERENCE CSVs regenerated with
+      `bcz`/`bcm` longitudinal — a bias is an asymmetry). Test 06 REFERENCE CSVs regenerated with
       the 12 neutral columns (outputs unchanged, checked).
 - **`tools/cfd-doe/`** — CFD design of experiments. Phase 1 (done): reduce the input domain
   (`alpha, beta, DL, DM, DN`, degrees) to the **sub-domains actually worth computing**, from the

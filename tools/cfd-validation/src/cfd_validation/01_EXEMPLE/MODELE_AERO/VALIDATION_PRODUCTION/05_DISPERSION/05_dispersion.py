@@ -2,10 +2,11 @@
 """Test des dispersions du modèle aéro (production) : les bonnes lois, et le modèle qui y répond.
 
     cd ../../PYTHON && bash construire.sh     # une fois
-    cd ../VALIDATION_PRODUCTION/06_DISPERSION
-    python 06_dispersion.py                    # 500 tirages des lois du modèle (lois_dispersion.yaml), 4 points de vol
-    python 06_dispersion.py --tirages 2000     # un plus gros lot
-    python 06_dispersion.py --graine 7         # un autre lot
+    cd ../VALIDATION_PRODUCTION/05_DISPERSION
+    python 05_dispersion.py                    # 500 tirages des lois du modèle (lois_dispersion.yaml), 4 points de vol
+    python 05_dispersion.py --tirages 2000     # un plus gros lot
+    python 05_dispersion.py --graine 7         # un autre lot
+    python 05_dispersion.py --polaires 100     # faisceaux de 100 tirages sur les polaires
 
 Tout se règle dans ``../dispersion_modele.py`` ; les six contrôles sont dans
 ``../controle_dispersion.py``. Le code est toujours appelé tel quel : aucune
@@ -35,8 +36,15 @@ def main() -> int:
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
     p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/nominal)")
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer les figures")
+    p.add_argument("--polaires", type=int, default=cfg.N_POLAIRES, metavar="N",
+                   help=f"tirages par faisceau des polaires dispersées (défaut {cfg.N_POLAIRES})")
+    p.add_argument("--sans-polaires", action="store_true",
+                   help="ni polaires dispersées ni leurs chiffres (~30 s de moins) ; --sans-figures les omet aussi")
     p.add_argument("--jobs", type=int, default=1, help="processus pour les figures (défaut 1)")
     args = p.parse_args()
+    if args.polaires < 1:
+        print("erreur : --polaires doit valoir au moins 1", file=sys.stderr)
+        return 1
     if args.tirages < 20:
         print("erreur : --tirages doit valoir au moins 20 (en deçà, rien ne se juge)", file=sys.stderr)
         return 1
@@ -54,13 +62,15 @@ def main() -> int:
         conforme = controle_dispersion.executer(
             modele,
             sortie=args.sortie or ICI / "SORTIE" / scenario,
-            identifiant="VAL-DSP-06",
+            identifiant="VAL-DSP-05",
             scenario=scenario,
             metadonnees=metadonnees(modele, scenario),
             n_tirages=args.tirages,
             graine=args.graine,
             figures=not args.sans_figures,
             jobs=args.jobs,
+            polaires=not (args.sans_polaires or args.sans_figures),
+            n_polaires=args.polaires,
         )
     except ValueError as erreur:
         print(f"erreur : {erreur}", file=sys.stderr)

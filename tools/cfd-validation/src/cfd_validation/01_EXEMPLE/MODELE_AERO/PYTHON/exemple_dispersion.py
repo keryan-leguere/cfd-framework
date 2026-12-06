@@ -179,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"4. valider_lot sur vers_cfd_dispersion : {int(verdicts['valide'].sum())}/{len(verdicts)} "
           "composantes conformes à lois_dispersion.yaml")
     print("   (risque global 5 %, Šidák : sur un petit lot, un rejet isolé peut être un faux positif —\n"
-          "    la validation des dispersions, c'est le test 06 : VALIDATION/06_DISPERSION)")
+          "    la validation des dispersions, c'est le test 05 : VALIDATION/05_DISPERSION)")
 
     # 5. batch_plot : la référence fait les courbes, le hook ajoute la dispersion
     dicts = dictionnaires(reference)

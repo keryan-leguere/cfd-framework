@@ -1,12 +1,12 @@
-# 05 — Intégration (VAL-INT-05)
+# 06 — Intégration (VAL-INT-06)
 
 **La question.** Le code construit ici redonne-t-il, cas par cas, les
 résultats obtenus dans un **autre environnement** : une autre machine, un autre
 compilateur, l'ancienne chaîne de calcul ?
 
 ```
-05_INTEGRATION/
-├── 05_integration.py
+06_INTEGRATION/
+├── 06_integration.py
 └── REFERENCE/                      les CSV de l'autre environnement, un par campagne
     ├── campagne_A_incidence.csv    459 lignes, en-têtes « Alpha (deg) »
     ├── campagne_B_propulsion.csv   152 lignes, en-têtes « ALPHA [deg] », PROPULSION ON/OFF
@@ -14,8 +14,8 @@ compilateur, l'ancienne chaîne de calcul ?
 ```
 
 ```bash
-python 05_integration.py                    # REFERENCE/*.csv contre le module construit ici
-python 05_integration.py --reference DIR    # d'autres CSV
+python 06_integration.py                    # REFERENCE/*.csv contre le module construit ici
+python 06_integration.py --reference DIR    # d'autres CSV
 ```
 
 ## Ce que fait le script

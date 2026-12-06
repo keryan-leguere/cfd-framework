@@ -1,4 +1,4 @@
-# 06 — Dispersions (VAL-DSP-06)
+# 05 — Dispersions (VAL-DSP-05)
 
 **La question.** Les biais et facteurs d'échelle tirés suivent-ils les lois du
 modèle, et le code les applique-t-il comme prévu ?
@@ -17,11 +17,13 @@ La valeur est sondée **avant** dispersion (`valid_tab_*`, COMMON `/PROBE/`) et
 **après** (`valid_dsp_*`, COMMON `/PRBDSP/`).
 
 ```bash
-python 06_dispersion.py                   # 500 tirages × 4 points de vol = 2 000 appels
-python 06_dispersion.py --tirages 2000    # un plus gros lot
-python 06_dispersion.py --graine 7        # un autre lot
-python 06_dispersion.py --jobs 4          # figures sur 4 processus
-python 06_dispersion.py --sans-figures    # quelques secondes
+python 05_dispersion.py                   # 500 tirages × 4 points de vol = 2 000 appels
+python 05_dispersion.py --tirages 2000    # un plus gros lot
+python 05_dispersion.py --graine 7        # un autre lot
+python 05_dispersion.py --jobs 4          # figures sur 4 processus
+python 05_dispersion.py --polaires 100    # faisceaux de 100 tirages sur les polaires
+python 05_dispersion.py --sans-polaires   # ni polaires ni leurs chiffres (~30 s de moins)
+python 05_dispersion.py --sans-figures    # quelques secondes, sans les polaires
 ```
 
 Il faut cfd-dispersion (`pip install -e tools/cfd-dispersion`) et, pour les
@@ -50,6 +52,7 @@ On déclare :
 |---|---|
 | `SONDES` | coefficient → (sonde de la table, sonde après dispersion), lues après le calcul |
 | `POINTS_DE_VOL` | où appeler ; chaque coefficient doit y être lu, non nul, et changer d'un point à l'autre |
+| `N_POLAIRES` | tirages par faisceau des polaires dispersées (50, `--polaires`) |
 | `N_TIRAGES`, `GRAINE`, `METHODE` | le lot : 500 tirages Monte-Carlo, graine 2026 |
 | `ALPHA` | risque global des contrôles statistiques (0,05), corrigé par Šidák |
 | `REPONSE` | tolérance du contrôle C4 : au bit près, justifiée |
@@ -65,6 +68,36 @@ une fois sur vingt. Le lot livré, à graine fixe, est conforme. Un rejet avec
 une autre graine se confirme sur un plus gros lot (`--tirages 2000`) avant
 d'être tenu pour un défaut.
 
+## Polaires dispersées (qualitatif, sans verdict)
+
+Les six contrôles jugent la dispersion en quatre points de vol. Les polaires
+la montrent **sur tout le domaine des tables** : ce sont celles du test 03
+(`tables_modele.POLAIRES`, mêmes abscisses, mêmes conditions, mêmes zones hors
+bornes), pour chaque table dispersée, avec par-dessus :
+
+- le **faisceau** des `N_POLAIRES` premiers tirages du lot (50 par défaut,
+  `--polaires N`), une courbe du code par tirage ;
+- la **loi** à chaque abscisse, calculée sur la valeur du tirage neutre :
+  l'enveloppe min – max de `B + F·c` (fond teinté, l'étendue à ±kσ pour une
+  gaussienne non tronquée) et les courbes ±1σ, ±2σ, ±3σ étiquetées sur la
+  courbe, placées là où la bande est la plus large ;
+- la loi en toutes lettres en tête de légende (`CX' = B + F·CX — B : …`) ;
+- en **rouge**, les tirages qui sortent du support de la loi. Aucun ne le peut :
+  une seule courbe rouge est une faute (avec `--defaut lois`, ET doublé, la polaire CX(α)
+  en compte 29, toutes conditions ; l'option n'existe qu'en démonstration).
+
+Ce qu'on y lit : le faisceau remplit la bande sans la déborder, il se resserre
+là où un facteur seul agit sur une valeur faible (CY à β = 0, ΔCm à δm = 0, où
+la figure le dit plutôt que d'empiler les étiquettes), et rien ne change à la
+traversée d'une borne de table. DCZR et DCXB ne sont pas dispersées et n'ont pas
+de polaire. Ces figures ne portent pas de verdict.
+
+Le rapport ajoute un tableau par polaire (`RESULTATS/polaires_faisceaux.csv`) :
+valeurs hors support (attendu : 0), |z| max et part des valeurs à ±1σ et ±2σ,
+contre la part que la loi donne aux mêmes points. Les points d'une même courbe
+partagent leur tirage, donc l'effectif réel est le nombre de tirages : quelques
+points d'écart ne signifient rien.
+
 ## Pièces (`SORTIE/<scénario>/`)
 
 - `dispersion.log` : le rapport complet, puis le SHA-256 des autres pièces ;
@@ -74,10 +107,12 @@ d'être tenu pour un défaut.
   - `appels.csv` : chaque appel, avec les sondes avant et après ;
   - `identifies.csv` : les (B, F) identifiés ;
   - `C1_…` à `C6_….csv` : le détail de chaque contrôle ;
+  - `polaires_faisceaux.csv` : une ligne par polaire dispersée (indicatif) ;
 - `FIGURES/` :
   - `01_lois.svg` : chaque composante, tirée (C1) et appliquée (C2) ;
   - `02_loi_delivree.svg` : chaque coefficient à chaque point de vol (C5) ;
   - `HISTOGRAMMES/` : biais, facteur et valeur obtenue sur tout le lot, chacun contre sa loi ;
-  - `TIRAGES/` : deux tirages détaillés.
+  - `TIRAGES/` : deux tirages détaillés ;
+  - `POLAIRES/` : les polaires du test 03 avec faisceau et loi.
 
 Code de retour : 0 conforme, 2 non conforme, 1 erreur.

@@ -17,18 +17,18 @@ déclarent les fichiers de ce dossier.
 | `02_BORNES_TABLES/` | VAL-TAB-02 | Au-delà des bornes, sature-t-il ou extrapole-t-il comme le veut chaque axe ? |
 | `03_INTERPOLATION_TABLES/` | VAL-TAB-03 | Entre les nœuds, rend-il l'interpolation multilinéaire de la table ? Il trace aussi les polaires. |
 | `04_FORMULES/` | VAL-FOR-04 | Calcule-t-il ses formules (dispersion, reconstruction, transport des moments) et respecte-t-il ses symétries ? |
-| `05_INTEGRATION/` | VAL-INT-05 | Redonne-t-il, cas par cas, les résultats obtenus dans un autre environnement (`REFERENCE/*.csv`) ? |
-| `06_DISPERSION/` | VAL-DSP-06 | Les biais et facteurs tirés suivent-ils les lois du modèle, et le code les applique-t-il comme prévu ? |
+| `05_DISPERSION/` | VAL-DSP-05 | Les biais et facteurs tirés suivent-ils les lois du modèle, et le code les applique-t-il comme prévu ? |
+| `06_INTEGRATION/` | VAL-INT-06 | Redonne-t-il, cas par cas, les résultats obtenus dans un autre environnement (`REFERENCE/*.csv`) ? |
 
 Les tests 01 à 03 lisent ce que le code a réellement lu grâce aux **sondes** :
 une copie de chaque valeur lue dans une table (COMMON `/PROBE/`) et de chaque
 valeur dispersée (COMMON `/PRBDSP/`). Le test 04 juge ce que le code fait de
-ces valeurs. Le test 05 juge le résultat final, tel qu'un utilisateur le voit.
+ces valeurs. Le test 06 juge le résultat final, tel qu'un utilisateur le voit.
 
 ## Prérequis
 
 - Python ≥ 3.9 avec `cfd-validation` installé (`pip install -e tools/cfd-validation`).
-- Pour le test 06, `cfd-dispersion` ; pour les figures, `cfd-plot`.
+- Pour le test 05, `cfd-dispersion` ; pour les figures, `cfd-plot`.
 - Un compilateur Fortran (gfortran) et `numpy.f2py`, pour construire le module, une fois :
 
   ```bash
@@ -67,8 +67,8 @@ Test                     Verdict       Détail                   Conformes
 02_BORNES_TABLES         CONFORME      10/10 tables, 40139 appels    100 %
 03_INTERPOLATION_TABLES  CONFORME      10/10 tables, 420183 appels   100 %
 04_FORMULES              CONFORME      26/26 contrôles, 2000 points    100 %
-05_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes     100 %
-06_DISPERSION            CONFORME      6/6 contrôles, 2000 points    100 %
+05_DISPERSION            CONFORME      6/6 contrôles, 2000 points    100 %
+06_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes     100 %
 ------------------------------------------------------------------------------
 6/6 tests conformes — TOUT EST À 100 %
 ==============================================================================
@@ -110,8 +110,8 @@ vérifient est déclaré une fois, dans quatre fichiers :
 |---|---|
 | `tables_modele.py` | Les tables (10 tables, une déclaration chacune). Pour chacune : valeurs et grilles **lues dans le COMMON** du code, sonde, passage des colonnes aux entrées du modèle, consigne hors bornes par axe, conditions de lecture, tolérance et sa justification. S'y ajoutent les polaires à tracer et les libellés des figures. |
 | `formules_modele.py` | Les formules et les symétries que le code doit respecter (test 04). |
-| `dispersion_modele.py` | Les sondes, les points de vol et la taille du lot du test 06. Les lois n'y sont pas recopiées : elles viennent de `../PYTHON/lois_dispersion.yaml`. |
-| `05_INTEGRATION/REFERENCE/` | Les résultats de l'autre environnement, un CSV par campagne. |
+| `dispersion_modele.py` | Les sondes, les points de vol, la taille du lot et du faisceau des polaires du test 05. Les lois n'y sont pas recopiées : elles viennent de `../PYTHON/lois_dispersion.yaml`. |
+| `06_INTEGRATION/REFERENCE/` | Les résultats de l'autre environnement, un CSV par campagne. |
 
 Les **valeurs par défaut** des arguments ne s'écrivent pas ici. Elles servent
 d'entrée quand une table ne pilote pas un argument, et viennent du modèle :
@@ -153,8 +153,8 @@ déclaration :
 2. `formules_modele.py` : une `Formule` par relation de la spécification, une
    `Symetrie` par symétrie.
 3. `dispersion_modele.py` : `SONDES` et `POINTS_DE_VOL`.
-4. `05_INTEGRATION/REFERENCE/` : les CSV de l'autre environnement. Les alias
-   d'en-têtes (`ALIAS`) et les tolérances sont dans `05_integration.py`.
+4. `06_INTEGRATION/REFERENCE/` : les CSV de l'autre environnement. Les alias
+   d'en-têtes (`ALIAS`) et les tolérances sont dans `06_integration.py`.
 
 Les mécanismes sont décrits dans `cfd-validation/00_DOC/` : `03_LECTURE_TABLES.md`,
 `04_BORNES_TABLES.md`, `05_INTERPOLATION_TABLES.md`, `06_FORMULES.md`.
@@ -168,7 +168,7 @@ est la copie de livraison. Toute modification de l'un se reporte dans l'autre.
 Les tests de `cfd-validation` vérifient que :
 
 - les deux `tables_modele.py` déclarent les mêmes tables ;
-- `formules_modele.py`, `dispersion_modele.py`, `controle_dispersion.py`,
+- `formules_modele.py`, `dispersion_modele.py`, `controle_dispersion.py`, `polaires_dispersion.py`,
   `recapituler.py` et les CSV de `REFERENCE/` sont identiques octet pour octet ;
 - les deux `RUN_VALIDATION.sh` ne diffèrent que par leurs commentaires ;
 - aucun script d'ici n'accepte `--defaut`.

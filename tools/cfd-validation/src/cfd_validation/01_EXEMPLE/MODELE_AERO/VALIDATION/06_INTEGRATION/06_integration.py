@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""Test d'intégration du modèle aéro (production) : ce code redonne-t-il les résultats obtenus dans un autre environnement ?
+"""Test d'intégration du modèle aéro : ce code redonne-t-il les résultats obtenus dans un autre environnement ?
 
     cd ../../PYTHON && bash construire.sh     # une fois
-    cd ../VALIDATION_PRODUCTION/05_INTEGRATION
-    python 05_integration.py                   # REFERENCE/*.csv contre le module construit ici
-    python 05_integration.py --reference DIR   # d'autres CSV de référence
-
-Le code est toujours appelé tel quel : aucune option ne modifie ses sorties.
-Voir ``README.md``.
+    cd ../VALIDATION/06_INTEGRATION
+    python 06_integration.py                   # REFERENCE/*.csv contre le module construit ici
+    python 06_integration.py --defaut          # régression simulée sur Cm à |DM| = 20° : NON CONFORME
 
 ``REFERENCE/`` contient les CSV obtenus ailleurs (autre machine, autre
 compilateur, ancienne chaîne de calcul), un fichier par campagne, avec les
@@ -27,15 +24,16 @@ en-têtes de l'outil qui les a écrits. Le script :
    lignes appariées sur leurs entrées, campagne comprise — un échec se
    rattache donc aussi à son fichier.
 
-Les CSV livrés viennent du même Fortran compilé en ``-O3 -ffast-math
--march=native`` : au plus 2 ULP d'écart, que la tolérance déclarée (et
-justifiée) absorbe.
+Les CSV de l'exemple sont fabriqués par ``generer_reference.py``, avec le
+même Fortran compilé en ``-O3 -ffast-math`` : quelques ULP d'écart, que la
+tolérance déclarée (et justifiée) absorbe.
 
-Code de retour : 0 conforme, 2 non conforme, 1 erreur (lecture, module absent, option inconnue).
+Code de retour : 0 conforme, 2 non conforme, 1 erreur.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import re
 import sys
@@ -45,9 +43,9 @@ from pathlib import Path
 import pandas as pd
 
 ICI = Path(__file__).resolve().parent
-sys.path.insert(0, str(ICI.parent))  # VALIDATION_PRODUCTION/ : tables_modele
+sys.path.insert(0, str(ICI.parent))  # VALIDATION/ : tables_modele
 
-from tables_modele import PYTHON, ModeleAero, analyseur, charger_modele, metadonnees  # noqa: E402
+from tables_modele import PYTHON, ModeleAero, charger_modele, metadonnees  # noqa: E402
 
 from cfd_validation import ErreurLecture, lire_table, valider_integration  # noqa: E402
 
@@ -142,22 +140,29 @@ FORMATS = ("svg",)
 TOLERANCES = {"ierr": {"rtol": 0.0, "atol": 0.0, "justification": "code de retour : identique ou rien"}}
 
 
-def rejouer(modele: ModeleAero) -> Callable[[pd.DataFrame], pd.DataFrame]:
-    """L'évaluateur : les entrées de la référence → les sorties du code d'ici, telles quelles."""
+def rejouer(modele: ModeleAero, *, defaut: bool = False) -> Callable[[pd.DataFrame], pd.DataFrame]:
+    """L'évaluateur : les entrées de la référence → les sorties du code d'ici.
+
+    ``defaut`` (démonstration) : Cm décalé de 1e-9 aux braquages |DM| = 20°,
+    comme le ferait une régression localisée dans la table des gouvernes.
+    """
     def evaluer(reference: pd.DataFrame) -> pd.DataFrame:
         entrees, sorties = colonnes_modele(modele)
         sortie = modele.calcul_aero_elementaire(reference[entrees])
+        if defaut:
+            sortie.loc[sortie["dm"].abs() >= 20.0, "cm"] += 1e-9
         return pd.concat([reference[[CAMPAGNE]], sortie[[*entrees, *sorties]]], axis=1)
 
     return evaluer
 
 
 def main() -> int:
-    p = analyseur(__doc__.splitlines()[0])
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--reference", type=Path, default=ICI / "REFERENCE", help="dossier des CSV de référence")
+    p.add_argument("--defaut", action="store_true", help="régression simulée sur Cm à |DM| = 20° (NON CONFORME)")
     p.add_argument("--module", default="aerolib", help="module f2py à tester (défaut aerolib)")
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
-    p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/nominal)")
+    p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/<scénario>)")
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer les figures")
     args = p.parse_args()
 
@@ -170,14 +175,14 @@ def main() -> int:
     except ErreurLecture as erreur:
         print(f"erreur : {erreur}", file=sys.stderr)
         return 1
-    scenario = "nominal"
-    test = rejouer(modele)(reference)
+    scenario = "defaut" if args.defaut else "nominal"
+    test = rejouer(modele, defaut=args.defaut)(reference)
     fichiers = {f"référence {nom}": f"sha256 {sha[:16]}…" for nom, sha in reference.attrs["fichiers"].items()}
     res = valider_integration(
         reference, test,
         entrees=[CAMPAGNE, *entrees], sorties=sorties,
         rtol=RTOL, atol=ATOL, justification=JUSTIFICATION, tolerances=TOLERANCES,
-        identifiant="VAL-INT-05",
+        identifiant="VAL-INT-06",
         description="Le modèle construit ici redonne, cas par cas, les résultats obtenus dans un autre environnement.",
         metadonnees={**metadonnees(modele, scenario), **fichiers},
         sortie=args.sortie or ICI / "SORTIE" / scenario,

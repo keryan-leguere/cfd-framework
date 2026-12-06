@@ -33,8 +33,8 @@ TESTS=(
     "02_BORNES_TABLES|02_bornes_tables.py|--combinaisons"
     "03_INTERPOLATION_TABLES|03_interpolation_tables.py|--combinaisons --jobs 4"
     "04_FORMULES|04_formules.py|"
-    "05_INTEGRATION|05_integration.py|"
-    "06_DISPERSION|06_dispersion.py|--jobs 4"
+    "05_DISPERSION|05_dispersion.py|--jobs 4"
+    "06_INTEGRATION|06_integration.py|"
 )
 
 rm -rf "$SORTIE"

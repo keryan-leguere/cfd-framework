@@ -35,13 +35,15 @@ MODELE_AERO/
 │   ├── tables_modele.py     les tables du modèle, leurs polaires, déclarées une fois pour tous les tests
 │   ├── formules_modele.py   les formules du code (dispersion, reconstruction, transport) et ses symétries
 │   ├── dispersion_modele.py les dispersions à valider (lois reprises de la classe, sondes, points de vol)
-│   ├── controle_dispersion.py  les six contrôles du test 06
+│   ├── controle_dispersion.py  les six contrôles du test 05
+│   ├── polaires_dispersion.py  test 05 : les polaires du test 03 avec le faisceau des tirages et la loi
 │   ├── 01_LECTURE_TABLES/   chaque nœud de chaque table, relu par le code
 │   ├── 02_BORNES_TABLES/    au-delà des bornes : sature ou extrapole comme demandé ?
 │   ├── 03_INTERPOLATION_TABLES/  entre les nœuds : interpolation multilinéaire ? + polaires
 │   ├── 04_FORMULES/         le code calcule-t-il ses formules, respecte-t-il ses symétries ?
-│   ├── 05_INTEGRATION/      CSV d'un autre environnement (REFERENCE/), rejoués et comparés
-│   └── 06_DISPERSION/       lois tirées et appliquées, réponse au tirage au bit près, loi délivrée
+│   ├── 05_DISPERSION/       lois tirées et appliquées, réponse au tirage au bit près, loi délivrée ;
+│   │                        polaires dispersées (faisceau contre la loi, sans verdict)
+│   └── 06_INTEGRATION/      CSV d'un autre environnement (REFERENCE/), rejoués et comparés
 ├── VALIDATION_PRODUCTION/ les mêmes tests sans option pour les fausser (--defaut) : à livrer
 ├── OUTILS/
 │   ├── generer_tables.py    régénère SOURCES/aero_tables.f

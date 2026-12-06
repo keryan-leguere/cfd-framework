@@ -130,7 +130,7 @@ Pistes, de la plus sûre à la plus risquée :
    ne reçoit pas l'option) ; à réessayer sur un code où les sous-programmes
    chauds sont dans des fichiers différents.
 5. **`-ffast-math` / `-Ofast`** : réordonne les calculs, donc plus de
-   bit-à-bit garanti (la référence de `05_INTEGRATION` en est l'exemple : jusqu'à
+   bit-à-bit garanti (la référence de `06_INTEGRATION` en est l'exemple : jusqu'à
    64 ULP sur Cm). Avec gfortran < 13, il lie en plus `crtfastmath.o`, qui passe
    **tout le processus Python** en flush-to-zero : numpy et le reste en sont
    affectés. À réserver à une compilation sous un autre nom, comparée à la
@@ -378,7 +378,7 @@ message : `n_tirage` non entier ou < 1, `n_tirage` **et** des colonnes `bcx …`
 ou `tirage` déjà présentes, `n_tirage` sur un modèle sans lois.
 
 Le COMMON `/PRBDSP/` est une sonde comme une autre : un code qui ne l'a pas
-calcule, exemples et YAML compris, avec un avertissement (seul le test 06 de
+calcule, exemples et YAML compris, avec un avertissement (seul le test 05 de
 la validation l'exige).
 
 En YAML, la clé `tirage` (voir `exemple_pdv_disperse.yaml`) :
@@ -399,7 +399,7 @@ courbe nominale, pas la clé du `configuration_dict` — sinon le hook ne trouve
 pas la courbe et laisse la figure nue, sans erreur.
 
 La validation des dispersions (lois tirées, lois appliquées, réponse au bit
-près, loi délivrée) est le test 06, `../VALIDATION/06_DISPERSION/`.
+près, loi délivrée) est le test 05, `../VALIDATION/05_DISPERSION/`.
 
 ## 5. Pour un autre code
 

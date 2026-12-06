@@ -10,13 +10,14 @@ VALIDATION/
 ├── tables_modele.py       les 10 tables du modèle, polaires et libellés, déclarés une fois
 ├── formules_modele.py     les formules du modèle (dispersion, reconstruction, transport) et ses symétries
 ├── dispersion_modele.py   les dispersions à valider : lois reprises de la classe, sondes, points de vol
-├── controle_dispersion.py les six contrôles du test 06 (cfd-dispersion)
+├── controle_dispersion.py les six contrôles du test 05 (cfd-dispersion)
+├── polaires_dispersion.py les polaires du test 03 avec le faisceau des tirages (test 05, sans verdict)
 ├── 01_LECTURE_TABLES/     chaque nœud de chaque table, relu par le code
 ├── 02_BORNES_TABLES/      au-delà des bornes : sature ou extrapole comme demandé ?
 ├── 03_INTERPOLATION_TABLES/  entre les nœuds : interpolation multilinéaire ? + les polaires
 ├── 04_FORMULES/           le code calcule-t-il ses formules, respecte-t-il ses symétries ?
-├── 05_INTEGRATION/        REFERENCE/*.csv d'un autre environnement, rejoués par ce code
-└── 06_DISPERSION/         les bonnes lois de dispersion, et le modèle qui y répond
+├── 05_DISPERSION/         les bonnes lois de dispersion, et le modèle qui y répond
+└── 06_INTEGRATION/        REFERENCE/*.csv d'un autre environnement, rejoués par ce code
 ```
 
 Ce dossier est la **démonstration** : chaque test y a une option `--defaut`
@@ -45,8 +46,8 @@ bash RUN_VALIDATION.sh
 == 02_BORNES_TABLES         conforme (7 s) — 02_BORNES_TABLES/SORTIE/RUN_VALIDATION.txt
 == 03_INTERPOLATION_TABLES  conforme (40 s) — 03_INTERPOLATION_TABLES/SORTIE/RUN_VALIDATION.txt
 == 04_FORMULES              conforme (6 s) — 04_FORMULES/SORTIE/RUN_VALIDATION.txt
-== 05_INTEGRATION           conforme (7 s) — 05_INTEGRATION/SORTIE/RUN_VALIDATION.txt
-== 06_DISPERSION            conforme (24 s) — 06_DISPERSION/SORTIE/RUN_VALIDATION.txt
+== 05_DISPERSION            conforme (24 s) — 05_DISPERSION/SORTIE/RUN_VALIDATION.txt
+== 06_INTEGRATION           conforme (7 s) — 06_INTEGRATION/SORTIE/RUN_VALIDATION.txt
 
 ==============================================================================
 RÉCAPITULATIF DE LA VALIDATION — 2026-11-21T23:42:01+00:00 (UTC)
@@ -57,8 +58,8 @@ Test                     Verdict       Détail                   Conformes
 02_BORNES_TABLES         CONFORME      10/10 tables, 40139 appels    100 %
 03_INTERPOLATION_TABLES  CONFORME      10/10 tables, 420183 appels   100 %
 04_FORMULES              CONFORME      26/26 contrôles, 2000 points    100 %
-05_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes     100 %
-06_DISPERSION            CONFORME      6/6 contrôles, 2000 points    100 %
+05_DISPERSION            CONFORME      6/6 contrôles, 2000 points    100 %
+06_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes     100 %
 ------------------------------------------------------------------------------
 6/6 tests conformes — TOUT EST À 100 %
 ==============================================================================
@@ -104,10 +105,10 @@ AERDSP) sont déclarées dans `dispersion_modele.py`, **sans recopier une loi** 
 modèle (`PYTHON/lois_dispersion.yaml`, `ModeleAero.lire_lois()`). On y dit
 où regarder (les sondes `valid_tab_*` / `valid_dsp_*`, lues après le calcul),
 où appeler (les points de vol), combien tirer et avec quelle tolérance. Le
-test 06 vérifie que les lois tirées **et** celles que le code applique
+test 05 vérifie que les lois tirées **et** celles que le code applique
 vraiment (identifiées sur ses sondes) sont celles du modèle, que chaque
 appel répond `B + F · table` au bit près, et que la grandeur délivrée suit la
-loi combinée ; voir `06_DISPERSION/README.md`. Il demande cfd-dispersion.
+loi combinée ; voir `05_DISPERSION/README.md`. Il demande cfd-dispersion.
 Les autres tests appellent le modèle au tirage neutre (les valeurs par défaut de
 AERDSP), sauf le 04, qui tire aussi les biais et facteurs dans `DOMAINE_INIT`.
 

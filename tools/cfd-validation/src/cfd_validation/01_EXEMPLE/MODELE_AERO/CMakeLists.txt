@@ -220,8 +220,8 @@ test_validation(lecture 01_LECTURE_TABLES 01_lecture_tables.py --combinaisons)
 test_validation(bornes 02_BORNES_TABLES 02_bornes_tables.py --combinaisons)
 test_validation(interpolation 03_INTERPOLATION_TABLES 03_interpolation_tables.py --combinaisons --jobs "${VALIDATION_JOBS}")
 test_validation(formules 04_FORMULES 04_formules.py)
-test_validation(integration 05_INTEGRATION 05_integration.py)
-test_validation(dispersion 06_DISPERSION 06_dispersion.py --jobs "${VALIDATION_JOBS}")
+test_validation(dispersion 05_DISPERSION 05_dispersion.py --jobs "${VALIDATION_JOBS}")
+test_validation(integration 06_INTEGRATION 06_integration.py)
 
 # -- tables du BLOCK DATA ------------------------------------------------------------
 add_custom_target(verifier_tables
@@ -258,8 +258,8 @@ set(_aide
     "  bornes           test 2 seul : au-delà des bornes"
     "  interpolation    test 3 seul : entre les nœuds, et les polaires"
     "  formules         test 4 seul : reconstruction, transport des moments, symétries"
-    "  integration      test 5 seul : REFERENCE/*.csv d'un autre environnement contre ce code"
-    "  dispersion       test 6 seul : lois des dispersions, réponse du modèle (cfd-dispersion)"
+    "  dispersion       test 5 seul : lois des dispersions, réponse du modèle (cfd-dispersion)"
+    "  integration      test 6 seul : REFERENCE/*.csv d'un autre environnement contre ce code"
     "  verifier_tables  SOURCES/aero_tables.f à jour ?"
     "  tables           régénère SOURCES/aero_tables.f"
     "  nettoyer         efface SORTIE/ et __pycache__/"

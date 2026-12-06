@@ -938,12 +938,12 @@ def _verifier_run_validation(stdout: str, copie: Path) -> None:
     assert "02_BORNES_TABLES         CONFORME      10/10 tables, 40139 appels" in stdout
     assert "03_INTERPOLATION_TABLES  CONFORME      10/10 tables, 420183 appels" in stdout
     assert "04_FORMULES              CONFORME      26/26 contrôles, 2000 points" in stdout
-    assert "05_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes" in stdout
-    assert "06_DISPERSION            CONFORME      6/6 contrôles, 2000 points" in stdout
+    assert "05_DISPERSION            CONFORME      6/6 contrôles, 2000 points" in stdout
+    assert "06_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes" in stdout
     assert "— 01_LECTURE_TABLES/SORTIE/RUN_VALIDATION.txt" in stdout
     assert sorted(p.name for p in (copie / "SORTIE").iterdir()) == ["RECAP.txt"]  # ici : le récapitulatif seul
-    for rep in ("01_LECTURE_TABLES", "02_BORNES_TABLES", "03_INTERPOLATION_TABLES", "04_FORMULES", "05_INTEGRATION",
-                "06_DISPERSION"):
+    for rep in ("01_LECTURE_TABLES", "02_BORNES_TABLES", "03_INTERPOLATION_TABLES", "04_FORMULES", "05_DISPERSION",
+                "06_INTEGRATION"):
         # chaque test lancé dans son répertoire : ses pièces et sa sortie terminal y sont
         assert (copie / rep / "SORTIE" / "RUN_VALIDATION" / "resume.json").exists(), rep
         assert "Verdict" in (copie / rep / "SORTIE" / "RUN_VALIDATION.txt").read_text(), rep
@@ -969,7 +969,7 @@ def test_run_validation(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
 PRODUCTION = PROJET / "VALIDATION_PRODUCTION"
 SCRIPTS = ("01_LECTURE_TABLES/01_lecture_tables.py", "02_BORNES_TABLES/02_bornes_tables.py",
            "03_INTERPOLATION_TABLES/03_interpolation_tables.py", "04_FORMULES/04_formules.py",
-           "05_INTEGRATION/05_integration.py", "06_DISPERSION/06_dispersion.py")
+           "05_DISPERSION/05_dispersion.py", "06_INTEGRATION/06_integration.py")
 #: Ce qui sert à fausser un test dans la démonstration ; rien de tout cela en production.
 FALSIFICATION = ("--defaut", "cm_faussee", "consigne_cx_alpha", "cm_en_palier", "args.defaut", "defaut=",
                  "propulsion_doublee")
@@ -1009,15 +1009,15 @@ def test_production_sans_falsification() -> None:
         trouves = [m for m in FALSIFICATION if m in code.split('"""', 2)[-1]]  # hors docstring de tête
         assert not trouves, f"{fichier} : {trouves}"
     assert (PRODUCTION / "recapituler.py").read_bytes() == (VALIDATION / "recapituler.py").read_bytes()
-    for commun in ("formules_modele.py", "dispersion_modele.py", "controle_dispersion.py"):
+    for commun in ("formules_modele.py", "dispersion_modele.py", "controle_dispersion.py", "polaires_dispersion.py"):
         assert (PRODUCTION / commun).read_bytes() == (VALIDATION / commun).read_bytes(), commun
-    references = sorted(p.name for p in (VALIDATION / "05_INTEGRATION" / "REFERENCE").glob("*.csv"))
-    assert references and references == sorted(p.name for p in (PRODUCTION / "05_INTEGRATION" / "REFERENCE").glob("*.csv"))
+    references = sorted(p.name for p in (VALIDATION / "06_INTEGRATION" / "REFERENCE").glob("*.csv"))
+    assert references and references == sorted(p.name for p in (PRODUCTION / "06_INTEGRATION" / "REFERENCE").glob("*.csv"))
     for nom in references:
-        assert (PRODUCTION / "05_INTEGRATION" / "REFERENCE" / nom).read_bytes() == \
-               (VALIDATION / "05_INTEGRATION" / "REFERENCE" / nom).read_bytes()
-    assert not (PRODUCTION / "05_INTEGRATION" / "generer_reference.py").exists()
-    demo4, prod4 = (_charger_script(d / "05_INTEGRATION" / "05_integration.py", f"int_{d.name}") for d in (VALIDATION, PRODUCTION))
+        assert (PRODUCTION / "06_INTEGRATION" / "REFERENCE" / nom).read_bytes() == \
+               (VALIDATION / "06_INTEGRATION" / "REFERENCE" / nom).read_bytes()
+    assert not (PRODUCTION / "06_INTEGRATION" / "generer_reference.py").exists()
+    demo4, prod4 = (_charger_script(d / "06_INTEGRATION" / "06_integration.py", f"int_{d.name}") for d in (VALIDATION, PRODUCTION))
     for nom in ("CAMPAGNE", "ALIAS", "PROPULSION", "RTOL", "ATOL", "JUSTIFICATION", "TOLERANCES", "FORMATS"):
         assert getattr(prod4, nom) == getattr(demo4, nom), nom
     demo = (VALIDATION / "RUN_VALIDATION.sh").read_text(encoding="utf-8").splitlines()
@@ -1073,14 +1073,14 @@ def test_run_validation_production(bibliotheques: dict[str, Any], tmp_path: Path
     _verifier_run_validation(res.stdout, copie)
 
 
-# -- VALIDATION/05_INTEGRATION : CSV d'un autre environnement ---------------------
+# -- VALIDATION/06_INTEGRATION : CSV d'un autre environnement ---------------------
 
-INTEGRATION = VALIDATION / "05_INTEGRATION"
+INTEGRATION = VALIDATION / "06_INTEGRATION"
 
 
 def test_integration_helper_noms() -> None:
     """Les en-têtes des deux outils d'export ramenés aux noms du modèle ; refus explicites."""
-    mod = _charger_script(INTEGRATION / "05_integration.py", "int_demo")
+    mod = _charger_script(INTEGRATION / "06_integration.py", "int_demo")
     assert [mod.nom_type(c) for c in ("Alpha (deg)", "ALPHA [deg]", "DELTA_M [deg]", "Biais CX", "Lref (m)", "IERR")] == \
            ["alpha", "alpha", "dm", "biaicx", "lref", "ierr"]
     entrees = ["xref", "yref", "zref", "lref", "biaicx", *NEUTRE,
@@ -1104,7 +1104,7 @@ def test_integration_helper_noms() -> None:
 
 def _integration(bibliotheques: dict[str, Any], sortie: Path, *options: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(INTEGRATION / "05_integration.py"), "--module", "aerolib_t0",
+        [sys.executable, str(INTEGRATION / "06_integration.py"), "--module", "aerolib_t0",
          "--dossier", str(bibliotheques["dossier"]), "--sortie", str(sortie), "--sans-figures", *options],
         capture_output=True, text=True, env={**os.environ, "COLUMNS": "100", "MPLBACKEND": "Agg"},
     )
@@ -1131,14 +1131,14 @@ def test_integration_conforme_et_defaut(bibliotheques: dict[str, Any], tmp_path:
 @avec_compilateur
 def test_integration_colonnes_du_modele(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
     """Colonnes = arguments de calcul_aero_elementaire ; init impérative ; inconnue refusée — erreur (1)."""
-    mod = _charger_script(INTEGRATION / "05_integration.py", "int_colonnes")
+    mod = _charger_script(INTEGRATION / "06_integration.py", "int_colonnes")
     modele = mod.ModeleAero("aerolib_t0", dossier=bibliotheques["dossier"], sondes=True)
     entrees, sorties = mod.colonnes_modele(modele)
     assert entrees == ["xref", "yref", "zref", "lref", "biaicx", *NEUTRE, "mach", "alpha", "beta", "xg", "yg", "zg", "ipropu", "dm", "dn"]
     assert sorties == ["cx", "cy", "cz", "cl", "cm", "cn", "ierr"]  # les sondes n'en sont pas
 
     def lancer(dossier: Path) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(INTEGRATION / "05_integration.py"), "--reference", str(dossier),
+        return subprocess.run([sys.executable, str(INTEGRATION / "06_integration.py"), "--reference", str(dossier),
                                "--module", "aerolib_t0", "--dossier", str(bibliotheques["dossier"]),
                                "--sortie", str(tmp_path / "SORTIE"), "--sans-figures"], capture_output=True, text=True)
 
@@ -1862,10 +1862,10 @@ def test_formules_faute_fortran_detectee(tmp_path: Path, faute: str, avant: str,
     assert [c["nom"] for c in controles if not c["conforme"]] == en_echec
 
 
-# -- Dispersions : AERDSP, tirage= hors du modèle, test 06 -------------------------------
+# -- Dispersions : AERDSP, tirage= hors du modèle, test 05 -------------------------------
 
-DISPERSION_DEMO = VALIDATION / "06_DISPERSION" / "06_dispersion.py"
-DISPERSION_PROD = PRODUCTION / "06_DISPERSION" / "06_dispersion.py"
+DISPERSION_DEMO = VALIDATION / "05_DISPERSION" / "05_dispersion.py"
+DISPERSION_PROD = PRODUCTION / "05_DISPERSION" / "05_dispersion.py"
 avec_dispersion = pytest.mark.skipif(importlib.util.find_spec("cfd_dispersion") is None,
                                      reason="cfd-dispersion absent")
 
@@ -2038,7 +2038,7 @@ def _dispersion(bibliotheques: dict[str, Any], script: Path, sortie: Path,
 @avec_compilateur
 @avec_dispersion
 def test_dispersion_conforme_puis_defauts(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
-    """06 : conforme ; ET pris pour σ → C1, C2, C5 ; B appliqué après F sur CZ → C2, C3, C4."""
+    """05 : conforme ; ET pris pour σ → C1, C2, C5 ; B appliqué après F sur CZ → C2, C3, C4."""
     res = _dispersion(bibliotheques, DISPERSION_DEMO, tmp_path / "ok", "--sans-figures")
     assert res.returncode == 0, res.stdout + res.stderr
     resume = json.loads((tmp_path / "ok" / "resume.json").read_text())
@@ -2060,7 +2060,7 @@ def test_dispersion_conforme_puis_defauts(bibliotheques: dict[str, Any], tmp_pat
 @avec_compilateur
 @avec_dispersion
 def test_dispersion_production_meme_verdict(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
-    for fichier in ("dispersion_modele.py", "controle_dispersion.py"):
+    for fichier in ("dispersion_modele.py", "controle_dispersion.py", "polaires_dispersion.py"):
         assert (VALIDATION / fichier).read_bytes() == (PRODUCTION / fichier).read_bytes(), fichier
     demo = _dispersion(bibliotheques, DISPERSION_DEMO, tmp_path / "demo", "--sans-figures", "--tirages", "200")
     prod = _dispersion(bibliotheques, DISPERSION_PROD, tmp_path / "prod", "--sans-figures", "--tirages", "200")
@@ -2075,11 +2075,58 @@ def test_dispersion_production_meme_verdict(bibliotheques: dict[str, Any], tmp_p
 @avec_dispersion
 def test_dispersion_avec_figures(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
     pytest.importorskip("cfd_plot")
-    res = _dispersion(bibliotheques, DISPERSION_DEMO, tmp_path / "F", "--tirages", "100", "--jobs", "2")
+    res = _dispersion(bibliotheques, DISPERSION_DEMO, tmp_path / "F", "--tirages", "100", "--polaires", "10",
+                      "--jobs", "4")
     assert res.returncode == 0, res.stdout + res.stderr
     figures = tmp_path / "F" / "FIGURES"
     assert (figures / "01_lois.svg").exists() and (figures / "02_loi_delivree.svg").exists()
     assert len(list((figures / "HISTOGRAMMES").rglob("*.svg"))) == 4 * 8
+    # Polaires dispersées : celles du test 03 des 8 tables dispersées, ni DCZR ni DCXB (non dispersées).
+    polaires = figures / "POLAIRES"
+    assert sorted(d.name for d in polaires.iterdir()) == ["CL", "CM", "CN", "CX", "CY", "CZ", "DCMG", "DCXP"]
+    svg = list(polaires.rglob("*.svg"))
+    assert len(svg) == 145 and len(list(polaires.rglob("COTE_A_COTE/**/*.svg"))) > 0
+    assert not list(polaires.rglob("SUPERPOSITION"))  # un faisceau par courbe : pas de superposition
+    texte = (polaires / "CX" / "POLAIRE_ALPHA" / "MACH_0.95" / "CX_vs_alpha.svg").read_text()
+    assert "Code, 10 tirages" in texte and "Loi : min – max" in texte and "CX' = B + F·CX" in texte
+    faisceaux = pd.read_csv(tmp_path / "F" / "RESULTATS" / "polaires_faisceaux.csv")
+    assert len(faisceaux) == 16 and (faisceaux["hors_support"] == 0).all() and (faisceaux["tirages"] == 10).all()
+    assert "Polaires dispersées" in res.stdout and "RESULTATS/polaires_faisceaux.csv" in (
+        tmp_path / "F" / "dispersion.log").read_text()
+    resume = json.loads((tmp_path / "F" / "resume.json").read_text())
+    assert resume["polaires"] == {"tirages": 10, "polaires": 16, "hors_support": 0}
+
+
+@avec_compilateur
+@avec_dispersion
+def test_polaires_dispersees_hors_support(bibliotheques: dict[str, Any]) -> None:
+    """ET pris pour σ au tirage : les faisceaux sortent du support des lois bornées, jamais des autres."""
+    script = f"""
+import json, sys
+sys.path.insert(0, {str(VALIDATION)!r})
+import cfd_dispersion as cd
+import dispersion_modele as cfg
+import polaires_dispersion as pdisp
+from tables_modele import charger_modele
+
+modele = charger_modele("aerolib_t0", {str(bibliotheques["dossier"])!r})
+lois = cd.charger_lois(cfg.DICT_LAW)
+doubles = cd.charger_lois({{c: {{**l, "Biais_ET": 2 * l["Biais_ET"], "FE_ET": 2 * l["FE_ET"]}}
+                            for c, l in cfg.DICT_LAW.items()}})
+sortie = {{}}
+for nom, tirage in (("nominal", lois), ("double", doubles)):
+    lot = cd.tirer_lot(tirage, 40, graine=cfg.GRAINE, convention_=cfg.CONVENTION)
+    sortie[nom] = {{f"{{p.polaire.nom}}:{{p.polaire.axe}}": pdisp.chiffres(p, lois[p.coefficient])["hors_support"]
+                   for p in pdisp.calculer(modele, lot, lois, n_tirages=40)}}
+print(json.dumps(sortie))
+"""
+    res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    sortie = json.loads(res.stdout.strip().splitlines()[-1])
+    assert set(sortie["nominal"]) == set(sortie["double"]) and len(sortie["nominal"]) == 16
+    assert not any(sortie["nominal"].values())
+    assert sortie["double"]["CX:alpha"] > 0 and sortie["double"]["CY:beta"] > 0  # lois tronquées
+    assert sortie["double"]["DCMG:dm"] == 0  # facteur gaussien non tronqué : support infini
 
 
 @avec_compilateur
@@ -2094,7 +2141,7 @@ def test_dispersion_avec_figures(bibliotheques: dict[str, Any], tmp_path: Path) 
 def test_dispersion_faute_fortran_detectee(tmp_path: Path, faute: str, avant: str, apres: str,
                                            en_echec: set[str]) -> None:
     copie = _construire_fautif(tmp_path, faute, avant, apres)
-    res = subprocess.run([sys.executable, str(copie / "VALIDATION" / "06_DISPERSION" / "06_dispersion.py"),
+    res = subprocess.run([sys.executable, str(copie / "VALIDATION" / "05_DISPERSION" / "05_dispersion.py"),
                           "--sortie", str(tmp_path / "F"), "--sans-figures", "--tirages", "200"],
                          capture_output=True, text=True, env={**os.environ, "MPLBACKEND": "Agg"})
     assert res.returncode == 2, res.stdout + res.stderr

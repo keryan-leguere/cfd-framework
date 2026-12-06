@@ -484,7 +484,7 @@ valeurs dispersées (pas `DCZR` ni `DCXB`, qui ne le sont pas) :
       VALID_DSP_CX = CX
 ```
 
-C'est ce que lit le test 06 (`VALIDATION/06_DISPERSION/`) : à chaque appel,
+C'est ce que lit le test 05 (`VALIDATION/05_DISPERSION/`) : à chaque appel,
 `VALID_DSP` doit valoir `B + F · VALID_TAB` au bit près, et les (B, F) qu'on en
 identifie doivent suivre les lois tirées. Le test 04 reconstruit les
 coefficients à partir des `VALID_DSP_*`.

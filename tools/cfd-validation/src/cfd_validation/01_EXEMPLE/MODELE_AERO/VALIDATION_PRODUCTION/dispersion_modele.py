@@ -1,6 +1,6 @@
-"""Les dispersions du modèle aéro, déclarées une fois pour le test 06 — **le fichier à éditer**.
+"""Les dispersions du modèle aéro, déclarées une fois pour le test 05 — **le fichier à éditer**.
 
-Le test 06 (``06_DISPERSION/06_dispersion.py``) vérifie deux choses :
+Le test 05 (``05_DISPERSION/05_dispersion.py``) vérifie deux choses :
 
 1. **les lois de construction** — les biais et facteurs d'échelle tirés suivent
    bien les lois du modèle (``PYTHON/lois_dispersion.yaml``), et ceux que le code
@@ -33,7 +33,7 @@ from modele_aero import ModeleAero  # noqa: E402
 
 _LOIS = ModeleAero.lire_lois()
 if _LOIS is None:
-    raise SystemExit("ModeleAero.FICHIER_LOIS = None : pas de dispersion, rien à valider au test 06")
+    raise SystemExit("ModeleAero.FICHIER_LOIS = None : pas de dispersion, rien à valider au test 05")
 #: Le fichier des lois du modèle (ModeleAero.FICHIER_LOIS).
 FICHIER_LOIS: Path = ModeleAero.chemin_fichier(ModeleAero.FICHIER_LOIS or "")
 #: Les lois : **celles du modèle**, telles quelles (format cfd-dispersion).
@@ -67,6 +67,10 @@ POINTS_DE_VOL: dict[str, dict[str, Any]] = {
 N_TIRAGES: int = 500
 #: Graine du lot (reproductible ; une autre graine = un autre échantillon, même verdict attendu).
 GRAINE: int = 2026
+#: Polaires dispersées (``polaires_dispersion.py``) : les polaires du test 03 (``tables_modele.POLAIRES``)
+#: avec le faisceau des N_POLAIRES premiers tirages du lot. ~7 200 points × (N + 1) appels :
+#: 50 tirages, ~30 s ; un faisceau se lit à 30 tirages et ne gagne plus rien au-delà de 100.
+N_POLAIRES: int = 50
 #: Plan d'échantillonnage : Monte-Carlo, le seul qui rende un échantillon i.i.d. — ce
 #: que suppose le test de Kolmogorov–Smirnov (un LHS passe *trop* bien).
 METHODE: str = "mc"

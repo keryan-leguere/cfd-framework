@@ -1,6 +1,6 @@
-"""Le test 06 lui-même : lois de construction des dispersions et réponse du modèle.
+"""Le test 05 lui-même : lois de construction des dispersions et réponse du modèle.
 
-Appelé par ``06_DISPERSION/06_dispersion.py`` ; tout ce qui se règle est dans
+Appelé par ``05_DISPERSION/05_dispersion.py`` ; tout ce qui se règle est dans
 ``dispersion_modele.py``. Bâti sur cfd-dispersion (tirage, validation
 statistique, loi combinée, figures) : le paquet cfd_validation n'en dépend pas.
 
@@ -27,8 +27,13 @@ fait tomber, vérifié par les tests de cfd-validation :
 - un argument d'AERDSP branché sur le mauvais coefficient : C2 à C5 ;
 - la dispersion appliquée avant la sonde de table : C2, C3, C4 et C6.
 
+En plus, sans verdict : les **polaires dispersées** (``polaires_dispersion.py``),
+les polaires du test 03 de chaque table dispersée avec le faisceau des tirages
+et l'enveloppe de la loi — la dispersion vue sur tout le domaine des tables, et
+non plus en quatre points de vol.
+
 Pièces : ``RESULTATS/*.csv``, ``FIGURES/`` (synthèses, histogrammes par point de
-vol, quelques tirages), ``resume.json`` (``controles[]``, lu par
+vol, quelques tirages, ``POLAIRES/``), ``resume.json`` (``controles[]``, lu par
 ``recapituler.py``), ``dispersion.log`` (le rapport, puis le SHA-256 de chaque
 autre pièce).
 """
@@ -186,15 +191,20 @@ def executer(
     methode: str = cfg.METHODE,
     figures: bool = True,
     jobs: int = 1,
+    polaires: bool = True,
+    n_polaires: int = cfg.N_POLAIRES,
     lois_de_tirage: Mapping[str, Mapping[str, float]] | None = None,
     alterer: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
 ) -> bool:
     """Le test entier ; rend True si conforme. Les pièces vont dans ``sortie`` (vidé d'abord).
 
     ``lois_de_tirage`` et ``alterer`` ne servent qu'à la démonstration
-    (``VALIDATION/06_DISPERSION``, option ``--defaut``) : tirer dans d'autres lois
+    (``VALIDATION/05_DISPERSION``, option ``--defaut``) : tirer dans d'autres lois
     que celles déclarées, ou modifier les sorties du code. Le script de production
     ne les passe jamais.
+
+    ``polaires`` : les polaires dispersées (``n_polaires`` tirages par faisceau), leurs
+    chiffres dans le rapport et, avec ``figures``, leurs figures sous ``FIGURES/POLAIRES``.
     """
     import cfd_dispersion as cd
     import openturns as ot
@@ -333,6 +343,13 @@ def executer(
     controles = [c1, c2, c3, c4, c5, c6]
     conforme = all(c.conforme for c in controles)
 
+    # -- polaires dispersées (sans verdict) -------------------------------------
+    import polaires_dispersion
+
+    dispersees = (polaires_dispersion.calculer(modele, lot, lois, n_tirages=min(n_polaires, len(lot)), alterer=alterer)
+                  if polaires else [])
+    faisceaux = pd.DataFrame([polaires_dispersion.chiffres(p, lois[p.coefficient]) for p in dispersees])
+
     # -- rapport ------------------------------------------------------------
     console.print()
     t12 = Table(title=f"C1 lois tirées / C2 lois appliquées par le code — {n_tirages} tirages, "
@@ -376,6 +393,9 @@ def executer(
             console.print(f"  ✗ {c.code} {r.get('verification', r.get('coefficient', ''))} "
                           f"{r.get('composante', '')} : {r['echecs']}/{r['n']}")
 
+    if dispersees:
+        _rendre_faisceaux(console, faisceaux, dispersees[0].valeurs.shape[0])
+
     bilan = Table(title="Bilan", title_justify="left")
     colonnes_bilan: tuple[tuple[str, Alignement], ...] = (
         ("", "left"), ("contrôle", "left"), ("évaluations", "right"), ("échecs", "right"), ("verdict", "left"))
@@ -396,9 +416,13 @@ def executer(
     for c, fichier in ((c1, "C1_lois_tirees"), (c2, "C2_lois_appliquees"), (c3, "C3_identification"),
                        (c4, "C4_reponse"), (c5, "C5_loi_delivree"), (c6, "C6_neutre_nominal")):
         c.detail.to_csv(res / f"{fichier}.csv", index=False)
+    if dispersees:
+        faisceaux.to_csv(res / "polaires_faisceaux.csv", index=False)
 
     if figures:
         _figures(sortie / "FIGURES", lois, v1, v2, v5, modele.vers_cfd_dispersion(appels), neutre, jobs)
+        if dispersees:
+            polaires_dispersion.tracer(dispersees, lois, sortie / "FIGURES" / "POLAIRES", n_jobs=jobs)
 
     resume = {
         "identifiant": identifiant,
@@ -410,6 +434,9 @@ def executer(
         "methode": methode,
         "controles": [{"nom": f"{c.code} {c.nom}", "description": c.description, "points": c.points,
                        "echecs": c.echecs, "conforme": c.conforme} for c in controles],
+        "polaires": {"tirages": int(dispersees[0].valeurs.shape[0]) if dispersees else 0,
+                     "polaires": len(dispersees),
+                     "hors_support": int(faisceaux["hors_support"].sum()) if dispersees else 0},
         "debut": debut.isoformat(timespec="seconds"),
     }
     (sortie / "resume.json").write_text(json.dumps(resume, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -422,6 +449,26 @@ def executer(
     (sortie / "dispersion.log").write_text("\n".join(lignes) + "\n", encoding="utf-8")
     print(f"pièces : {sortie}")
     return conforme
+
+
+def _rendre_faisceaux(console: Any, faisceaux: pd.DataFrame, n_tirages: int) -> None:
+    """Les chiffres des faisceaux, une ligne par polaire : indicatifs, sans verdict."""
+    from rich.table import Table
+
+    t = Table(title=f"Polaires dispersées — faisceau de {n_tirages} tirages contre la loi (indicatif, sans verdict)",
+              title_justify="left")
+    for col in ("table", "abscisse", "courbes", "valeurs", "hors support", "|z| max",
+                "±1σ obtenu", "±1σ attendu", "±2σ obtenu", "±2σ attendu"):
+        t.add_column(col, justify="left" if col in ("table", "abscisse") else "right")
+    for _, r in faisceaux.iterrows():
+        hors = str(r["hors_support"]) if r["hors_support"] == 0 else f"[red]{r['hors_support']}[/]"
+        t.add_row(r["table"], r["abscisse"], str(r["courbes"]), str(r["valeurs"]), hors, f"{r['z_max']:.2f}",
+                  *(f"{100 * r[c]:.1f} %" for c in ("dans_1sigma", "attendu_1sigma", "dans_2sigma", "attendu_2sigma")))
+    console.print(t)
+    console.print("  hors support : valeurs dispersées hors du support exact de B + F·c (aucune n'est possible) ;\n"
+                  "  ±kσ : part des valeurs à moins de kσ de la moyenne de la loi, contre la part que la loi donne\n"
+                  "  aux mêmes points — les points d'une courbe partagent leur tirage : l'effectif est le nombre\n"
+                  "  de tirages, d'où des écarts de quelques % sans portée. Figures : FIGURES/POLAIRES/.")
 
 
 def _figures(dossier: Path, lois: Any, v1: pd.DataFrame, v2: pd.DataFrame, v5: pd.DataFrame,

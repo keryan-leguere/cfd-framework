@@ -31,7 +31,13 @@ PYTHON = ICI.parent / "PYTHON"
 if str(PYTHON) not in sys.path:
     sys.path.insert(0, str(PYTHON))
 
-from modele_f2py import Argument, ErreurModele, ModeleF2py, Signature, importer_bibliotheque  # noqa: E402
+from modele_f2py import (  # noqa: E402
+    Argument,
+    ErreurModele,
+    ModeleF2py,
+    Signature,
+    importer_bibliotheque,
+)
 
 A_RENSEIGNER = "À RENSEIGNER"
 
