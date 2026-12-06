@@ -42,6 +42,7 @@ from cfd_doe.core.expression import Condition, compiler
 from cfd_doe.core.intervalle import Intervalle
 from cfd_doe.core.metamodeles import plan_variance_maximale
 from cfd_doe.data.format import nombre_csv
+from cfd_doe.data.masque import Masque, lire_masque
 from cfd_doe.data.remplissage import (
     ErreurRemplissage,
     Parametre,
@@ -170,6 +171,59 @@ class Contexte:
     notes: tuple[str, ...]
     #: Le groupe complet, identité exclue (voir ``symetries_exportees``).
     symetries: tuple[dict[str, Any], ...] = ()
+    #: Nœuds admis (partie 3) ; ``None`` : tout le sous-domaine.
+    masque: Masque | None = None
+
+    @property
+    def grille_colonnes(self) -> dict[str, tuple[float, ...]]:
+        """Niveaux de chaque colonne d'un point : Mach, paramètres, variables."""
+        grille: dict[str, tuple[float, ...]] = dict(self.niveaux)
+        if self.machs:
+            grille["mach"] = tuple(self.machs)
+        for p in self.parametres:
+            grille[p.nom] = p.niveaux
+        return grille
+
+    def admis(self, valeurs: Mapping[str, float]) -> bool:
+        """Le point est-il dans le masque (toujours vrai sans masque) ?
+
+        Tous les sommets de sa cellule doivent être des nœuds du masque, **ou** l'image d'un
+        nœud du masque par une symétrie : le masque ne garde que les représentants, et une
+        cellule qui touche un plan de symétrie a des sommets de l'autre côté.
+        """
+        if self.masque is None:
+            return True
+        sommets = self.masque.sommets(valeurs, self.grille_colonnes)
+        if sommets is None:
+            return False
+        return all(self._sommet_admis(sommet, valeurs, 1) for sommet in sommets)
+
+    def _sommet_admis(
+        self, sommet: Mapping[str, float], valeurs: Mapping[str, float], profondeur: int
+    ) -> bool:
+        """Nœud du masque, ou image d'un nœud du masque.
+
+        Sur l'axe αt = 0 (polaire), le repli tourne les braquages pour ramener φa à 0 : l'image
+        tombe alors entre deux niveaux de δmB, δnB, et la table s'y interpole. Il faut donc que
+        les nœuds qui l'encadrent soient admis à leur tour (un niveau de récursion suffit : ils
+        sont sur l'axe, à φa = 0, donc déjà des représentants ou presque).
+        """
+        assert self.masque is not None
+        if self.masque.contient(sommet):
+            return True
+        angles = {v: sommet.get(v, valeurs.get(v, self.reference[v])) for v in self.variables}
+        image = self.replier(angles)
+        if image is None:
+            return False
+        point = {**sommet, **image[0]}
+        if self.masque.contient(point):
+            return True
+        if profondeur <= 0:
+            return False
+        encadrants = self.masque.sommets(point, self.grille_colonnes)
+        if encadrants is None or len(encadrants) == 1:
+            return False
+        return all(self._sommet_admis(e, valeurs, profondeur - 1) for e in encadrants)
 
     @property
     def machs(self) -> tuple[float, ...]:
@@ -374,6 +428,15 @@ def preparer(remplissage: Remplissage) -> Contexte:
             niveaux[v] = (reference[v],)
             if v in remplissage.niveaux:
                 notes.append(f"{v} : fixée à {reference[v]:g} par la réduction, niveaux ignorés")
+    masque = None
+    if remplissage.masque is not None:
+        mach = ("mach",) if remplissage.mach else ()
+        colonnes = (*mach, *(p.nom for p in remplissage.parametres), *variables)
+        masque = lire_masque(remplissage.masque, colonnes)
+        fixes = [v for v in masque.colonnes if v in variables and v not in libres]
+        if fixes:
+            notes.append(f"masque : {', '.join(fixes)} fixée(s) par la réduction, gardée(s) telles")
+        notes.append(f"masque : {len(masque)} nœuds admis ({remplissage.masque.name})")
     return Contexte(
         remplissage=remplissage,
         reduction=reduction,
@@ -385,6 +448,7 @@ def preparer(remplissage: Remplissage) -> Contexte:
         retournees=retournees,
         notes=tuple(notes),
         symetries=symetries,
+        masque=masque,
     )
 
 
@@ -431,6 +495,7 @@ class _Chantier:
         self.blocs: list[Bloc] = []
         self.avertissements: list[str] = []
         self.exclus = 0
+        self.hors_masque = 0
         noms = frozenset(contexte.colonnes) | _DERIVEES[contexte.reduction.repere]
         textes = (*contexte.remplissage.exclure, *spec.exclure)
         try:
@@ -552,6 +617,9 @@ class _Chantier:
         if self.exclu(valeurs):
             self.exclus += 1
             return 0
+        if not self.c.admis(valeurs):
+            self.hors_masque += 1
+            return 0
         cle = (fidelite, *(round(valeurs[col], 9) + 0.0 for col in self.c.colonnes))
         if cle in self.points:
             return 0
@@ -593,6 +661,10 @@ class _Chantier:
     ) -> PlanDOE:
         if self.exclus:
             self.avertissements.append(f"{self.exclus} point(s) écarté(s) par « exclure »")
+        if self.hors_masque:
+            self.avertissements.append(
+                f"{self.hors_masque} point(s) hors du masque écarté(s) (domaine de vol)"
+            )
         if not self.points:
             self.avertissements.append("aucun point : vérifier les niveaux et les exclusions")
         return PlanDOE(
@@ -647,11 +719,24 @@ def _factoriel(ch: _Chantier) -> PlanDOE:
     niveaux = ch.niveaux()
     inegaux = any(niveaux[v] != c.niveaux[v] for v in c.libres)
     table = ch.bloc("factoriel", detail=f"tous les nœuds de ({_liste(c, c.libres)})")
-    combinaisons = list(product(*(p.niveaux for p in c.parametres)))
-    for noeud in product(*(niveaux[v] for v in c.libres)):
-        angles = dict(zip(c.libres, noeud))
-        for combinaison in combinaisons:
-            ch.ajouter(angles, dict(zip((p.nom for p in c.parametres), combinaison)), table=table)
+    noms = [p.nom for p in c.parametres]
+    colonnes = {*c.libres, *noms, *(("mach",) if c.machs else ())}
+    if c.masque is not None and not inegaux and colonnes <= set(c.masque.colonnes):
+        # Le masque est déjà une liste de nœuds de la grille : on la parcourt, plutôt que
+        # le produit complet (des millions de nœuds sur une grille de partie 3).
+        for noeud_masque in c.masque.noeuds():
+            ch.ajouter(
+                {v: noeud_masque[v] for v in c.libres},
+                {nom: noeud_masque[nom] for nom in noms},
+                table=table,
+                machs=[noeud_masque["mach"]] if c.machs else None,
+            )
+    else:
+        combinaisons = list(product(*(p.niveaux for p in c.parametres)))
+        for noeud in product(*(niveaux[v] for v in c.libres)):
+            angles = dict(zip(c.libres, noeud))
+            for combinaison in combinaisons:
+                ch.ajouter(angles, dict(zip(noms, combinaison)), table=table)
     n = len(ch.points)
     return ch.clore(
         "Factoriel, niveaux inégaux" if inegaux else "Factoriel complet",
@@ -1163,6 +1248,44 @@ def _volume(sd: SousDomaine) -> float:
     return volume
 
 
+def _cellules_masque(
+    c: Contexte, mach: float | None, sd: SousDomaine, libres: Sequence[str]
+) -> list[tuple[tuple[float, float], ...]] | None:
+    """Cellules de grille entièrement dans le masque, à ce Mach, dans ce sous-domaine.
+
+    Une cellule = un intervalle de niveaux consécutifs par variable libre du sous-domaine ;
+    elle est retenue quand ses 2ᵏ sommets sont des nœuds du masque (au premier niveau de
+    chaque paramètre : ceux du masque sont croisés). ``None`` sans masque.
+    """
+    m = c.masque
+    if m is None:
+        return None
+    cache: dict[tuple[Any, ...], list[tuple[tuple[float, float], ...]]] | None = getattr(
+        c, "_cellules_masque", None
+    )
+    if cache is None:
+        cache = {}
+        object.__setattr__(c, "_cellules_masque", cache)
+    cle_cache = (mach, sd.numero, tuple(libres))
+    if cle_cache in cache:
+        return cache[cle_cache]
+    fixes = {v: sd.bornes[v].bas for v in c.variables if sd.bornes[v].est_point}
+    base = {p.nom: p.niveaux[0] for p in c.parametres}
+    if mach is not None:
+        base["mach"] = mach
+    niveaux = [tuple(c.niveaux[v]) for v in libres]
+    cellules: list[tuple[tuple[float, float], ...]] = []
+    for bas in product(*(range(len(n) - 1) for n in niveaux)):
+        sommets = product(*((niveaux[k][i], niveaux[k][i + 1]) for k, i in enumerate(bas)))
+        if all(
+            m.contient({**base, **fixes, **dict(zip(libres, s))}, defaut=c.reference)
+            for s in sommets
+        ):
+            cellules.append(tuple((niveaux[k][i], niveaux[k][i + 1]) for k, i in enumerate(bas)))
+    cache[cle_cache] = cellules
+    return cellules
+
+
 def _tirer_dans(
     c: Contexte,
     sd: SousDomaine,
@@ -1171,8 +1294,13 @@ def _tirer_dans(
     methode: str,
     graine: int,
     essais: int,
+    mach: float | None = None,
 ) -> list[tuple[dict[str, float], dict[str, float]]]:
-    """``n`` points dans un sous-domaine : (variables, paramètres continus)."""
+    """``n`` points dans un sous-domaine : (variables, paramètres continus).
+
+    Avec un masque, les points sont tirés dans ses cellules seulement : la première coordonnée
+    du tirage choisit la cellule (au prorata de son volume), les suivantes la position dedans.
+    """
     if n <= 0:
         return []
     libres = [v for v in c.variables if not sd.bornes[v].est_point]
@@ -1180,6 +1308,9 @@ def _tirer_dans(
     fixes = {v: sd.bornes[v].bas for v in c.variables if sd.bornes[v].est_point}
     if k == 0:
         return [(dict(fixes), {})]
+    cellules = _cellules_masque(c, mach, sd, libres)
+    if cellules is not None:
+        return _tirer_dans_cellules(c, sd, n, cellules, libres, fixes, continus, methode, graine)
     m, depart = n, 1 + graine * 1009
     for tentative in range(12):
         if methode == "halton":
@@ -1206,6 +1337,48 @@ def _tirer_dans(
             cles = [tuple(a[v] for v in libres) + tuple(p.values()) for a, p in gardes]
             return [gardes[i] for i in sorted(generateurs.sous_ensemble_maximin(cles, n))]
         m = math.ceil(1.3 * m * n / max(len(gardes), 1)) + 1
+    return gardes
+
+
+def _tirer_dans_cellules(
+    c: Contexte,
+    sd: SousDomaine,
+    n: int,
+    cellules: Sequence[tuple[tuple[float, float], ...]],
+    libres: Sequence[str],
+    fixes: Mapping[str, float],
+    continus: Sequence[Parametre],
+    methode: str,
+    graine: int,
+) -> list[tuple[dict[str, float], dict[str, float]]]:
+    if not cellules or not libres:
+        return []
+    volumes = np.array([math.prod(h - b for b, h in cel) for cel in cellules], dtype=float)
+    cumul = np.concatenate([[0.0], np.cumsum(volumes) / volumes.sum()])
+    k = 1 + len(libres) + len(continus)
+    gardes: list[tuple[dict[str, float], dict[str, float]]] = []
+    m = n
+    for tentative in range(12):
+        if methode == "halton":
+            unites = generateurs.halton(m, k, 1 + graine * 1009 + tentative * m)
+        elif methode == "sobol":
+            unites = generateurs.sobol(m, k, graine + tentative)
+        else:
+            unites = generateurs.hypercube_latin(m, k, graine + tentative, 1)
+        for u in unites:
+            i = int(np.clip(np.searchsorted(cumul, u[0], side="right") - 1, 0, len(cellules) - 1))
+            angles = dict(fixes)
+            for (b, h), v, x in zip(cellules[i], libres, u[1:]):
+                angles[v] = b + x * (h - b)
+            if sd.contient(angles):
+                params = {
+                    p.nom: p.plage.bas + x * p.plage.largeur
+                    for p, x in zip(continus, u[1 + len(libres) :])
+                }
+                gardes.append((angles, params))
+        if len(gardes) >= n:
+            return gardes[:n]
+        m = math.ceil(1.3 * (n - len(gardes))) + 1
     return gardes
 
 
@@ -1263,7 +1436,14 @@ def _tirage(
             rang += 1
             for sd, quota in quotas:
                 tires = _tirer_dans(
-                    c, sd, quota, continus, methode, graine + 31 * decalage + sd.numero, essais
+                    c,
+                    sd,
+                    quota,
+                    continus,
+                    methode,
+                    graine + 31 * decalage + sd.numero,
+                    essais,
+                    mach,
                 )
                 for angles, params in tires:
                     total += ch.ajouter(

@@ -77,7 +77,7 @@ def test_domaine_sur_le_lot_d_exemple(tmp_path: Path) -> None:
     assert alpha[0] <= lot["alpha"].min() and alpha[-1] >= lot["alpha"].max()
     assert np.allclose(alpha / 2.5, np.round(alpha / 2.5))
     noeuds = {c.methode: c.noeuds for c in d.comparaison}
-    pave = noeuds["pavé global (partie 1)"]
+    pave = noeuds["pavé global (grille complète)"]
     # l'ordre du §4.1 : pavé ≫ bandes ≫ cellules + marge > cellules > HDR 99,9 % > HDR 99 %
     assert pave > noeuds["pavés par bande de mach"] > noeuds["cellules visitées + marge"]
     assert noeuds["cellules visitées + marge"] > noeuds["cellules visitées"]

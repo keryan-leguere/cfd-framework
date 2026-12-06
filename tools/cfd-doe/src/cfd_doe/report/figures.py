@@ -42,12 +42,9 @@ from typing import Any, cast
 
 import numpy as np
 
-from cfd_doe.core.domaine_fondamental import Disque, Secteur
-from cfd_doe.core.intervalle import TOLERANCE, Intervalle
 from cfd_doe.data.format import formater_nombre
 from cfd_doe.engine.precision import MesurePrecision
 from cfd_doe.engine.reconstruction import Tables
-from cfd_doe.engine.reduction import SousDomaine
 from cfd_doe.engine.remplissage import (
     ROLE_CALCUL,
     ROLE_CONTROLE,
@@ -56,6 +53,14 @@ from cfd_doe.engine.remplissage import (
     PlanDOE,
     PointDOE,
     Resultat,
+)
+from cfd_doe.engine.repliement import (
+    calcule,
+    dans_intervalle,
+    dans_sous_domaine,
+    image,
+    sur_axe,
+    zones,
 )
 
 __all__ = [
@@ -242,97 +247,12 @@ def _titre_mach(mach: float | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _dans_intervalle(i: Intervalle, x: np.ndarray) -> np.ndarray:
-    bas = x >= i.bas - TOLERANCE if i.bas_inclus else x > i.bas + TOLERANCE
-    haut = x <= i.haut + TOLERANCE if i.haut_inclus else x < i.haut - TOLERANCE
-    return np.asarray(bas & haut)
-
-
-def _satisfait(contrainte: Disque | Secteur, valeurs: Mapping[str, np.ndarray]) -> np.ndarray:
-    x, y = valeurs[contrainte.x], valeurs[contrainte.y]
-    if isinstance(contrainte, Disque):
-        return np.asarray(np.hypot(x, y) <= contrainte.rayon + TOLERANCE)
-    angle = np.mod(np.degrees(np.arctan2(y, x)), 360.0)
-    angle = np.where(angle > 360.0 - 1e-7, 0.0, angle)
-    intervalle = Intervalle(
-        contrainte.angle_min, contrainte.angle_max, contrainte.min_inclus, contrainte.max_inclus
-    )
-    return np.asarray(_dans_intervalle(intervalle, angle) & (np.hypot(x, y) > TOLERANCE))
-
-
-def _dans(sd: SousDomaine, valeurs: Mapping[str, np.ndarray]) -> np.ndarray:
-    """Les points dans le sous-domaine ; une variable absente de ``valeurs`` est libre (ombre)."""
-    n = len(next(iter(valeurs.values())))
-    masque = np.ones(n, dtype=bool)
-    for v, i in sd.bornes.items():
-        if v in valeurs:
-            masque &= _dans_intervalle(i, valeurs[v])
-    for k in sd.contraintes:
-        if k.x in valeurs and k.y in valeurs:
-            masque &= _satisfait(k, valeurs)
-    return masque
-
-
-def _image(symetrie: Mapping[str, Any], valeurs: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
-    image = {v: (-x if v in symetrie["variables"] else x) for v, x in valeurs.items()}
-    action = symetrie.get("phia")
-    if action and "phia" in image:
-        if "rotation" in action:
-            image["phia"] = np.mod(valeurs["phia"] + action["rotation"], 360.0)
-        else:
-            image["phia"] = np.mod(2.0 * action["miroir"] - valeurs["phia"], 360.0)
-    return image
-
-
-def _calcule(c: Contexte, valeurs: Mapping[str, np.ndarray]) -> np.ndarray:
-    masque = np.zeros(len(next(iter(valeurs.values()))), dtype=bool)
-    for sd in c.sous_domaines:
-        masque |= _dans(sd, valeurs)
-    return masque
-
-
-def _sur_axe(valeurs: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
-    """Polaire, αt = 0 : φa n'y est qu'une convention ; ramené à 0, braquages tournés (§2.5)."""
-    valeurs = dict(valeurs)
-    if not {"alphat", "phia", "DMB", "DNB"} <= set(valeurs):
-        return valeurs
-    axe = np.abs(valeurs["alphat"]) <= TOLERANCE
-    if axe.any():
-        phi = np.radians(valeurs["phia"])
-        cos, sin = np.cos(phi), np.sin(phi)
-        dmb, dnb = valeurs["DMB"], valeurs["DNB"]
-        valeurs["DMB"] = np.where(axe, cos * dmb + sin * dnb, dmb)
-        valeurs["DNB"] = np.where(axe, -sin * dmb + cos * dnb, dnb)
-        valeurs["phia"] = np.where(axe, 0.0, valeurs["phia"])
-    return valeurs
-
-
-def _zones(c: Contexte, valeurs: Mapping[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
-    """Zone de chaque point (0 hors domaine, 1 calcul, 2 symétrie) et la symétrie qui l'y ramène.
-
-    ``valeurs`` porte toutes les variables (coupe exacte) ou seulement certaines
-    (projection : les autres sont libres).
-    """
-    # Même ordre que Contexte.replier : le point, ses images, puis la règle de l'axe αt = 0.
-    zone = np.where(_calcule(c, valeurs), 1, 0)
-    par = np.full(len(zone), -1)
-    etapes: list[tuple[int, Mapping[str, Any] | None, bool]] = [
-        (k, s, False) for k, s in enumerate(c.symetries)
-    ]
-    if "alphat" in valeurs:
-        etapes += [(-1, None, True)] + [(k, s, True) for k, s in enumerate(c.symetries)]
-    for k, s, axe in etapes:
-        reste = zone == 0
-        if not reste.any():
-            break
-        image = {v: x[reste] for v, x in valeurs.items()}
-        if s is not None:
-            image = _image(s, image)
-        if axe:
-            image = _sur_axe(image)
-        indices = np.flatnonzero(reste)[_calcule(c, image)]
-        zone[indices], par[indices] = 2, k
-    return zone, par
+_dans_intervalle = dans_intervalle
+_dans = dans_sous_domaine
+_image = image
+_calcule = calcule
+_sur_axe = sur_axe
+_zones = zones
 
 
 def _valeurs(

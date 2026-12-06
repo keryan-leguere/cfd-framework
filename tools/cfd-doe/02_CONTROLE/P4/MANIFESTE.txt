@@ -1,0 +1,16 @@
+Jalon P4 — régénérer : python 02_CONTROLE/generer_controle.py --jalon P4
+
+cartesien : codes de sortie vol 0, domaine 0, remplir 0
+polaire : codes de sortie vol 0, domaine 0, remplir 0
+
+Pour chaque repère (CARTESIEN/, POLAIRE/) :
+console_vol.txt : étude, groupe, plages tirées du lot ; ligne « sous-domaines de la
+  partie 1 » ≈ pavé / ordre du groupe ; ligne « masque » ≈ « cellules + marge » / ordre
+  du groupe ; NPR croisé (×5 sur toutes les lignes)
+DOMAINE_VOL/masque.csv : colonnes mach, NPR, variables du repère, sous_domaine
+DOMAINE_VOL/REMPLISSAGE_VOL.yaml : lisible, éditable, relance la partie 2 telle quelle
+ETUDE_LOT.yaml + console_partie1.txt : la partie 1 sur les plages tirées du lot
+console_partie2.txt : un plan « masque », autant de calculs que de lignes de masque.csv
+FIGURES_VOL/03_occupation : nuage **replié** (α ≥ 0 ou φa dans le secteur)
+FIGURES_PARTIE1/ : domaine de la partie 1, pour situer le domaine de vol
+DOE/ : doe.csv + figures de la partie 2 (zones calculé / déduit, points du masque)

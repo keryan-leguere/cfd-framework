@@ -23,6 +23,7 @@ Forme (tout est facultatif sauf ``etude``) ::
 
     exclure:                         # points écartés de tous les plans
       - mach >= 2 and alpha > 10
+    masque: masque.csv               # nœuds admis (écrit par cfd-doe vol) ; chemin relatif au fichier
 
     sortie: {dossier: DOE, csv: doe.csv, figures: true, tous_les_csv: false,
              formats: [png, pdf]}
@@ -75,6 +76,7 @@ CLES_ADMISES: tuple[str, ...] = (
     "plans",
     "retenu",
     "exclure",
+    "masque",
     "sortie",
 )
 
@@ -178,6 +180,8 @@ class Remplissage:
     exclure: tuple[str, ...] = ()
     sortie: Sortie = field(default_factory=Sortie)
     source: Path | None = None
+    #: Nœuds admis (``masque.csv`` de ``cfd-doe vol``) ; ``None`` : tout le sous-domaine.
+    masque: Path | None = None
 
     @property
     def plan_retenu(self) -> PlanSpec:
@@ -366,7 +370,21 @@ def remplissage_depuis_dict(
         exclure=_conditions("exclure", donnees.get("exclure")),
         sortie=sortie,
         source=source,
+        masque=_chemin_masque(donnees.get("masque"), source),
     )
+
+
+def _chemin_masque(valeur: object, source: Path | None) -> Path | None:
+    if valeur is None:
+        return None
+    if not isinstance(valeur, str):
+        raise ErreurRemplissage("masque : chemin du fichier masque.csv écrit par cfd-doe vol")
+    chemin = Path(valeur)
+    if not chemin.is_absolute() and source is not None:
+        chemin = source.parent / chemin
+    if not chemin.is_file():
+        raise ErreurRemplissage(f"masque : fichier introuvable : {chemin}")
+    return chemin
 
 
 def charger_remplissage(chemin: str | Path) -> Remplissage:

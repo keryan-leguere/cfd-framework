@@ -4,12 +4,16 @@
 
     nom: Fusée, lot de 24 tirs
     lot: LOT.yaml                    # YAML avec une section lot: (cfd-trajcast), ou la section en ligne
-    grille:                          # la grille de la future table ; un axe = une grandeur du lot
+    etude: ETUDE.yaml                # partie 1 : symétries, repère ; sans elle, pas de repli
+    grille:                          # la grille de la future table
       mach: [0.1, 0.3, 0.5, 0.7, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.7]
       alpha: {pas: 2.5}              # niveaux multiples du pas, encadrant le lot
       beta: {pas: 2.5}
       DM: {pas: 2.5, de: -20, a: 20} # bornes imposées
-      NPR: {valeurs: [1, 10, 100, 1000, 3000]}
+      altitude: [0, 5000, 10000, 20000]   # grandeur du lot : lue à chaque instant
+    parametres:                      # axes croisés : NE viennent PAS de la trajectoire,
+      NPR: [1, 10, 100, 1000, 3000]  # chaque point de vol est calculé à chaque niveau
+    plans: {masque: {type: factoriel}}   # plans de la partie 2 (REMPLISSAGE_VOL.yaml généré)
     poids: impulsion                 # temps | impulsion (q̄·dt) | uniforme : pondère les HDR
     hdr: [0.99, 0.999]               # parts du poids comparées dans le rapport
     marge: {alpha: 1, beta: 1}       # cellules ajoutées de part et d'autre, par axe
@@ -47,6 +51,8 @@ _CLES = {
     "etude",
     "lot",
     "grille",
+    "parametres",
+    "plans",
     "poids",
     "hdr",
     "marge",
@@ -110,6 +116,10 @@ class Vol:
     validation: Validation = field(default_factory=Validation)
     dossier: Path = Path("DOMAINE_VOL")
     source: str = ""
+    #: Axes croisés (NPR…) : indépendants de la trajectoire, tous leurs niveaux à chaque point.
+    parametres: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
+    #: Plans de la partie 2, recopiés tels quels dans le REMPLISSAGE_VOL.yaml généré.
+    plans: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def axes(self) -> tuple[str, ...]:
@@ -240,6 +250,30 @@ def vol_depuis_dict(d: Mapping[str, Any], base: Path, source: str = "") -> Vol:
     if not isinstance(sortie, Mapping) or set(sortie) - {"dossier"}:
         raise ErreurVol("sortie : {dossier: …}")
     etude = d.get("etude")
+    if etude is not None and not (base / str(etude)).is_file():
+        raise ErreurVol(f"etude : fichier introuvable : {base / str(etude)}")
+    bruts = d.get("parametres") or {}
+    if not isinstance(bruts, Mapping):
+        raise ErreurVol("parametres : {nom: [niveaux]}")
+    parametres: dict[str, tuple[float, ...]] = {}
+    for nom, niveaux in bruts.items():
+        ou = f"parametres.{nom}"
+        if str(nom) in axes:
+            raise ErreurVol(
+                f"{ou} : déjà un axe de la grille ; un paramètre croisé ne se lit pas "
+                "sur la trajectoire, il n'y figure pas"
+            )
+        if not isinstance(niveaux, list) or not niveaux:
+            raise ErreurVol(f"{ou} : une liste de niveaux")
+        valeurs = tuple(sorted(_nombre(v, ou) for v in niveaux))
+        if len(set(valeurs)) != len(valeurs):
+            raise ErreurVol(f"{ou} : niveau en double")
+        parametres[str(nom)] = valeurs
+    plans = d.get("plans") or {}
+    if not isinstance(plans, Mapping):
+        raise ErreurVol("plans : {nom: {type: …}} (format du fichier de remplissage)")
+    if plans and etude is None:
+        raise ErreurVol("plans : demande une etude (la partie 2 remplit ses sous-domaines)")
     return Vol(
         lot=lot,
         grille=grille,
@@ -255,6 +289,8 @@ def vol_depuis_dict(d: Mapping[str, Any], base: Path, source: str = "") -> Vol:
         validation=_validation(d.get("validation")),
         dossier=base / str(sortie.get("dossier", "DOMAINE_VOL")),
         source=source,
+        parametres=parametres,
+        plans=dict(plans),
     )
 
 

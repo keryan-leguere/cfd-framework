@@ -6,18 +6,26 @@ aux descriptions plus grossières (pavé global de la partie 1, pavés par bande
 cfd-traj) et aux régions de plus haute densité (HDR, pondérées par le temps ou par q̄·dt),
 puis mesure la couverture de tirs non vus.
 
-Pas encore de symétrie ici (jalon P4) : les nœuds sont comptés dans le domaine complet.
+Avec une étude (``etude:`` dans ``VOL.yaml``), le lot est d'abord replié dans les sous-domaines
+de la partie 1 (:mod:`cfd_doe.engine.lot_replie`) et les sommets retenus deviennent le
+**masque** de la partie 2 (``masque.csv`` + ``REMPLISSAGE_VOL.yaml`` prêt à ``cfd-doe remplir``).
+Sans étude, les nœuds sont comptés dans le domaine complet, sans symétrie.
+
+Les paramètres croisés (``parametres`` : NPR…) ne viennent pas de la trajectoire : chaque nœud
+de vol est calculé à chacun de leurs niveaux. Tous les comptes de nœuds les incluent.
 """
 
 from __future__ import annotations
 
 import csv
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import yaml
 from numpy.typing import NDArray
 
 from cfd_doe.core.occupation import (
@@ -31,7 +39,7 @@ from cfd_doe.core.occupation import (
 )
 from cfd_doe.data.format import nombre_csv
 from cfd_doe.data.lot import LotVol
-from cfd_doe.data.vol import AxeGrille, ErreurVol, Vol
+from cfd_doe.data.vol import ErreurVol, Vol
 from cfd_doe.engine.couverture import (
     Couverture,
     PointCouverture,
@@ -40,6 +48,14 @@ from cfd_doe.engine.couverture import (
     points_du_lot,
     validation_croisee,
 )
+from cfd_doe.engine.lot_replie import (
+    NOM_REMPLISSAGE,
+    LotReplie,
+    chemin_relatif,
+    niveaux_axe,
+    replier_lot,
+)
+from cfd_doe.engine.repliement import calcule, dans_sous_domaine, replier_tableaux
 
 __all__ = [
     "DomaineVol",
@@ -51,22 +67,8 @@ __all__ = [
 ]
 
 Entiers = NDArray[np.int64]
-#: Décimales des niveaux générés par un pas (évite 2.5000000000000004).
-DECIMALES = 9
-
-
-def _niveaux(axe: AxeGrille, valeurs: NDArray[np.float64]) -> NDArray[np.float64]:
-    if axe.valeurs is not None:
-        return np.asarray(axe.valeurs, dtype=float)
-    assert axe.pas is not None
-    pas = axe.pas
-    if axe.de is not None and axe.a is not None:
-        bas, haut = axe.de, axe.a
-    else:
-        bas = math.floor(float(valeurs.min()) / pas + 1e-9) * pas
-        haut = math.ceil(float(valeurs.max()) / pas - 1e-9) * pas
-    n = max(2, round((haut - bas) / pas) + 1)
-    return np.round(bas + pas * np.arange(n), DECIMALES)
+#: Au-delà, les nœuds de la grille complète ne sont pas énumérés pour compter les sous-domaines.
+NOEUDS_ENUMERABLES = 20_000_000
 
 
 def resoudre_grille(vol: Vol, lot: LotVol) -> Grille:
@@ -77,7 +79,7 @@ def resoudre_grille(vol: Vol, lot: LotVol) -> Grille:
             f"grille : axe(s) {', '.join(absents)} absent(s) du lot ; grandeurs du lot : "
             f"{', '.join(sorted(lot.valeurs))}"
         )
-    return Grille(vol.axes, tuple(_niveaux(a, lot[a.nom]) for a in vol.grille))
+    return Grille(vol.axes, tuple(niveaux_axe(a, lot[a.nom]) for a in vol.grille))
 
 
 def poids_du_lot(lot: LotVol) -> dict[str, NDArray[np.float64]]:
@@ -114,6 +116,24 @@ class DomaineVol:
     generalisation: tuple[PointCouverture, ...]
     couverture_test: Couverture | None
     lot_test: LotVol | None
+    #: Avec une étude : le lot replié, le contexte de la partie 2, la grille de référence.
+    repli: LotReplie | None = None
+    #: Nœuds du masque (repliés, paramètres croisés compris), par colonne du DOE.
+    masque: dict[str, NDArray[np.float64]] | None = None
+    #: Sous-domaine de chaque nœud du masque.
+    masque_sous_domaine: NDArray[np.int64] | None = None
+    notes: tuple[str, ...] = ()
+    #: Le lot tel que lu, avant repli (``None`` sans étude : c'est ``lot``).
+    brut: LotVol | None = None
+
+    @property
+    def lot_brut(self) -> LotVol:
+        """Le lot tel que lu (avant repli)."""
+        return self.lot if self.brut is None else self.brut
+
+    @property
+    def n_croises(self) -> int:
+        return int(np.prod([len(v) for v in self.vol.parametres.values()], dtype=np.int64))
 
     @property
     def marges_index(self) -> dict[int, int]:
@@ -121,8 +141,27 @@ class DomaineVol:
 
 
 def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -> DomaineVol:
-    """Grille, occupation, marge, comparaison des descriptions, couverture."""
-    grille = resoudre_grille(vol, lot)
+    """Grille, occupation, marge, comparaison des descriptions, couverture (et repli, masque)."""
+    brut = lot
+    repli: LotReplie | None = None
+    notes: list[str] = []
+    if vol.etude is not None:
+        repli = replier_lot(vol, lot)
+        lot, grille = repli.lot, repli.grille
+        notes += repli.notes
+        absentes = [a for a in vol.marge if a not in grille.axes]
+        if absentes:
+            raise ErreurVol(
+                f"marge : {', '.join(absentes)} n'est pas un axe de la grille de travail "
+                f"({', '.join(grille.axes)})"
+            )
+        if vol.bandes_axe is not None and vol.bandes_axe not in grille.axes:
+            raise ErreurVol(
+                f"bandes.axe : {vol.bandes_axe} n'est pas un axe de la grille de travail"
+            )
+    else:
+        grille = resoudre_grille(vol, lot)
+    croise = int(np.prod([len(v) for v in vol.parametres.values()], dtype=np.int64))
     points = points_du_lot(lot, grille)
     poids = poids_du_lot(lot)
     occ = occuper(grille, points, poids)
@@ -130,12 +169,23 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
     cellules = dilater(occ.cellules, grille, marges, diagonales=vol.diagonales)
     noeuds = sommets(cellules)
 
-    pave = grille.n_noeuds
+    pave = grille.n_noeuds * croise
 
     def ligne(methode: str, n: int, note: str = "") -> LigneComparaison:
-        return LigneComparaison(methode, n, n / pave, note)
+        return LigneComparaison(methode, n * croise, n * croise / pave, note)
 
-    lignes = [ligne("pavé global (partie 1)", pave, "toute la grille")]
+    lignes = [LigneComparaison("pavé global (grille complète)", pave, 1.0, "toute la grille")]
+    if repli is not None:
+        n_sd = _noeuds_sous_domaines(repli)
+        if n_sd is not None:
+            lignes.append(
+                ligne(
+                    "sous-domaines de la partie 1",
+                    n_sd,
+                    f"{len(repli.contexte.sous_domaines)} sous-domaines, groupe d'ordre "
+                    f"{repli.contexte.ordre_groupe}",
+                )
+            )
     if vol.bandes_axe is not None:
         n = noeuds_par_bandes(grille, points, grille.index(vol.bandes_axe), vol.bandes_bornes)
         lignes.append(
@@ -166,6 +216,18 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
             )
         )
 
+    masque, sd_masque = None, None
+    if repli is not None:
+        masque, sd_masque, notes_masque = _masque(repli, grille.coordonnees(noeuds))
+        notes += notes_masque
+        lignes.append(
+            ligne(
+                "masque (sommets repliés)",
+                len(sd_masque) // croise,
+                "ce que cfd-doe remplir calculera",
+            )
+        )
+
     generalisation: list[PointCouverture] = []
     test_c: Couverture | None = None
     test_lot: LotVol | None = None
@@ -185,7 +247,134 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
         generalisation=tuple(generalisation),
         couverture_test=test_c,
         lot_test=test_lot,
+        repli=repli,
+        masque=masque,
+        masque_sous_domaine=sd_masque,
+        notes=tuple(dict.fromkeys(notes)),
+        brut=brut if repli is not None else None,
     )
+
+
+def _noeuds_sous_domaines(r: LotReplie) -> int | None:
+    """Nœuds de la grille complète (Mach et axes lus compris) dans les sous-domaines."""
+    c = r.contexte
+    niveaux = [np.asarray(c.niveaux[v], dtype=float) for v in c.libres]
+    n = int(np.prod([len(x) for x in niveaux], dtype=np.int64)) if niveaux else 1
+    if n > NOEUDS_ENUMERABLES:
+        return None
+    autres = int(np.prod(r.grille.forme_noeuds[: 1 + len(r.observes)], dtype=np.int64))
+    if not niveaux:
+        return autres
+    total = 0
+    grilles = np.meshgrid(*niveaux, indexing="ij")
+    plats = [g.ravel() for g in grilles]
+    for debut in range(0, n, 1_000_000):
+        valeurs = {v: plats[k][debut : debut + 1_000_000] for k, v in enumerate(c.libres)}
+        m = len(next(iter(valeurs.values())))
+        for v in c.variables:
+            if v not in valeurs:
+                valeurs[v] = np.full(m, c.reference[v])
+        total += int(calcule(c, valeurs).sum())
+    return total * autres
+
+
+def _masque(
+    r: LotReplie, coords: NDArray[np.float64]
+) -> tuple[dict[str, NDArray[np.float64]], NDArray[np.int64], list[str]]:
+    """Les sommets retenus, repliés à leur tour, croisés avec les paramètres croisés.
+
+    Un sommet d'une cellule visitée peut sortir des sous-domaines (la cellule chevauche un plan
+    de symétrie, le bord d'un secteur) : on calcule alors son image, qui est un nœud de la
+    grille puisque ses niveaux sont symétriques. Un sommet sans image (hors du disque des
+    braquages, hors des plages) est abandonné : les instants de sa cellule seront extrapolés
+    sur ce bord, et c'est dit.
+    """
+    c, g = r.contexte, r.grille
+    notes: list[str] = []
+    n = len(coords)
+    valeurs = {a: coords[:, k] for k, a in enumerate(g.axes)}
+    variables = {v: valeurs.get(v, np.full(n, c.reference[v])) for v in c.variables}
+    rep, ok = replier_tableaux(c, variables)
+    if not ok.all():
+        notes.append(
+            f"{int((~ok).sum())} sommet(s) sans image dans les sous-domaines (contraintes, "
+            "bords de plage) : abandonnés"
+        )
+    colonnes = ["mach", *r.observes, *c.libres]
+    table = np.stack([rep[a] if a in rep else valeurs[a] for a in colonnes], axis=1)[ok]
+    hors = _hors_grille(table, [g.niveaux[g.index(a)] for a in colonnes])
+    if hors.any():
+        # Sur l'axe αt = 0, le repli ramène φa à 0 en tournant les braquages : le nœud tombe
+        # entre deux niveaux de δmB, δnB. La table s'y déduit par interpolation ; on retient
+        # donc les nœuds de grille qui l'encadrent (eux-mêmes repliés).
+        encadrants = _encadrer(table[hors], [g.niveaux[g.index(a)] for a in colonnes])
+        valeurs_e = {a: encadrants[:, k] for k, a in enumerate(colonnes)}
+        vars_e = {
+            v: valeurs_e.get(v, np.full(len(encadrants), c.reference[v])) for v in c.variables
+        }
+        rep_e, ok_e = replier_tableaux(c, vars_e)
+        tab_e = np.stack([rep_e[a] if a in rep_e else valeurs_e[a] for a in colonnes], axis=1)[ok_e]
+        tab_e = tab_e[~_hors_grille(tab_e, [g.niveaux[g.index(a)] for a in colonnes])]
+        notes.append(
+            f"{int(hors.sum())} sommet(s) replié(s) entre les niveaux (axe αt = 0, où φa n'est "
+            f"qu'une convention) : remplacés par les {len(np.unique(tab_e, axis=0))} nœuds qui "
+            "les encadrent"
+        )
+        table = np.vstack([table[~hors], tab_e])
+    table = np.unique(np.round(table, 9) + 0.0, axis=0)
+    # sous-domaine de chaque nœud de vol
+    vals = {a: table[:, k] for k, a in enumerate(colonnes) if a in c.variables}
+    for v in c.variables:
+        vals.setdefault(v, np.full(len(table), c.reference[v]))
+    numero = np.zeros(len(table), dtype=np.int64)
+    for sd in reversed(c.sous_domaines):
+        numero[dans_sous_domaine(sd, vals)] = sd.numero
+    # croisement avec les paramètres croisés
+    croises = list(r.croises.items())
+    combinaisons = list(product(*(niv for _, niv in croises))) or [()]
+    lignes = np.repeat(table, len(combinaisons), axis=0)
+    numeros = np.repeat(numero, len(combinaisons))
+    masque: dict[str, NDArray[np.float64]] = {}
+    noms = ["mach", *r.observes, *(nom for nom, _ in croises), *c.libres]
+    for nom in noms:
+        if nom in colonnes:
+            masque[nom] = lignes[:, colonnes.index(nom)]
+        else:
+            k = [n_ for n_, _ in croises].index(nom)
+            masque[nom] = np.tile(
+                np.array([comb[k] for comb in combinaisons], dtype=float), len(table)
+            )
+    return masque, numeros, notes
+
+
+def _hors_grille(
+    table: NDArray[np.float64], niveaux: Sequence[NDArray[np.float64]]
+) -> NDArray[np.bool_]:
+    """Lignes dont une coordonnée n'est pas un niveau de sa colonne."""
+    hors = np.zeros(len(table), dtype=bool)
+    for k, niv in enumerate(niveaux):
+        if len(table):
+            proche = np.abs(table[:, k][:, None] - niv[None, :]).min(axis=1)
+            hors |= proche > 1e-7
+    return hors
+
+
+def _encadrer(
+    table: NDArray[np.float64], niveaux: Sequence[NDArray[np.float64]]
+) -> NDArray[np.float64]:
+    """Les nœuds de grille aux sommets de la cellule de chaque ligne (niveaux exacts gardés)."""
+    lignes: list[tuple[float, ...]] = []
+    for ligne in table:
+        choix: list[tuple[float, ...]] = []
+        for x, niv in zip(ligne, niveaux):
+            i = int(np.argmin(np.abs(niv - x)))
+            if abs(niv[i] - x) <= 1e-7:
+                choix.append((float(niv[i]),))
+            else:
+                j = int(np.clip(np.searchsorted(niv, x) - 1, 0, len(niv) - 2))
+                choix.append((float(niv[j]), float(niv[j + 1])))
+        lignes += list(product(*choix))
+    return np.unique(np.array(lignes, dtype=float), axis=0)
 
 
 def _pc(f: float) -> str:
@@ -210,10 +399,39 @@ def ecrire_domaine(d: DomaineVol, dossier: str | Path) -> list[tuple[Path, str]]
     g = d.grille
     ecrits: list[tuple[Path, str]] = []
 
-    chemin = dossier / "noeuds.csv"
-    coords = g.coordonnees(d.noeuds)
-    _ecrire(chemin, g.axes, [[nombre_csv(x) for x in ligne] for ligne in coords])
-    ecrits.append((chemin, f"{len(d.noeuds)} nœuds à calculer (sommets des cellules + marge)"))
+    if d.masque is not None and d.repli is not None and d.masque_sous_domaine is not None:
+        chemin = dossier / "masque.csv"
+        noms = list(d.masque)
+        n = len(d.masque_sous_domaine)
+        _ecrire(
+            chemin,
+            [*noms, "sous_domaine"],
+            [
+                [*(nombre_csv(d.masque[k][i]) for k in noms), int(d.masque_sous_domaine[i])]
+                for i in range(n)
+            ],
+        )
+        ecrits.append((chemin, f"{n} nœuds admis pour la partie 2 (repliés)"))
+        chemin = dossier / NOM_REMPLISSAGE
+        chemin.write_text(_yaml_remplissage(d, dossier), encoding="utf-8")
+        ecrits.append((chemin, "remplissage prêt : cfd-doe remplir " + chemin.name))
+    else:
+        chemin = dossier / "noeuds.csv"
+        coords = g.coordonnees(d.noeuds)
+        croises = list(d.vol.parametres.items())
+        combinaisons = list(product(*(niv for _, niv in croises))) or [()]
+        _ecrire(
+            chemin,
+            [*g.axes, *(nom for nom, _ in croises)],
+            [
+                [*(nombre_csv(x) for x in ligne), *(nombre_csv(x) for x in comb)]
+                for ligne in coords
+                for comb in combinaisons
+            ],
+        )
+        ecrits.append(
+            (chemin, f"{len(d.noeuds) * len(combinaisons)} nœuds à calculer (sommets + marge)")
+        )
 
     chemin = dossier / "cellules.csv"
     occ = d.occupation
@@ -270,6 +488,20 @@ def ecrire_domaine(d: DomaineVol, dossier: str | Path) -> list[tuple[Path, str]]
         ecrits.append((chemin, "couverture de tirs tenus à l'écart"))
 
     manques = hors_domaine(d.lot, g, d.couverture_lot.couvert)
+    if d.repli is not None and d.repli.hors_etude is not None:
+        he = d.repli.hors_etude
+        for i in range(he.n_instants):
+            ligne: dict[str, object] = {"tir": he.noms_tirs[int(he.tir[i])]}
+            if he.phase is not None:
+                ligne["phase"] = he.noms_phases[int(he.phase[i])]
+            if "t" in he.valeurs:
+                ligne["t"] = float(he["t"][i])
+            for axe in g.axes:
+                if axe in he.valeurs:
+                    ligne[axe] = float(he[axe][i])
+            ligne["qbar"] = float(he["qbar"][i])
+            ligne["cause"] = "hors de l'étude (partie 1)"
+            manques.append(ligne)
     if d.couverture_test is not None and d.lot_test is not None:
         manques_test = hors_domaine(d.lot_test, g, d.couverture_test.couvert)
         for m in manques_test:
@@ -281,3 +513,42 @@ def ecrire_domaine(d: DomaineVol, dossier: str | Path) -> list[tuple[Path, str]]
         _ecrire(chemin, entete, [[_valeur(m.get(k, "")) for k in entete] for m in manques])
         ecrits.append((chemin, f"{len(manques)} instants non couverts, nommés"))
     return ecrits
+
+
+def _yaml_remplissage(d: DomaineVol, dossier: Path) -> str:
+    """Le fichier de remplissage de la partie 2, masque compris, à éditer (plans) si besoin."""
+    assert d.repli is not None
+    r, c = d.repli, d.repli.contexte
+    etude: Any
+    if r.plages_du_lot:
+        contenu = yaml.safe_load(Path(str(d.vol.etude)).read_text(encoding="utf-8"))
+        variables = dict(contenu.get("variables") or {})
+        for v, i in r.plages_du_lot.items():
+            variables[v] = [i.bas, i.haut]
+        contenu["variables"] = variables
+        etude = contenu
+    else:
+        etude = chemin_relatif(Path(str(d.vol.etude)), dossier)
+    parametres = {
+        p.nom: {"niveaux": list(p.niveaux), **({"discret": True} if p.nom in r.observes else {})}
+        for p in c.parametres
+    }
+    donnees = {
+        "nom": c.remplissage.nom,
+        "etude": etude,
+        "repere": c.reduction.repere,
+        "mach": list(c.machs),
+        "parametres": parametres,
+        "niveaux": {v: list(c.niveaux[v]) for v in c.libres},
+        "masque": "masque.csv",
+        "plans": dict(d.vol.plans) or {"masque": {"type": "factoriel"}},
+        "sortie": {"dossier": "DOE"},
+    }
+    entete = (
+        "# Écrit par cfd-doe vol (partie 3) : la partie 2 restreinte aux nœuds du domaine de vol.\n"
+        "#   cfd-doe remplir " + NOM_REMPLISSAGE + "\n"
+        "# Les plans se choisissent dans VOL.yaml (clé plans) ou ici, à la main.\n\n"
+    )
+    return entete + yaml.safe_dump(
+        donnees, allow_unicode=True, sort_keys=False, default_flow_style=None
+    )

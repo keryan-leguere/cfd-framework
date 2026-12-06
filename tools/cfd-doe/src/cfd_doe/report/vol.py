@@ -69,9 +69,36 @@ def _entete(d: DomaineVol) -> Table:
             "uniforme": " : un par instant",
         }[d.vol.poids],
     )
-    t.add_row("symétries", Text("non exploitées à ce stade (jalon P4)", style=theme.ATTENTION))
-    for r in lot.remarques:
-        t.add_row("lot", Text(r, style=theme.ATTENTION))
+    r = d.repli
+    if r is None:
+        t.add_row(
+            "symétries",
+            Text("aucune (pas d'étude dans VOL.yaml) : domaine complet", style=theme.ATTENTION),
+        )
+    else:
+        c = r.contexte
+        t.add_row(
+            "étude",
+            f"{r.etude.nom} : {r.etude.trajectoire.nom}, {r.etude.geometrie.nom}, "
+            f"repère {c.reduction.repere}",
+        )
+        t.add_row(
+            "symétries",
+            f"groupe d'ordre {c.ordre_groupe}, {len(c.sous_domaines)} sous-domaines ; "
+            "chaque instant est replié sur son représentant",
+        )
+        if r.hors_etude is not None:
+            t.add_row(
+                "hors étude",
+                Text(
+                    f"{r.hors_etude.n_instants} instant(s) sans image dans les sous-domaines",
+                    style=theme.ATTENTION,
+                ),
+            )
+    for note in d.notes:
+        t.add_row("note", Text(note, style=theme.DISCRET))
+    for remarque in lot.remarques:
+        t.add_row("lot", Text(remarque, style=theme.ATTENTION))
     return t
 
 
@@ -86,17 +113,31 @@ def _grille(d: DomaineVol) -> Table:
             ("définition", "left"),
         ],
     )
-    for spec, niv in zip(d.vol.grille, d.grille.niveaux):
+    specs = {a.nom: a for a in d.vol.grille}
+    for nom, niv in zip(d.grille.axes, d.grille.niveaux):
+        spec = specs.get(nom)
+        if d.repli is not None and nom in d.repli.contexte.libres:
+            quoi = "symétrisés, plage de l'étude" + (f" ({spec.decrire()})" if spec else "")
+        else:
+            quoi = spec.decrire() if spec else "par défaut"
         t.add_row(
-            spec.nom,
+            nom,
             str(niv.size),
             formater_nombre(float(niv[0]), 3),
             formater_nombre(float(niv[-1]), 3),
-            Text(spec.decrire(), style=theme.DISCRET),
+            Text(quoi, style=theme.DISCRET),
+        )
+    for nom, niv_c in d.vol.parametres.items():
+        t.add_row(
+            nom,
+            str(len(niv_c)),
+            formater_nombre(niv_c[0], 3),
+            formater_nombre(niv_c[-1], 3),
+            Text("croisé : tous les niveaux à chaque point de vol", style=theme.ACCENT),
         )
     t.add_row(
         Text("pavé", style=theme.DISCRET),
-        Text(_entier(d.grille.n_noeuds), style=theme.DISCRET),
+        Text(_entier(d.grille.n_noeuds * d.n_croises), style=theme.DISCRET),
         "",
         "",
         Text("nœuds de la table complète", style=theme.DISCRET),

@@ -83,7 +83,143 @@ def controle_p3(sortie: Path) -> list[str]:
     ]
 
 
-JALONS: dict[str, Callable[[Path], list[str]]] = {"P3": controle_p3}
+def _executer(arguments: list[str], console: Path) -> int:
+    """Lance la CLI cfd-doe, sortie console capturée (100 colonnes)."""
+    import os
+
+    from cfd_doe.cli.main import main
+
+    os.environ["COLUMNS"] = "100"
+    tampon = io.StringIO()
+    with redirect_stdout(tampon):
+        code = main(arguments)
+    console.write_text(tampon.getvalue(), encoding="utf-8")
+    return code
+
+
+def controle_p4(sortie: Path) -> list[str]:
+    """Le lot replié par la partie 1, en cartésien et en polaire, puis la partie 2 sur le masque."""
+    lignes: list[str] = []
+    for repere, grille, marge in (
+        (
+            "cartesien",
+            {
+                "alpha": {"pas": 2.5},
+                "beta": {"pas": 2.5},
+                "DM": {"pas": 2.5},
+                "DN": {"pas": 2.5},
+                "DL": {"pas": 2.5},
+            },
+            {"alpha": 1, "beta": 1},
+        ),
+        (
+            "polaire",
+            {
+                "alphat": {"pas": 2.5},
+                "phia": {"pas": 15},
+                "DMB": {"pas": 2.5},
+                "DNB": {"pas": 2.5},
+                "DL": {"pas": 2.5},
+            },
+            {"alphat": 1, "phia": 1},
+        ),
+    ):
+        dossier = sortie / repere.upper()
+        dossier.mkdir()
+        (dossier / "ETUDE.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "etude": {"nom": "LOT_EXEMPLE"},
+                    "trajectoire": "6DOF",
+                    "geometrie": "cruciforme",
+                    "repere": repere,
+                },
+                allow_unicode=True,
+                sort_keys=False,
+            ),
+            encoding="utf-8",
+        )
+        vol = {
+            "nom": f"lot d'exemple, repère {repere}",
+            "lot": str(_lot_exemple()),
+            "etude": "ETUDE.yaml",
+            "grille": {"mach": MACH, **grille},
+            "parametres": {"NPR": [1, 10, 100, 1000, 3000]},
+            "poids": "impulsion",
+            "hdr": [0.99, 0.999],
+            "marge": marge,
+            "validation": {"tenus_a_l_ecart": 0.25, "tirages": 3, "graine": 0},
+        }
+        chemin = dossier / "VOL.yaml"
+        chemin.write_text(
+            yaml.safe_dump(vol, allow_unicode=True, sort_keys=False), encoding="utf-8"
+        )
+        domaine = dossier / "DOMAINE_VOL"
+        code_vol = _executer(
+            [
+                "vol",
+                str(chemin),
+                "-v",
+                "--sortie",
+                str(domaine),
+                "--figures",
+                str(dossier / "FIGURES_VOL"),
+                "--formats",
+                "svg",
+                "png",
+            ],
+            dossier / "console_vol.txt",
+        )
+        # la partie 1 sur l'étude telle que cfd-doe vol l'a complétée (plages tirées du lot)
+        etude_lot = yaml.safe_load((domaine / "REMPLISSAGE_VOL.yaml").read_text(encoding="utf-8"))[
+            "etude"
+        ]
+        if isinstance(etude_lot, str):
+            etude_lot = yaml.safe_load((domaine / etude_lot).read_text(encoding="utf-8"))
+        (dossier / "ETUDE_LOT.yaml").write_text(
+            yaml.safe_dump(etude_lot, allow_unicode=True, sort_keys=False), encoding="utf-8"
+        )
+        code_dom = _executer(
+            [
+                "domaine",
+                str(dossier / "ETUDE_LOT.yaml"),
+                "--verbose",
+                "--figures",
+                str(dossier / "FIGURES_PARTIE1"),
+            ],
+            dossier / "console_partie1.txt",
+        )
+        code_rem = _executer(
+            [
+                "remplir",
+                str(domaine / "REMPLISSAGE_VOL.yaml"),
+                "-v",
+                "--sortie",
+                str(dossier / "DOE"),
+            ],
+            dossier / "console_partie2.txt",
+        )
+        lignes.append(
+            f"{repere} : codes de sortie vol {code_vol}, domaine {code_dom}, remplir {code_rem}"
+        )
+    lignes += [
+        "",
+        "Pour chaque repère (CARTESIEN/, POLAIRE/) :",
+        "console_vol.txt : étude, groupe, plages tirées du lot ; ligne « sous-domaines de la",
+        "  partie 1 » ≈ pavé / ordre du groupe ; ligne « masque » ≈ « cellules + marge » / ordre",
+        "  du groupe ; NPR croisé (×5 sur toutes les lignes)",
+        "DOMAINE_VOL/masque.csv : colonnes mach, NPR, variables du repère, sous_domaine",
+        "DOMAINE_VOL/REMPLISSAGE_VOL.yaml : lisible, éditable, relance la partie 2 telle quelle",
+        "ETUDE_LOT.yaml + console_partie1.txt : la partie 1 sur les plages tirées du lot",
+        "console_partie2.txt : un plan « masque », autant de calculs que de lignes de masque.csv",
+        "FIGURES_VOL/03_occupation : nuage **replié** (α ≥ 0 ou φa dans le secteur)",
+        "FIGURES_PARTIE1/ : domaine de la partie 1, pour situer le domaine de vol",
+        "DOE/ : doe.csv + figures de la partie 2 (zones calculé / déduit, points du masque)",
+    ]
+    return lignes
+
+
+JALONS: dict[str, Callable[[Path], list[str]]] = {"P3": controle_p3, "P4": controle_p4}
 
 
 def main() -> int:
