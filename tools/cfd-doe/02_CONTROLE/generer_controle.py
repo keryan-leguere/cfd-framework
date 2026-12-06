@@ -219,7 +219,86 @@ def controle_p4(sortie: Path) -> list[str]:
     return lignes
 
 
-JALONS: dict[str, Callable[[Path], list[str]]] = {"P3": controle_p3, "P4": controle_p4}
+def controle_p5(sortie: Path) -> list[str]:
+    """Le cas polaire de P4 avec deux niveaux de fidélité, coût, marges, revue, six figures."""
+    (sortie / "ETUDE.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "etude": {"nom": "LOT_EXEMPLE"},
+                "trajectoire": "6DOF",
+                "geometrie": "cruciforme",
+                "repere": "polaire",
+            },
+            allow_unicode=True,
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    vol = {
+        "nom": "lot d'exemple, deux niveaux de fidélité",
+        "lot": str(_lot_exemple()),
+        "etude": "ETUDE.yaml",
+        "grille": {
+            "mach": MACH,
+            "alphat": {"pas": 2.5},
+            "phia": {"pas": 15},
+            "DMB": {"pas": 2.5},
+            "DNB": {"pas": 2.5},
+            "DL": {"pas": 2.5},
+        },
+        "parametres": {"NPR": [1, 10, 100, 1000, 3000]},
+        "poids": "impulsion",
+        "hdr": [0.99, 0.999],
+        "fidelite": {"fin": 0.99, "grossier": "tout"},
+        "marge": {"alphat": 1, "phia": 1},
+        "bandes": {"axe": "mach", "bornes": [0.1, 0.8, 1.2, 2.0, 3.0, 4.7]},
+        "validation": {"tenus_a_l_ecart": 0.25, "tirages": 3, "graine": 0},
+    }
+    chemin = sortie / "VOL.yaml"
+    chemin.write_text(yaml.safe_dump(vol, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    domaine = sortie / "DOMAINE_VOL"
+    code_vol = _executer(
+        [
+            "vol",
+            str(chemin),
+            "-v",
+            "--sortie",
+            str(domaine),
+            "--figures",
+            str(sortie / "FIGURES"),
+            "--formats",
+            "svg",
+            "png",
+            "--revue",
+        ],
+        sortie / "console_vol.txt",
+    )
+    code_rem = _executer(
+        ["remplir", str(domaine / "REMPLISSAGE_VOL.yaml"), "--sortie", str(sortie / "DOE")],
+        sortie / "console_partie2.txt",
+    )
+    return [
+        f"codes de sortie : vol {code_vol}, remplir {code_rem}",
+        "",
+        "console_vol.txt :",
+        "  « niveau fin » < « niveau grossier » = « cellules visitées + marge » ;",
+        "  Choix de la marge : la retenue est-elle au coude (au-delà, peu de couverture en plus) ?",
+        "  Coût : nœuds par maillage (complet / demi / secteur), équivalents configuration complète",
+        "DOMAINE_VOL/masque.csv : colonnes niveau et maillage ; cout.csv, marges.csv",
+        "DOMAINE_VOL/revue.xlsx : 8 feuilles (Synthèse … Hors domaine), lisibles sans le reste",
+        "DOMAINE_VOL/REMPLISSAGE_VOL.yaml : un plan factoriel par niveau (niveaux_masque)",
+        "console_partie2.txt : plan fin = nœuds « fin », plan grossier = tout le masque",
+        "FIGURES/04_marges : coût contre couverture de tirs non vus, par marge",
+        "FIGURES/05_hors_domaine : les instants manqués sont-ils au bord (bas Mach, grands αt) ?",
+        "FIGURES/06_masque : le niveau fin couvre-t-il le cœur de l'impulsion (Mach 2–4,7) ?",
+    ]
+
+
+JALONS: dict[str, Callable[[Path], list[str]]] = {
+    "P3": controle_p3,
+    "P4": controle_p4,
+    "P5": controle_p5,
+}
 
 
 def main() -> int:

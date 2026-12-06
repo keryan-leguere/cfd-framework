@@ -22,7 +22,7 @@ import math
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations, product
 from pathlib import Path
 from typing import Any
@@ -1576,7 +1576,9 @@ def _choisir_variance_maximale(
     quotas, _, _ = _quotas(c, n_candidats, ch.reel("part_plans", PART_PLANS, 0.0, 1.0))
     candidats: list[tuple[dict[str, float], dict[str, float]]] = []
     for sd, quota in quotas:
-        candidats += _tirer_dans(c, sd, quota, continus, "halton", graine + sd.numero, 1)
+        candidats += _tirer_dans(
+            c, sd, quota, continus, "halton", graine + sd.numero, 1, condition.get("mach")
+        )
     if ch.exclusions:
         nominaux = {p.nom: p.nominal for p in c.parametres}
         candidats = [
@@ -1733,8 +1735,17 @@ def remplir(remplissage: Remplissage, seulement: Sequence[str] | None = None) ->
     for spec in remplissage.plans:
         if seulement is not None and spec.nom not in seulement:
             continue
-        plans.append(_CONSTRUCTEURS[spec.type](_Chantier(contexte, spec)))
+        plans.append(_CONSTRUCTEURS[spec.type](_Chantier(_contexte_du_plan(contexte, spec), spec)))
     return Resultat(contexte, tuple(plans))
+
+
+def _contexte_du_plan(c: Contexte, spec: PlanSpec) -> Contexte:
+    """Le contexte vu par un plan : ``niveaux_masque`` restreint le masque."""
+    if not spec.niveaux_masque:
+        return c
+    if c.masque is None:
+        raise ErreurRemplissage(f"plan {spec.nom} : niveaux_masque sans masque")
+    return replace(c, masque=c.masque.restreindre(spec.niveaux_masque))
 
 
 # ---------------------------------------------------------------------------

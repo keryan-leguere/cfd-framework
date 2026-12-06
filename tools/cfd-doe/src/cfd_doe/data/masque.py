@@ -4,7 +4,9 @@
 au format :func:`cfd_doe.data.format.nombre_csv`), lu par ``cfd-doe remplir`` (clé
 ``masque:`` du fichier de remplissage). Les colonnes sont celles d'un point du DOE —
 ``mach``, paramètres, variables du repère de travail — et toute colonne absente du masque est
-libre. Les colonnes ``sous_domaine`` et ``niveau`` sont informatives.
+libre. La colonne ``sous_domaine`` est informative ; ``niveau`` nomme le niveau de fidélité le
+plus étroit qui contient le nœud (``fin``, ``grossier``…) : un plan la lit par son option
+``niveaux_masque`` (les niveaux qu'il accepte).
 
 **Règle d'admission** (:meth:`Masque.admet`) : un point est admis si tous les sommets de la plus
 petite cellule de grille qui le contient sont dans le masque. Sur une colonne, une valeur
@@ -17,7 +19,7 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import product
 from pathlib import Path
 
@@ -27,7 +29,7 @@ from cfd_doe.data.format import DECIMALES_NOEUD
 __all__ = ["COLONNES_INFO", "ErreurMasque", "Masque", "lire_masque"]
 
 #: Colonnes du masque qui ne sont pas des coordonnées.
-COLONNES_INFO = ("sous_domaine", "niveau")
+COLONNES_INFO = ("sous_domaine", "niveau", "maillage")
 #: Écart toléré entre une valeur et un niveau de grille.
 TOLERANCE_NIVEAU = 1e-7
 
@@ -47,6 +49,29 @@ class Masque:
     colonnes: tuple[str, ...]
     cles: frozenset[tuple[float, ...]]
     source: str = ""
+    #: Niveau de fidélité de chaque nœud (colonne ``niveau``), vide sans niveaux.
+    niveaux: Mapping[tuple[float, ...], str] = field(default_factory=dict)
+
+    @property
+    def noms_niveaux(self) -> tuple[str, ...]:
+        """Les niveaux présents, dans l'ordre de première apparition."""
+        return tuple(dict.fromkeys(self.niveaux.values()))
+
+    def restreindre(self, noms: Sequence[str]) -> Masque:
+        """Le masque réduit aux nœuds des niveaux ``noms``."""
+        inconnus = [n for n in noms if n not in self.noms_niveaux]
+        if inconnus:
+            raise ErreurMasque(
+                f"niveaux_masque : {', '.join(inconnus)} absent(s) du masque ; niveaux : "
+                f"{', '.join(self.noms_niveaux) or 'aucun (pas de colonne niveau)'}"
+            )
+        garde = frozenset(k for k in self.cles if self.niveaux.get(k) in noms)
+        return Masque(
+            self.colonnes,
+            garde,
+            f"{self.source} [{', '.join(noms)}]",
+            {k: v for k, v in self.niveaux.items() if k in garde},
+        )
 
     def __len__(self) -> int:
         return len(self.cles)
@@ -125,14 +150,19 @@ def lire_masque(chemin: str | Path, colonnes_admises: Sequence[str] | None = Non
                     f"masque {p.name} : colonne(s) {', '.join(hors)} inconnue(s) du plan ; "
                     f"colonnes du DOE : {', '.join(colonnes_admises)}"
                 )
+        i_niveau = entete.index("niveau") if "niveau" in entete else None
         cles = set()
+        niveaux: dict[tuple[float, ...], str] = {}
         for n, ligne in enumerate(lecteur, start=2):
             if not ligne:
                 continue
             try:
-                cles.add(_cle([float(ligne[i]) for i in index]))
+                cle = _cle([float(ligne[i]) for i in index])
             except (ValueError, IndexError):
                 raise ErreurMasque(f"masque {p.name}, ligne {n} : valeur non numérique") from None
+            cles.add(cle)
+            if i_niveau is not None and i_niveau < len(ligne) and ligne[i_niveau]:
+                niveaux[cle] = ligne[i_niveau]
     if not cles:
         raise ErreurMasque(f"masque {p.name} : aucun nœud")
-    return Masque(colonnes, frozenset(cles), str(p))
+    return Masque(colonnes, frozenset(cles), str(p), niveaux)

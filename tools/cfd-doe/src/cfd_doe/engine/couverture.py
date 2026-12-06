@@ -23,8 +23,11 @@ from cfd_doe.data.lot import LotVol
 from cfd_doe.data.vol import Validation
 
 __all__ = [
+    "ChoixMarge",
     "Couverture",
     "PointCouverture",
+    "candidats_marge",
+    "comparer_marges",
     "couvrir",
     "hors_domaine",
     "noeuds_du_lot",
@@ -147,3 +150,79 @@ def hors_domaine(
         ligne["cause"] = "hors grille" if not dedans[i] else "sommet non calculé"
         lignes.append(ligne)
     return lignes
+
+
+@dataclass(frozen=True)
+class ChoixMarge:
+    """Une marge candidate : nœuds du domaine (lot complet) et couverture de tirs non vus."""
+
+    nom: str
+    marges: Mapping[str, int]
+    diagonales: bool
+    noeuds: int
+    point: PointCouverture | None
+    retenue: bool
+
+
+def candidats_marge(
+    declaree: Mapping[str, int], diagonales: bool, axes: Sequence[str]
+) -> list[tuple[str, dict[str, int], bool]]:
+    """Aucune, la marge déclarée, ses variantes (diagonales, doublée) ; sans marge déclarée,
+    une cellule sur les deux premiers axes qui ne sont pas le Mach."""
+    angles = [a for a in axes if a != "mach"][:2]
+    base = {a: m for a, m in declaree.items() if m} or {a: 1 for a in angles}
+    candidats: list[tuple[str, dict[str, int], bool]] = [("aucune", {}, False)]
+
+    def nom(m: Mapping[str, int], diag: bool) -> str:
+        return ", ".join(f"{a} ±{k}" for a, k in m.items()) + (" + diagonales" if diag else "")
+
+    candidats.append((nom(base, False), dict(base), False))
+    candidats.append((nom(base, True), dict(base), True))
+    double = {a: 2 * k for a, k in base.items()}
+    candidats.append((nom(double, diagonales), double, diagonales))
+    vus: set[tuple[tuple[tuple[str, int], ...], bool]] = set()
+    uniques = []
+    for n, m, d in candidats:
+        cle = (tuple(sorted(m.items())), d)
+        if cle not in vus:
+            vus.add(cle)
+            uniques.append((n, m, d))
+    return uniques
+
+
+def comparer_marges(
+    lot: LotVol,
+    grille: Grille,
+    cellules_visitees: NDArray[np.int64],
+    declaree: Mapping[str, int],
+    diagonales: bool,
+    validation: Validation,
+    multiplicateur: int = 1,
+) -> list[ChoixMarge]:
+    """Chaque candidate : nœuds sur le lot complet, couverture au plus grand lot d'apprentissage.
+
+    Les tirages sont les mêmes pour toutes (même graine) : les écarts viennent de la marge.
+    """
+    from dataclasses import replace
+
+    _, _, tailles = tailles_apprentissage(lot.n_tirs, validation)
+    v = replace(validation, appris=tailles[-1:]) if tailles else validation
+    retenue_cle = (tuple(sorted((a, m) for a, m in declaree.items() if m)), diagonales)
+    choix = []
+    for nom, marges, diag in candidats_marge(declaree, diagonales, grille.axes):
+        index = {grille.index(a): m for a, m in marges.items()}
+        noeuds = len(sommets(dilater(cellules_visitees, grille, index, diagonales=diag)))
+        points, _, _ = (
+            validation_croisee(lot, grille, index, diag, v) if tailles else ([], None, None)
+        )
+        choix.append(
+            ChoixMarge(
+                nom=nom,
+                marges=marges,
+                diagonales=diag,
+                noeuds=noeuds * multiplicateur,
+                point=points[-1] if points else None,
+                retenue=(tuple(sorted(marges.items())), diag) == retenue_cle,
+            )
+        )
+    return choix

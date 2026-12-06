@@ -252,6 +252,18 @@ def cmd_vol(args: argparse.Namespace, sortie: _Sortie) -> int:
                 )
         except FiguresIndisponibles as erreur:
             sortie.out.print(f"[{theme.ATTENTION}]! {erreur}[/]")
+    if args.revue is not None:
+        from cfd_doe.report.revue import RevueIndisponible, ecrire_revue
+
+        try:
+            chemin = ecrire_revue(
+                domaine, Path(args.revue) if args.revue else dossier / "revue.xlsx"
+            )
+            sortie.out.print(
+                f"[{theme.OK}]écrit :[/] {chemin} [{theme.DISCRET}](classeur de revue)[/]"
+            )
+        except RevueIndisponible as erreur:
+            sortie.out.print(f"[{theme.ATTENTION}]! {erreur}[/]")
     return EXIT_OK
 
 
@@ -401,6 +413,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="tracer les figures (défaut : FIGURES/ dans le dossier de sortie)",
     )
     vol_.add_argument("--formats", nargs="+", metavar="FMT", help="formats des figures (svg pdf)")
+    vol_.add_argument(
+        "--revue",
+        nargs="?",
+        const="",
+        metavar="FICHIER",
+        help="classeur de revue .xlsx (défaut : revue.xlsx dans le dossier de sortie ; openpyxl)",
+    )
     vol_.set_defaults(fonction=cmd_vol)
 
     exemple = sous.add_parser("exemple", help="recopier l'exemple livré")

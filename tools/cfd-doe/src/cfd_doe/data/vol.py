@@ -17,6 +17,8 @@
     poids: impulsion                 # temps | impulsion (q̄·dt) | uniforme : pondère les HDR
     hdr: [0.99, 0.999]               # parts du poids comparées dans le rapport
     marge: {alpha: 1, beta: 1}       # cellules ajoutées de part et d'autre, par axe
+    fidelite: {fin: 0.99, grossier: tout}   # niveaux du masque : part du poids (HDR) ou « tout »
+                                     #   (cellules visitées) ; marge appliquée à chacun
     diagonales: false                # marge en croix (défaut) ou dans toutes les directions
     bandes: {axe: mach, bornes: [0.1, 0.8, 1.2, 2.0, 3.0, 4.7]}   # comparaison « pavés par bande »
     validation:
@@ -55,6 +57,7 @@ _CLES = {
     "plans",
     "poids",
     "hdr",
+    "fidelite",
     "marge",
     "diagonales",
     "bandes",
@@ -120,10 +123,33 @@ class Vol:
     parametres: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
     #: Plans de la partie 2, recopiés tels quels dans le REMPLISSAGE_VOL.yaml généré.
     plans: Mapping[str, Any] = field(default_factory=dict)
+    #: Niveaux de fidélité, du plus étroit au plus large : (nom, part du poids ; ``None`` = tout).
+    fidelite: tuple[tuple[str, float | None], ...] = ()
 
     @property
     def axes(self) -> tuple[str, ...]:
         return tuple(a.nom for a in self.grille)
+
+
+def _fidelite(valeur: Any) -> tuple[tuple[str, float | None], ...]:
+    """``{nom: part | tout}`` → niveaux rangés du plus étroit au plus large."""
+    if valeur is None:
+        return ()
+    if not isinstance(valeur, Mapping) or not valeur:
+        raise ErreurVol("fidelite : {nom: part du poids dans ]0, 1] ou « tout »}")
+    niveaux: list[tuple[str, float | None]] = []
+    for nom, part in valeur.items():
+        if isinstance(part, str) and part.strip().lower() == "tout":
+            niveaux.append((str(nom), None))
+            continue
+        x = _nombre(part, f"fidelite.{nom}")
+        if not 0 < x <= 1:
+            raise ErreurVol(f"fidelite.{nom} : part du poids dans ]0, 1], ou « tout »")
+        niveaux.append((str(nom), x))
+    parts = [p for _, p in niveaux]
+    if len(set(parts)) != len(parts):
+        raise ErreurVol("fidelite : deux niveaux de même part")
+    return tuple(sorted(niveaux, key=lambda t: 2.0 if t[1] is None else t[1]))
 
 
 def _nombre(valeur: Any, ou: str) -> float:
@@ -224,6 +250,7 @@ def vol_depuis_dict(d: Mapping[str, Any], base: Path, source: str = "") -> Vol:
         isinstance(h, (int, float)) and 0 < h <= 1 for h in hdr
     ):
         raise ErreurVol("hdr : une liste de parts dans ]0, 1]")
+    fidelite = _fidelite(d.get("fidelite"))
     marge = d.get("marge") or {}
     if not isinstance(marge, Mapping):
         raise ErreurVol("marge : {axe: nombre de cellules}")
@@ -282,6 +309,7 @@ def vol_depuis_dict(d: Mapping[str, Any], base: Path, source: str = "") -> Vol:
         etude=None if etude is None else base / str(etude),
         poids=poids,
         hdr=tuple(float(h) for h in hdr),
+        fidelite=fidelite,
         marge={str(k): int(v) for k, v in marge.items()},
         diagonales=bool(d.get("diagonales", False)),
         bandes_axe=bandes_axe,

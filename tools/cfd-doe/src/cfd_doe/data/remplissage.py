@@ -24,6 +24,8 @@ Forme (tout est facultatif sauf ``etude``) ::
     exclure:                         # points écartés de tous les plans
       - mach >= 2 and alpha > 10
     masque: masque.csv               # nœuds admis (écrit par cfd-doe vol) ; chemin relatif au fichier
+                                     # un plan peut ne garder que certains niveaux du masque :
+                                     #   niveaux_masque: [fin]
 
     sortie: {dossier: DOE, csv: doe.csv, figures: true, tous_les_csv: false,
              formats: [png, pdf]}
@@ -108,7 +110,7 @@ OPTIONS: dict[str, tuple[str, ...]] = {
     "multi_fidelite": (*_TIRAGE, "regle_hf", "points_hf_par_mach"),
 }
 TYPES: tuple[str, ...] = tuple(OPTIONS)
-_COMMUNES = ("type", "exclure", "description")
+_COMMUNES = ("type", "exclure", "description", "niveaux_masque")
 
 #: Formats de figure admis.
 FORMATS_FIGURES: tuple[str, ...] = ("png", "pdf", "svg")
@@ -150,6 +152,8 @@ class PlanSpec:
     options: dict[str, Any] = field(default_factory=dict)
     exclure: tuple[str, ...] = ()
     description: str = ""
+    #: Niveaux du masque que ce plan accepte (colonne ``niveau``) ; vide : tous.
+    niveaux_masque: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -269,7 +273,18 @@ def _plan(nom: str, definition: object) -> PlanSpec:
         options=options,
         exclure=_conditions(f"plan {nom}, exclure", definition.get("exclure")),
         description=str(definition.get("description", "")),
+        niveaux_masque=_niveaux_masque(nom, definition.get("niveaux_masque")),
     )
+
+
+def _niveaux_masque(nom: str, valeur: object) -> tuple[str, ...]:
+    if valeur is None:
+        return ()
+    if isinstance(valeur, str):
+        return (valeur,)
+    if isinstance(valeur, list) and valeur and all(isinstance(v, str) for v in valeur):
+        return tuple(valeur)
+    raise ErreurRemplissage(f"plan {nom}, niveaux_masque : un nom ou une liste de noms")
 
 
 def remplissage_depuis_dict(

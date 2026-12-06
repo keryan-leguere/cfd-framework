@@ -221,11 +221,66 @@ def _verdict(d: DomaineVol) -> Text:
     return texte
 
 
+def _marges(d: DomaineVol) -> Table | None:
+    if not d.marges:
+        return None
+    n_app = next((m.point.n_appris for m in d.marges if m.point), None)
+    t = _table(
+        "Choix de la marge"
+        + (f" (couverture de tirs non vus, {n_app} tirs appris)" if n_app else ""),
+        [
+            ("marge", "left"),
+            ("nœuds", "right"),
+            ("instants", "right"),
+            ("pire tirage", "right"),
+            ("impulsion", "right"),
+            ("", "left"),
+        ],
+    )
+    for m in d.marges:
+        p = m.point
+        t.add_row(
+            m.nom,
+            _entier(m.noeuds),
+            _pc(p.instants) if p else "",
+            _pc(p.instants_min) if p else "",
+            _pc(p.impulsion) if p else "",
+            Text("← retenue", style=theme.ACCENT) if m.retenue else "",
+        )
+    return t
+
+
+def _cout(d: DomaineVol) -> Table | None:
+    if not d.cout:
+        return None
+    from cfd_doe.engine.cout import libelle_maillage
+
+    ks = sorted({k for c in d.cout for k in c.par_maillage})
+    t = _table(
+        "Coût du masque en équivalents configuration complète",
+        [
+            ("niveau", "left"),
+            ("nœuds", "right"),
+            *((libelle_maillage(k), "right") for k in ks),
+            ("équivalents", "right"),
+        ],
+    )
+    for c in d.cout:
+        t.add_row(
+            c.niveau,
+            _entier(c.noeuds),
+            *(_entier(c.par_maillage.get(k, 0)) for k in ks),
+            _entier(round(c.equivalents)),
+        )
+    return t
+
+
 def rapport_vol(d: DomaineVol, *, verbeux: bool = False) -> RenderableType:
     """Le rapport complet ; ``verbeux`` ajoute les cellules les plus lourdes."""
     blocs: list[RenderableType] = [_entete(d), Text(""), _grille(d), _comparaison(d)]
-    if (c := _couverture(d)) is not None:
-        blocs.append(c)
+    for bloc in (_couverture(d), _marges(d), _cout(d)):
+        if bloc is not None:
+            blocs.append(bloc)
     if verbeux:
         occ = d.occupation
         w = occ.poids[d.vol.poids]

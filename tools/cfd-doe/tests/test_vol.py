@@ -154,4 +154,6 @@ def test_cli_vol_figures(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
         "01_noeuds.svg",
         "02_couverture.svg",
         "03_occupation.svg",
+        "04_marges.svg",
+        "05_hors_domaine.svg",
     }

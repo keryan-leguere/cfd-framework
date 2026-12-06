@@ -320,9 +320,24 @@ def reconstruire(
     # Un nœud exclu par l'utilisateur n'est pas demandé : trou, quelle que soit la méthode
     # (un métamodèle y extrapolerait sans qu'aucun calcul ne le contrôle).
     exclus = _exclus(contexte, cibles)
+    notes = list(dict.fromkeys(modele.notes))
+    if contexte.masque is not None:
+        # Hors du domaine de vol (partie 3), la table n'est pas demandée : trou, comme une
+        # exclusion — aucun calcul ne contrôlerait ce qu'un métamodèle y mettrait.
+        hors = np.array(
+            [
+                not contexte.admis(dict(zip(contexte.colonnes, map(float, ligne))))
+                for ligne in cibles
+            ],
+            dtype=bool,
+        )
+        if hors.any():
+            notes.append(
+                f"{int(hors.sum())} nœud(s) hors du masque (domaine de vol) : laissés vides"
+            )
+        exclus = exclus | hors
     predites[exclus] = np.nan
     valeurs = {c: predites[:, j] for j, c in enumerate(noms)}
-    notes = list(dict.fromkeys(modele.notes))
     manquants = int((np.isnan(predites).any(axis=1) & ~exclus).sum())
     if manquants:
         notes.append(

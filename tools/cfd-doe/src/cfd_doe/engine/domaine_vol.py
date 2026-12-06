@@ -18,7 +18,7 @@ de vol est calculé à chacun de leurs niveaux. Tous les comptes de nœuds les i
 from __future__ import annotations
 
 import csv
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
@@ -40,9 +40,12 @@ from cfd_doe.core.occupation import (
 from cfd_doe.data.format import nombre_csv
 from cfd_doe.data.lot import LotVol
 from cfd_doe.data.vol import ErreurVol, Vol
+from cfd_doe.engine.cout import LigneCout, libelle_maillage, stabilisateurs, tableau_cout
 from cfd_doe.engine.couverture import (
+    ChoixMarge,
     Couverture,
     PointCouverture,
+    comparer_marges,
     couvrir,
     hors_domaine,
     points_du_lot,
@@ -62,6 +65,7 @@ __all__ = [
     "LigneComparaison",
     "construire_domaine",
     "ecrire_domaine",
+    "instants_hors_domaine",
     "poids_du_lot",
     "resoudre_grille",
 ]
@@ -125,6 +129,14 @@ class DomaineVol:
     notes: tuple[str, ...] = ()
     #: Le lot tel que lu, avant repli (``None`` sans étude : c'est ``lot``).
     brut: LotVol | None = None
+    #: Niveau de fidélité (le plus étroit) de chaque nœud du masque, ou de ``noeuds`` sans étude.
+    niveau: NDArray[np.str_] | None = None
+    #: Taille du stabilisateur de chaque nœud du masque (1 : maillage complet, 2 : demi…).
+    stabilisateur: NDArray[np.int64] | None = None
+    #: Coût du masque par niveau, en équivalents configuration complète.
+    cout: tuple[LigneCout, ...] = ()
+    #: Marges candidates comparées sur la couverture de tirs non vus.
+    marges: tuple[ChoixMarge, ...] = ()
 
     @property
     def lot_brut(self) -> LotVol:
@@ -166,7 +178,13 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
     poids = poids_du_lot(lot)
     occ = occuper(grille, points, poids)
     marges = {grille.index(a): m for a, m in vol.marge.items()}
-    cellules = dilater(occ.cellules, grille, marges, diagonales=vol.diagonales)
+    tout = dilater(occ.cellules, grille, marges, diagonales=vol.diagonales)
+    ordre = [nom for nom, _ in vol.fidelite]
+    par_niveau: dict[str, NDArray[np.int64]] = {}
+    for nom, part in vol.fidelite:
+        base = occ.cellules if part is None else occ.cellules[hdr(occ.poids[vol.poids], part)]
+        par_niveau[nom] = dilater(base, grille, marges, diagonales=vol.diagonales)
+    cellules = par_niveau[ordre[-1]] if ordre else tout
     noeuds = sommets(cellules)
 
     pave = grille.n_noeuds * croise
@@ -202,7 +220,7 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
         lignes.append(
             ligne(
                 "cellules visitées + marge",
-                len(noeuds),
+                len(sommets(tout)),
                 f"{quoi}{', diagonales' if vol.diagonales else ''}",
             )
         )
@@ -216,7 +234,18 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
             )
         )
 
-    masque, sd_masque = None, None
+    for nom, part in vol.fidelite:
+        quoi = "cellules visitées" if part is None else f"{_pc(part)} du poids (HDR)"
+        lignes.append(
+            ligne(
+                f"niveau « {nom} »",
+                len(sommets(par_niveau[nom])),
+                quoi + (" + marge" if marges and any(marges.values()) else ""),
+            )
+        )
+
+    masque, sd_masque, niveau, stab = None, None, None, None
+    cout: list[LigneCout] = []
     if repli is not None:
         masque, sd_masque, notes_masque = _masque(repli, grille.coordonnees(noeuds))
         notes += notes_masque
@@ -227,6 +256,35 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
                 "ce que cfd-doe remplir calculera",
             )
         )
+        if ordre:
+            colonnes = list(masque)
+            cles = [_cles_lignes(masque, colonnes)]
+            ensembles = {
+                nom: set(
+                    _cles_lignes(
+                        _masque(repli, grille.coordonnees(sommets(par_niveau[nom])))[0], colonnes
+                    )
+                )
+                for nom in ordre[:-1]
+            }
+            niveau = np.array(
+                [next((n for n in ordre[:-1] if k in ensembles[n]), ordre[-1]) for k in cles[0]]
+            )
+        c = repli.contexte
+        stab = stabilisateurs(c, {v: masque[v] for v in c.libres if v in masque})
+        cout = tableau_cout(stab, niveau, ordre)
+    elif ordre:
+        ensembles_i = {
+            nom: {tuple(x) for x in sommets(par_niveau[nom]).tolist()} for nom in ordre[:-1]
+        }
+        niveau = np.array(
+            [
+                next((n for n in ordre[:-1] if tuple(x) in ensembles_i[n]), ordre[-1])
+                for x in noeuds.tolist()
+            ]
+        )
+
+    choix_marges: list[ChoixMarge] = []
 
     generalisation: list[PointCouverture] = []
     test_c: Couverture | None = None
@@ -234,6 +292,9 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
     if avec_validation:
         generalisation, test_c, test_lot = validation_croisee(
             lot, grille, marges, vol.diagonales, vol.validation
+        )
+        choix_marges = comparer_marges(
+            lot, grille, occ.cellules, vol.marge, vol.diagonales, vol.validation, croise
         )
     return DomaineVol(
         vol=vol,
@@ -252,7 +313,19 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
         masque_sous_domaine=sd_masque,
         notes=tuple(dict.fromkeys(notes)),
         brut=brut if repli is not None else None,
+        niveau=niveau,
+        stabilisateur=stab,
+        cout=tuple(cout),
+        marges=tuple(choix_marges),
     )
+
+
+def _cles_lignes(
+    table: Mapping[str, NDArray[np.float64]], colonnes: Sequence[str]
+) -> list[tuple[float, ...]]:
+    """Une clé arrondie par ligne d'une table de colonnes."""
+    tab = np.stack([np.round(table[c], 9) + 0.0 for c in colonnes], axis=1)
+    return [tuple(x) for x in tab.tolist()]
 
 
 def _noeuds_sous_domaines(r: LotReplie) -> int | None:
@@ -403,15 +476,46 @@ def ecrire_domaine(d: DomaineVol, dossier: str | Path) -> list[tuple[Path, str]]
         chemin = dossier / "masque.csv"
         noms = list(d.masque)
         n = len(d.masque_sous_domaine)
+        info = ["sous_domaine"]
+        if d.niveau is not None:
+            info.append("niveau")
+        if d.stabilisateur is not None:
+            info.append("maillage")
         _ecrire(
             chemin,
-            [*noms, "sous_domaine"],
+            [*noms, *info],
             [
-                [*(nombre_csv(d.masque[k][i]) for k in noms), int(d.masque_sous_domaine[i])]
+                [
+                    *(nombre_csv(d.masque[k][i]) for k in noms),
+                    int(d.masque_sous_domaine[i]),
+                    *([str(d.niveau[i])] if d.niveau is not None else []),
+                    *(
+                        [libelle_maillage(int(d.stabilisateur[i]))]
+                        if d.stabilisateur is not None
+                        else []
+                    ),
+                ]
                 for i in range(n)
             ],
         )
         ecrits.append((chemin, f"{n} nœuds admis pour la partie 2 (repliés)"))
+        if d.cout:
+            chemin = dossier / "cout.csv"
+            ks = sorted({k for c in d.cout for k in c.par_maillage})
+            _ecrire(
+                chemin,
+                ["niveau", "noeuds", *(libelle_maillage(k) for k in ks), "equivalents"],
+                [
+                    [
+                        c.niveau,
+                        c.noeuds,
+                        *(c.par_maillage.get(k, 0) for k in ks),
+                        nombre_csv(round(c.equivalents, 3)),
+                    ]
+                    for c in d.cout
+                ],
+            )
+            ecrits.append((chemin, "coût en équivalents configuration complète, par niveau"))
         chemin = dossier / NOM_REMPLISSAGE
         chemin.write_text(_yaml_remplissage(d, dossier), encoding="utf-8")
         ecrits.append((chemin, "remplissage prêt : cfd-doe remplir " + chemin.name))
@@ -422,10 +526,14 @@ def ecrire_domaine(d: DomaineVol, dossier: str | Path) -> list[tuple[Path, str]]
         combinaisons = list(product(*(niv for _, niv in croises))) or [()]
         _ecrire(
             chemin,
-            [*g.axes, *(nom for nom, _ in croises)],
+            [*g.axes, *(nom for nom, _ in croises), *(["niveau"] if d.niveau is not None else [])],
             [
-                [*(nombre_csv(x) for x in ligne), *(nombre_csv(x) for x in comb)]
-                for ligne in coords
+                [
+                    *(nombre_csv(x) for x in ligne),
+                    *(nombre_csv(x) for x in comb),
+                    *([str(d.niveau[i])] if d.niveau is not None else []),
+                ]
+                for i, ligne in enumerate(coords)
                 for comb in combinaisons
             ],
         )
@@ -450,6 +558,32 @@ def ecrire_domaine(d: DomaineVol, dossier: str | Path) -> list[tuple[Path, str]]
         chemin, [*(f"{a}_bas" for a in g.axes), "instants", "temps_s", "impulsion_Pa_s"], lignes
     )
     ecrits.append((chemin, f"{len(occ.cellules)} cellules visitées et leurs poids"))
+
+    if d.marges:
+        chemin = dossier / "marges.csv"
+        _ecrire(
+            chemin,
+            ["marge", "noeuds", "tirs_appris", "instants", "instants_min", "impulsion", "retenue"],
+            [
+                [
+                    m.nom,
+                    m.noeuds,
+                    *(
+                        [
+                            m.point.n_appris,
+                            nombre_csv(m.point.instants),
+                            nombre_csv(m.point.instants_min),
+                            nombre_csv(m.point.impulsion),
+                        ]
+                        if m.point
+                        else ["", "", "", ""]
+                    ),
+                    "oui" if m.retenue else "",
+                ]
+                for m in d.marges
+            ],
+        )
+        ecrits.append((chemin, "marges candidates : nœuds et couverture de tirs non vus"))
 
     chemin = dossier / "comparaison.csv"
     _ecrire(
@@ -487,7 +621,18 @@ def ecrire_domaine(d: DomaineVol, dossier: str | Path) -> list[tuple[Path, str]]
         )
         ecrits.append((chemin, "couverture de tirs tenus à l'écart"))
 
-    manques = hors_domaine(d.lot, g, d.couverture_lot.couvert)
+    manques = instants_hors_domaine(d)
+    if manques:
+        chemin = dossier / "hors_domaine.csv"
+        entete = list(dict.fromkeys(k for m in manques for k in m))
+        _ecrire(chemin, entete, [[_valeur(m.get(k, "")) for k in entete] for m in manques])
+        ecrits.append((chemin, f"{len(manques)} instants non couverts, nommés"))
+    return ecrits
+
+
+def instants_hors_domaine(d: DomaineVol) -> list[dict[str, object]]:
+    """Chaque instant non couvert, nommé : du lot, hors de l'étude, ou d'un tir tenu à l'écart."""
+    manques = hors_domaine(d.lot, d.grille, d.couverture_lot.couvert)
     if d.repli is not None and d.repli.hors_etude is not None:
         he = d.repli.hors_etude
         for i in range(he.n_instants):
@@ -496,23 +641,33 @@ def ecrire_domaine(d: DomaineVol, dossier: str | Path) -> list[tuple[Path, str]]
                 ligne["phase"] = he.noms_phases[int(he.phase[i])]
             if "t" in he.valeurs:
                 ligne["t"] = float(he["t"][i])
-            for axe in g.axes:
+            for axe in d.grille.axes:
                 if axe in he.valeurs:
                     ligne[axe] = float(he[axe][i])
             ligne["qbar"] = float(he["qbar"][i])
             ligne["cause"] = "hors de l'étude (partie 1)"
             manques.append(ligne)
     if d.couverture_test is not None and d.lot_test is not None:
-        manques_test = hors_domaine(d.lot_test, g, d.couverture_test.couvert)
+        manques_test = hors_domaine(d.lot_test, d.grille, d.couverture_test.couvert)
         for m in manques_test:
             m["source"] = "tir tenu à l'écart"
         manques += manques_test
-    if manques:
-        chemin = dossier / "hors_domaine.csv"
-        entete = list(dict.fromkeys(k for m in manques for k in m))
-        _ecrire(chemin, entete, [[_valeur(m.get(k, "")) for k in entete] for m in manques])
-        ecrits.append((chemin, f"{len(manques)} instants non couverts, nommés"))
-    return ecrits
+    return manques
+
+
+def _plans_defaut(d: DomaineVol) -> dict[str, Any]:
+    """Un factoriel sur le masque ; avec des niveaux, un par niveau (cumulés)."""
+    ordre = [nom for nom, _ in d.vol.fidelite]
+    if not ordre:
+        return {"masque": {"type": "factoriel"}}
+    return {
+        nom: {
+            "type": "factoriel",
+            "niveaux_masque": ordre[: k + 1],
+            "description": f"nœuds du niveau « {nom} »",
+        }
+        for k, nom in enumerate(ordre)
+    }
 
 
 def _yaml_remplissage(d: DomaineVol, dossier: Path) -> str:
@@ -541,7 +696,7 @@ def _yaml_remplissage(d: DomaineVol, dossier: Path) -> str:
         "parametres": parametres,
         "niveaux": {v: list(c.niveaux[v]) for v in c.libres},
         "masque": "masque.csv",
-        "plans": dict(d.vol.plans) or {"masque": {"type": "factoriel"}},
+        "plans": dict(d.vol.plans) or _plans_defaut(d),
         "sortie": {"dossier": "DOE"},
     }
     entete = (

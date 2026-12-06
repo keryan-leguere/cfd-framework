@@ -1,0 +1,15 @@
+Jalon P5 — régénérer : python 02_CONTROLE/generer_controle.py --jalon P5
+
+codes de sortie : vol 0, remplir 0
+
+console_vol.txt :
+  « niveau fin » < « niveau grossier » = « cellules visitées + marge » ;
+  Choix de la marge : la retenue est-elle au coude (au-delà, peu de couverture en plus) ?
+  Coût : nœuds par maillage (complet / demi / secteur), équivalents configuration complète
+DOMAINE_VOL/masque.csv : colonnes niveau et maillage ; cout.csv, marges.csv
+DOMAINE_VOL/revue.xlsx : 8 feuilles (Synthèse … Hors domaine), lisibles sans le reste
+DOMAINE_VOL/REMPLISSAGE_VOL.yaml : un plan factoriel par niveau (niveaux_masque)
+console_partie2.txt : plan fin = nœuds « fin », plan grossier = tout le masque
+FIGURES/04_marges : coût contre couverture de tirs non vus, par marge
+FIGURES/05_hors_domaine : les instants manqués sont-ils au bord (bas Mach, grands αt) ?
+FIGURES/06_masque : le niveau fin couvre-t-il le cœur de l'impulsion (Mach 2–4,7) ?

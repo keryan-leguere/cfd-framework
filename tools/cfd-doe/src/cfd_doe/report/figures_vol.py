@@ -5,7 +5,10 @@
   et nœuds correspondants — tant que la courbe monte, le lot est trop petit ;
 * ``03_occupation`` : une vignette par cellule de Mach (les plus lourdes d'abord), plan des deux
   axes suivants, la grille de table en fond : cellules visitées teintées par leur part du poids
-  (projetées sur les autres axes), instants du lot en gris, nœuds du domaine en points.
+  (projetées sur les autres axes), instants du lot en gris, nœuds du domaine en points ;
+* ``04_marges`` : nœuds contre couverture de tirs non vus, une marge candidate par point ;
+* ``05_hors_domaine`` : αt contre Mach, le lot en gris, les instants manqués nommés en couleur ;
+* ``06_masque`` : nœuds du masque projetés sur (Mach, premier angle), par niveau de fidélité.
 
 Tracées par ``cfd-plot`` (profil « paper ») ; sans lui, :class:`FiguresIndisponibles`.
 """
@@ -77,9 +80,13 @@ def figure_noeuds(d: DomaineVol, chemin: Path, formats: Sequence[str]) -> Path:
         y = np.arange(len(lignes))[::-1]
         couleurs = [
             "0.6"
-            if c.methode.startswith(("pavé", "pavés"))
+            if c.methode.startswith(("pavé", "pavés", "sous-domaines"))
             else BLEU
             if c.methode.startswith("cellules")
+            else VERT
+            if c.methode.startswith("niveau")
+            else VERMILLON
+            if c.methode.startswith("masque")
             else ORANGE
             for c in lignes
         ]
@@ -106,7 +113,8 @@ def figure_noeuds(d: DomaineVol, chemin: Path, formats: Sequence[str]) -> Path:
             "Nœuds à calculer selon la description du domaine",
             f"{d.lot.n_tirs} tirs, grille {' × '.join(str(v.size) for v in d.grille.niveaux)} "
             f"({' × '.join(_symbole(a) for a in d.grille.axes)})\n"
-            f"gris : pavés ; bleu : cellules visitées ; orange : part {_POIDS[d.vol.poids]} (HDR)",
+            f"gris : pavés, sous-domaines ; bleu : cellules visitées ; orange : part {_POIDS[d.vol.poids]} (HDR)"
+            + (" ; vert : niveaux ; vermillon : masque" if d.masque is not None else ""),
         )
         return _enregistrer(fig, chemin, formats)
 
@@ -286,6 +294,150 @@ def figure_occupation(d: DomaineVol, chemin: Path, formats: Sequence[str]) -> Pa
         return _enregistrer(fig, chemin, formats)
 
 
+def figure_marges(d: DomaineVol, chemin: Path, formats: Sequence[str]) -> Path | None:
+    choix = [m for m in d.marges if m.point is not None]
+    if not choix:
+        return None
+    marques = ["o", "s", "^", "D", "v", "P"]
+    with _style() as cp:
+        fig, ax = cp.new_figure(figsize=(PAGE, 3.0))
+        for k, m in enumerate(choix):
+            assert m.point is not None
+            couleur = VERMILLON if m.retenue else BLEU
+            ax.plot(
+                [m.noeuds, m.noeuds],
+                [100 * m.point.instants_min, 100 * m.point.instants],
+                color=couleur,
+                lw=1.0,
+                alpha=0.6,
+                zorder=2,
+            )
+            ax.plot(
+                m.noeuds,
+                100 * m.point.instants,
+                marques[k % len(marques)],
+                color=couleur,
+                ms=5.5,
+                zorder=3,
+                label=m.nom + (" (retenue)" if m.retenue else ""),
+            )
+        ax.set_xscale("log")
+        ax.set_xlabel("nœuds du domaine (lot entier, échelle logarithmique)")
+        ax.set_ylabel("instants couverts (%)")
+        xs = [m.noeuds for m in choix]
+        ax.set_xlim(min(xs) / 1.3, max(xs) * 1.3)
+        ax.legend(loc="lower right", frameon=False)
+        _virgule(ax)
+        p0 = choix[0].point
+        assert p0 is not None
+        _titre(
+            ax,
+            "Choix de la marge : ce qu'elle coûte, ce qu'elle couvre",
+            f"instants de {p0.n_test} tirs non vus couverts par le domaine appris sur "
+            f"{p0.n_appris} ({d.vol.validation.tirages} tirages)\npoint : moyenne ; trait : "
+            "jusqu'au pire tirage",
+        )
+        return _enregistrer(fig, chemin, formats)
+
+
+def figure_hors_domaine(d: DomaineVol, chemin: Path, formats: Sequence[str]) -> Path:
+    with _style() as cp:
+        fig, ax = cp.new_figure(figsize=(PAGE, 3.2))
+        brut = d.lot_brut
+        ax.plot(brut["mach"], brut["alphat"], ".", color="0.75", ms=1.5, label="lot", zorder=1)
+        n_lot = int((~d.couverture_lot.couvert).sum())
+        if n_lot:
+            m = ~d.couverture_lot.couvert
+            ax.plot(
+                d.lot["mach"][m],
+                d.lot["alphat"][m],
+                "x",
+                color="k",
+                ms=4,
+                label=f"lot, hors domaine ({n_lot})",
+                zorder=4,
+            )
+        if d.couverture_test is not None and d.lot_test is not None:
+            m = ~d.couverture_test.couvert
+            if m.any():
+                ax.plot(
+                    d.lot_test["mach"][m],
+                    d.lot_test["alphat"][m],
+                    "o",
+                    mfc="none",
+                    color=VERMILLON,
+                    ms=4,
+                    label=f"tirs non vus, manqués ({int(m.sum())})",
+                    zorder=3,
+                )
+        if d.repli is not None and d.repli.hors_etude is not None:
+            he = d.repli.hors_etude
+            ax.plot(
+                he["mach"],
+                he["alphat"],
+                "s",
+                color=ORANGE,
+                ms=3.5,
+                label=f"hors de l'étude ({he.n_instants})",
+                zorder=4,
+            )
+        ax.set_xlabel("Mach")
+        ax.set_ylabel("αt (°)")
+        ax.set_ylim(bottom=0)
+        ax.legend(loc="upper right", frameon=False, markerscale=1.5)
+        _virgule(ax)
+        _titre(
+            ax,
+            "Instants que le domaine ne couvre pas",
+            "gris : tout le lot ; noir : instants du lot hors domaine ; vermillon : instants de "
+            "tirs tenus à l'écart (dernier tirage)\nque le domaine appris sans eux ne couvre pas",
+        )
+        return _enregistrer(fig, chemin, formats)
+
+
+def figure_masque(d: DomaineVol, chemin: Path, formats: Sequence[str]) -> Path | None:
+    if d.masque is None or d.repli is None:
+        return None
+    angle = next((a for a in ("alpha", "alphat") if a in d.masque), None)
+    if angle is None or "mach" not in d.masque:
+        return None
+    with _style() as cp:
+        fig, ax = cp.new_figure(figsize=(PAGE, 3.4))
+        ax.plot(
+            d.lot["mach"], d.lot[angle], ".", color="0.75", ms=1.5, zorder=1, label="lot replié"
+        )
+        ordre = [nom for nom, _ in d.vol.fidelite] or ["masque"]
+        niveaux = d.niveau if d.niveau is not None else np.array(["masque"] * len(d.masque["mach"]))
+        couleurs = [VERMILLON, BLEU, VERT, ORANGE]
+        paires = np.stack([d.masque["mach"], d.masque[angle]], axis=1)
+        for k, nom in reversed(list(enumerate(ordre))):
+            garde = np.isin(niveaux, ordre[: k + 1])
+            uniques, compte = np.unique(np.round(paires[garde], 9), axis=0, return_counts=True)
+            if not len(uniques):
+                continue
+            ax.scatter(
+                uniques[:, 0],
+                uniques[:, 1],
+                s=6 + 30 * np.sqrt(compte / compte.max()),
+                color=couleurs[k % len(couleurs)],
+                alpha=0.9,
+                linewidths=0,
+                zorder=10 - k,
+                label=f"{nom} : {_n(int(garde.sum()))} nœuds",
+            )
+        ax.set_xlabel("Mach")
+        ax.set_ylabel(_symbole(angle) + " (°)")
+        ax.legend(loc="upper right", frameon=False, markerscale=1.2)
+        _virgule(ax)
+        _titre(
+            ax,
+            f"Nœuds du masque projetés sur (Mach, {_symbole(angle)})",
+            "taille : nombre de nœuds derrière la projection (autres angles, braquages, "
+            "paramètres croisés)\nles niveaux larges contiennent les étroits",
+        )
+        return _enregistrer(fig, chemin, formats)
+
+
 def tracer_figures_vol(
     d: DomaineVol, dossier: str | Path, formats: Sequence[str] = FORMATS_VOL
 ) -> list[Path]:
@@ -295,7 +447,13 @@ def tracer_figures_vol(
     ecrits = [figure_noeuds(d, dossier / "01_noeuds", formats)]
     if d.generalisation:
         ecrits.append(figure_couverture(d, dossier / "02_couverture", formats))
-    occupation = figure_occupation(d, dossier / "03_occupation", formats)
-    if occupation is not None:
-        ecrits.append(occupation)
+    for nom, fonction in (
+        ("03_occupation", figure_occupation),
+        ("04_marges", figure_marges),
+        ("05_hors_domaine", figure_hors_domaine),
+        ("06_masque", figure_masque),
+    ):
+        ecrit = fonction(d, dossier / nom, formats)
+        if ecrit is not None:
+            ecrits.append(ecrit)
     return ecrits

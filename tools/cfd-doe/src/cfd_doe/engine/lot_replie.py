@@ -96,10 +96,20 @@ class LotReplie:
         return int(np.prod([len(v) for v in self.croises.values()], dtype=np.int64))
 
 
+#: Variable de l'étude → variable de grille de l'autre repère qui en porte le pas.
+_HOMOLOGUES = {"DM": "DMB", "DN": "DNB", "alpha": "alphat", "beta": "alphat"}
+
+
 def _pas(vol: Vol, nom: str) -> float | None:
-    for a in vol.grille:
-        if a.nom == nom and a.pas is not None:
-            return a.pas
+    """Le pas de grille de ``nom``, ou de son homologue polaire (δm → δmB…).
+
+    Sans lui, une plage tirée du lot en repère engin (δm, δn) serait arrondie au degré, et la
+    grille polaire, multiple de son propre pas, s'arrêterait avant le bord du lot.
+    """
+    for cible in (nom, _HOMOLOGUES.get(nom)):
+        for a in vol.grille:
+            if a.nom == cible and a.pas is not None:
+                return a.pas
     return None
 
 
