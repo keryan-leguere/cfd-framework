@@ -153,6 +153,7 @@ nez/vitesse, à demander seulement si la trajectoire contient une montée.
 | `00_DOC/08_FIGURE_ET_ANIMATION.md` | vue d'ensemble : figure paper, animation sans rendu 3D, repère NED local |
 | `00_DOC/09_INTERFACE.md` | interface interactive (`cfd-trajcast gui`) : vent, CDG, repères, exports, installation |
 | `00_DOC/10_FIGURES_VENT.md` | `cfd-trajcast vent` : roses Nord/Est synchronisées avec le profil vertical, figure et vidéo |
+| `00_DOC/11_LOTS_DE_TRAJECTOIRES.md` | lots de trajectoires (`cfd-trajcast lot`, `analyser`) : un CSV par scénario, tirs bout à bout, analyse temps / impulsion, sans rendu |
 | `00_DOC/04_RENDU_HORS_ECRAN.md` | bilan du jalon J0 : rendu sans écran, mesures |
 | `02_CONTROLE/README.md` | contrôle qualitatif de chaque jalon |
 

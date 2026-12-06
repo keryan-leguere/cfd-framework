@@ -13,6 +13,11 @@
    carrée par coefficient, selon la méthode du plan (§9) ; démonstration complète, avec une CFD
    factice, dans `01_EXEMPLE/reconstruire_tables.py`.
 
+4. **Partir des trajectoires** *(disponible)* : `cfd-doe vol VOL.yaml` réduit le domaine aux
+   cellules qu'un lot de trajectoires visite (lu par cfd-trajcast), le replie par les
+   symétries et produit le masque que la partie 2 remplit — [`00_DOC/04_VOL.md`](00_DOC/04_VOL.md).
+   Chaîne complète CSV → DOE, avec la lecture de chaque figure : [`03_E2E_VOL/`](03_E2E_VOL/README.md).
+
 La théorie est dans [`00_DOC/01_BASE_AERO.md`](00_DOC/01_BASE_AERO.md) : passage en
 (αt, φa), repère mixte, symétries, conséquences sur le DOE.
 

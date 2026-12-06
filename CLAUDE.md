@@ -1102,6 +1102,16 @@ not part of the Bash framework's runtime:
       curves break, maps hatch « non convergé », derivatives/equilibrium never use a fake zero.
       The `.pptx`/`.pdf` are edited by hand (user has no Node.js: no deck build step);
       `bash construire.sh` regenerates data + figures (`PLANCHES/`); `SORTIE/` is ignored.
+    - **Phase 3 (`cfd-doe vol VOL.yaml`, `00_DOC/04_VOL.md`)**: domain from a lot of
+      trajectories read through cfd-trajcast (`data/lot.py` is the only module importing it,
+      lazily). Mask = vertices of visited grid cells (+ margin), folded by part 1's symmetries,
+      written as `masque.csv` + a ready `REMPLISSAGE_VOL.yaml` (one factorial plan per
+      `fidelite` level; the widest is retained). NPR-like inputs are **crossed** `parametres`,
+      never read from the trajectory. Reports held-out-shot coverage, margin choice, mesh cost
+      in full-configuration equivalents, and each **scenario** (one CSV file) held out against
+      the others. `03_E2E_VOL/` runs CSV → lot → analysis → vol → part 1 → part 2 → synthesis
+      (`executer_e2e.py`, `LIRE_LES_RESULTATS.md` explains every figure; `test_e2e_vol.py`).
+      The former `tools/cfd-traj` package was absorbed here and in cfd-trajcast, then deleted.
     - The **orbit test** (`tests/test_reduction.py`) is the guarantee: every grid point's full
       orbit has exactly one image in the sub-domains (polar N = 1, 2, 3, 4, 6; Cartesian over all
       trajectories × geometries). The document's counts (45/78/144/265 §5.3, 63/33 §5.4, 4 200
@@ -1295,6 +1305,11 @@ not part of the Bash framework's runtime:
       depuis` flips the *display* only (met. convention); the YAML `vent.sens` still governs reading.
       One **common radius** for every rose; wind interpolated **per component**, never on the angle
       (`core/vent_polaire.py`, NumPy). Close events share one top label (`_grouper_evenements`).
+    - **Lots of trajectories** (`cfd-trajcast lot` / `analyser`, `00_DOC/11_LOTS_DE_TRAJECTOIRES.md`):
+      flight conditions only (no position/attitude; rendering still requires attitude). Core
+      install needs no render libs (`[rendu]` extra, lazy `__init__`). One CSV per scenario,
+      shots concatenated (`tirs_concatenes: true`, new shot when time decreases); dt, αt, φa
+      (cfd-doe convention), q̄ from the standard atmosphere — altitude kept, no Reynolds.
     - J0 findings that bind later milestones: OSMesa is **not** in the VTK wheel (crashes) → EGL,
       then EGL llvmpipe, then xvfb (without `DISPLAY` the engine sets
       `VTK_DEFAULT_OPENGL_WINDOW=vtkEGLRenderWindow` itself — `WAYLAND_DISPLAY` must not count,
