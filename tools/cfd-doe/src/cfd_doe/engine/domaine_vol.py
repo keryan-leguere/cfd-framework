@@ -2,8 +2,8 @@
 
 Chaque instant du lot tombe dans une cellule de la grille de la future table ; le domaine est
 l'ensemble des sommets des cellules visitées, élargi d'une marge par axe. Le rapport le compare
-aux descriptions plus grossières (pavé global de la partie 1, pavés par bande de Mach de
-cfd-traj) et aux régions de plus haute densité (HDR, pondérées par le temps ou par q̄·dt),
+aux descriptions plus grossières (pavé global de la partie 1, pavés par bande de Mach)
+et aux régions de plus haute densité (HDR, pondérées par le temps ou par q̄·dt),
 puis mesure la couverture de tirs non vus.
 
 Avec une étude (``etude:`` dans ``VOL.yaml``), le lot est d'abord replié dans les sous-domaines
@@ -44,8 +44,10 @@ from cfd_doe.engine.cout import LigneCout, libelle_maillage, stabilisateurs, tab
 from cfd_doe.engine.couverture import (
     ChoixMarge,
     Couverture,
+    LigneScenario,
     PointCouverture,
     comparer_marges,
+    couverture_par_scenario,
     couvrir,
     hors_domaine,
     points_du_lot,
@@ -137,6 +139,8 @@ class DomaineVol:
     cout: tuple[LigneCout, ...] = ()
     #: Marges candidates comparées sur la couverture de tirs non vus.
     marges: tuple[ChoixMarge, ...] = ()
+    #: Chaque scénario tenu à l'écart (s'il y en a au moins deux).
+    scenarios: tuple[LigneScenario, ...] = ()
 
     @property
     def lot_brut(self) -> LotVol:
@@ -210,7 +214,7 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
             ligne(
                 f"pavés par bande de {vol.bandes_axe}",
                 n,
-                f"{len(vol.bandes_bornes) - 1} bandes (méthode cfd-traj)",
+                f"{len(vol.bandes_bornes) - 1} bandes, un pavé par bande",
             )
         )
     visites = sommets(occ.cellules)
@@ -296,6 +300,7 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
         choix_marges = comparer_marges(
             lot, grille, occ.cellules, vol.marge, vol.diagonales, vol.validation, croise
         )
+    scenarios = couverture_par_scenario(lot, grille, marges, vol.diagonales, croise)
     return DomaineVol(
         vol=vol,
         lot=lot,
@@ -317,6 +322,7 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
         stabilisateur=stab,
         cout=tuple(cout),
         marges=tuple(choix_marges),
+        scenarios=tuple(scenarios),
     )
 
 
@@ -585,6 +591,44 @@ def ecrire_domaine(d: DomaineVol, dossier: str | Path) -> list[tuple[Path, str]]
         )
         ecrits.append((chemin, "marges candidates : nœuds et couverture de tirs non vus"))
 
+    if d.scenarios:
+        chemin = dossier / "scenarios.csv"
+        _ecrire(
+            chemin,
+            [
+                "scenario",
+                "tirs",
+                "instants",
+                "part_impulsion",
+                "couverture_instants",
+                "couverture_temps",
+                "couverture_impulsion",
+                "noeuds_propres",
+            ],
+            [
+                [
+                    sc.nom,
+                    sc.tirs,
+                    sc.instants,
+                    nombre_csv(sc.part_impulsion),
+                    *(
+                        [
+                            nombre_csv(sc.couverture.instants),
+                            nombre_csv(sc.couverture.temps),
+                            nombre_csv(sc.couverture.impulsion),
+                        ]
+                        if sc.couverture
+                        else ["", "", ""]
+                    ),
+                    sc.noeuds_propres,
+                ]
+                for sc in d.scenarios
+            ],
+        )
+        ecrits.append(
+            (chemin, "chaque scénario tenu à l'écart : couvert par le domaine des autres ?")
+        )
+
     chemin = dossier / "comparaison.csv"
     _ecrire(
         chemin,
@@ -699,6 +743,11 @@ def _yaml_remplissage(d: DomaineVol, dossier: Path) -> str:
         "plans": dict(d.vol.plans) or _plans_defaut(d),
         "sortie": {"dossier": "DOE"},
     }
+    if not d.vol.plans and d.vol.fidelite:
+        # Le DOE écrit couvre tout le masque : le niveau le plus large. Les niveaux plus
+        # étroits sont des sous-ensembles à calculer en plus haute fidélité
+        # (cfd-doe remplir --retenu <niveau>).
+        donnees["retenu"] = d.vol.fidelite[-1][0]
     entete = (
         "# Écrit par cfd-doe vol (partie 3) : la partie 2 restreinte aux nœuds du domaine de vol.\n"
         "#   cfd-doe remplir " + NOM_REMPLISSAGE + "\n"

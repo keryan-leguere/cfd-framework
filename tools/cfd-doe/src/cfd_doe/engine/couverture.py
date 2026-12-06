@@ -25,9 +25,11 @@ from cfd_doe.data.vol import Validation
 __all__ = [
     "ChoixMarge",
     "Couverture",
+    "LigneScenario",
     "PointCouverture",
     "candidats_marge",
     "comparer_marges",
+    "couverture_par_scenario",
     "couvrir",
     "hors_domaine",
     "noeuds_du_lot",
@@ -226,3 +228,55 @@ def comparer_marges(
             )
         )
     return choix
+
+
+@dataclass(frozen=True)
+class LigneScenario:
+    """Un scénario tenu à l'écart : ce que les autres en couvrent, ce qu'il ajoute au domaine."""
+
+    nom: str
+    tirs: int
+    instants: int
+    part_impulsion: float
+    couverture: Couverture | None
+    noeuds_propres: int
+
+
+def couverture_par_scenario(
+    lot: LotVol,
+    grille: Grille,
+    marges: Mapping[int, int],
+    diagonales: bool,
+    multiplicateur: int = 1,
+) -> list[LigneScenario]:
+    """Pour chaque scénario : le domaine appris sur **les autres** le couvre-t-il ?
+
+    C'est la question d'un nouveau scénario de vol : faut-il des calculs de plus, ou le domaine
+    déjà calculé suffit-il ? ``noeuds_propres`` : nœuds que seul ce scénario demande (domaine
+    de tout le lot moins domaine des autres), paramètres croisés compris.
+    """
+    noms = lot.noms_scenarios
+    if len(noms) < 2:
+        return []
+    tous = len(noeuds_du_lot(lot, grille, marges, diagonales))
+    impulsion = lot["qbar"] * lot["dt"]
+    total = float(impulsion.sum()) or 1.0
+    lignes = []
+    for nom in noms:
+        siens = lot.tirs_du_scenario(nom)
+        autres = np.setdiff1d(np.arange(lot.n_tirs), siens)
+        test = lot.sous_lot(siens)
+        appris = lot.sous_lot(autres)
+        noeuds = noeuds_du_lot(appris, grille, marges, diagonales)
+        m = np.isin(lot.tir, siens)
+        lignes.append(
+            LigneScenario(
+                nom=nom,
+                tirs=len(siens),
+                instants=int(m.sum()),
+                part_impulsion=float(impulsion[m].sum() / total),
+                couverture=couvrir(test, grille, noeuds),
+                noeuds_propres=(tous - len(noeuds)) * multiplicateur,
+            )
+        )
+    return lignes

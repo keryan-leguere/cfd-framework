@@ -239,6 +239,7 @@ def replier_lot(vol: Vol, lot: LotVol) -> LotReplie:
         roles_autres=lot.roles_autres,
         remarques=lot.remarques,
         source=lot.source,
+        scenarios=lot.scenarios,
     )
     hors = None
     if not ok.all():
@@ -273,6 +274,7 @@ def _restreindre(lot: LotVol, garde: NDArray[np.bool_]) -> LotVol:
         roles_autres=lot.roles_autres,
         remarques=lot.remarques,
         source=lot.source,
+        scenarios=lot.scenarios,
     )
 
 

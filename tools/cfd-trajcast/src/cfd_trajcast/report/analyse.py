@@ -94,6 +94,15 @@ def rapport_analyse(a: AnalyseLot, chemin: Path, verbeux: bool = False) -> Rende
     blocs: list[RenderableType] = [_resume(a), Text(""), _phases(a), _tranches(a)]
     if (trim := _trim(a)) is not None:
         blocs.append(trim)
+    if a.par_scenario is not None and len(a.par_scenario):
+        s = _table("Scénarios", [("scénario", "left"), ("tirs", "right"), ("durée moy.", "right"),
+                                 ("Mach max", "right"), ("αt max", "right"), ("αt q99", "right"),
+                                 ("temps", "right"), ("impulsion", "right")])
+        for _, r in a.par_scenario.iterrows():
+            s.add_row(str(r["scenario"]), str(r["tirs"]), f"{_n(r['duree_moyenne_s'])} s",
+                      _n(r["mach_max"]), f"{_n(r['alphat_max'])}°", f"{_n(r['alphat_q99'])}°",
+                      _pc(r["part_temps"]), _pc(r["part_impulsion"]))
+        blocs.append(s)
     if verbeux:
         p = _table("Plages", [("grandeur", "left"), ("min", "right"), ("q 0,1 %", "right"),
                               ("q 99,9 %", "right"), ("max", "right")])

@@ -56,6 +56,9 @@ def _entete(lot: Lot) -> Table:
     table.add_row("fichiers", f"{len(lot.fichiers)} dans {', '.join(_court(d) for d in dossiers)}")
     duree = lot.duree()
     table.add_row("tirs", Text(f"{lot.n_tirs}", style=theme.ACCENT))
+    if len(lot.noms_scenarios) > 1:
+        compte = np.bincount(lot.scenario_des_tirs(), minlength=len(lot.noms_scenarios))
+        table.add_row("scénarios", ", ".join(f"{n} ({c} tirs)" for n, c in zip(lot.noms_scenarios, compte)))
     table.add_row("instants", f"{lot.n_instants} (durée par tir {_n(duree.min())} à {_n(duree.max())} s)")
     for cle, valeur in lot.declaration.decrire():
         table.add_row(cle, valeur)

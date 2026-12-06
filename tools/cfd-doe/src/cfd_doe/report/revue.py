@@ -7,6 +7,7 @@ Une feuille par question qu'un relecteur pose :
 * **Domaine** — les nœuds de chaque description, du pavé au masque ;
 * **Par Mach** — nœuds du masque par niveau de Mach (et de fidélité), part de l'impulsion ;
 * **Couverture** — tirs non vus couverts selon le nombre de tirs appris ;
+* **Scénarios** — chaque scénario tenu à l'écart : ce que le domaine des autres en couvre ;
 * **Marges** — les marges candidates, ce qu'elles coûtent, ce qu'elles couvrent ;
 * **Coût** — équivalents configuration complète par niveau et par maillage ;
 * **Hors domaine** — chaque instant non couvert, nommé (tir, instant, valeurs, cause).
@@ -185,6 +186,34 @@ def ecrire_revue(d: DomaineVol, chemin: str | Path) -> Path:
             [
                 [p.n_appris, p.n_test, p.noeuds, p.instants, p.instants_min, p.temps, p.impulsion]
                 for p in d.generalisation
+            ],
+        )
+    if d.scenarios:
+        _feuille(
+            classeur,
+            "Scénarios",
+            [
+                "scénario",
+                "tirs",
+                "instants",
+                "part de l'impulsion",
+                "instants couverts",
+                "temps couvert",
+                "impulsion couverte",
+                "nœuds en propre",
+            ],
+            [
+                [
+                    sc.nom,
+                    sc.tirs,
+                    sc.instants,
+                    sc.part_impulsion,
+                    sc.couverture.instants if sc.couverture else None,
+                    sc.couverture.temps if sc.couverture else None,
+                    sc.couverture.impulsion if sc.couverture else None,
+                    sc.noeuds_propres,
+                ]
+                for sc in d.scenarios
             ],
         )
     if d.marges:

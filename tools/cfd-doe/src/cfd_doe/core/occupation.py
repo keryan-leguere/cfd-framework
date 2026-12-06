@@ -214,12 +214,12 @@ def dilater(
 
 
 def noeuds_par_bandes(grille: Grille, points: ArrayLike, axe: int, bornes: Sequence[float]) -> int:
-    """Nœuds d'un pavé **par bande** de l'axe ``axe`` (la méthode de cfd-traj, pour comparaison).
+    """Nœuds d'un pavé **par bande** de l'axe ``axe`` (description historique, pour comparaison).
 
     Dans chaque bande ``[b_i, b_{i+1}]`` : les niveaux de ``axe`` compris dans la bande, et sur
     les autres axes les niveaux qui encadrent les points de la bande (du niveau juste
     sous le minimum au niveau juste au-dessus du maximum). Les pavés se recouvrent aux
-    niveaux de frontière : le compte les additionne, comme cfd-traj.
+    niveaux de frontière : le compte les additionne.
     """
     x = np.asarray(points, dtype=float)
     total = 0

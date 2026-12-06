@@ -272,7 +272,10 @@ def _analyser(args: argparse.Namespace, out: Console, err: Console) -> int:
     fichiers = []
     for nom, table in (("lot_conditions", lot.vers_dataframe()), ("plages", analyse.plages),
                        ("par_phase", analyse.par_phase), ("par_tir", analyse.par_tir),
-                       ("tranches_alphat", analyse.tranches_alphat)):
+                       ("tranches_alphat", analyse.tranches_alphat),
+                       ("par_scenario", analyse.par_scenario)):
+        if table is None or not len(table):
+            continue
         chemin = sortie / f"{nom}.csv"
         table.to_csv(chemin, index=False)
         fichiers.append(chemin)

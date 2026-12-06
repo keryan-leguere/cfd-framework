@@ -10,6 +10,7 @@ Section YAML ``lot:`` (clés inconnues refusées, chemins relatifs au fichier YA
     lot:
       fichiers: TRAJECTOIRES/tir_*.csv     # motif glob, ou liste de motifs
       colonne_tir: null                    # plusieurs tirs dans un fichier : colonne qui les distingue
+      tirs_concatenes: false               # ou : tirs mis bout à bout, un nouveau tir dès que t recule
       colonnes: {t: time, mach: Mach, altitude: Altitude, alpha: alpha, beta: beta,
                  phia: phi, DL: dl, DM: dm, DN: dn}
       unites: {t: s, altitude: m, angle: deg}
@@ -24,6 +25,11 @@ Section YAML ``lot:`` (clés inconnues refusées, chemins relatifs au fichier YA
       tolerance_phia: 0.5                  # écart φa lu / φa(α, β) toléré (deg)
 
 Unités internes : s, m, **degrés**, Pa. Les colonnes libres restent dans l'unité du fichier.
+
+**Scénarios.** Chaque fichier est un scénario (son nom sans extension) ; ses tirs en portent le
+nom (``SCENARIO_A:003``). Un fichier qui contient plusieurs tirs les distingue par
+``colonne_tir``, ou, sans colonne, par ``tirs_concatenes: true`` : les tirs sont écrits l'un
+après l'autre, chacun avec son temps croissant, et un tir commence là où le temps recule.
 """
 
 from __future__ import annotations
@@ -79,7 +85,7 @@ ALIAS: dict[str, tuple[str, ...]] = {
     "DN": ("dn", "deltan", "braquagen", "dnb"),
 }
 
-_CLES = {"fichiers", "colonne_tir", "colonnes", "unites", "autres", "evenements", "phases",
+_CLES = {"fichiers", "colonne_tir", "tirs_concatenes", "colonnes", "unites", "autres", "evenements", "phases",
          "jusqu_a", "tolerance_phia"}
 _CONDITION = re.compile(r"^\s*(.+?)\s*(<=|>=|==|!=|<|>)\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)\s*$")
 _EXTREMA = ("maximum", "minimum")
@@ -136,6 +142,7 @@ class DeclarationLot:
     colonnes: Mapping[str, str]
     base: Path = field(default_factory=Path.cwd)
     colonne_tir: str | None = None
+    tirs_concatenes: bool = False
     unite_temps: str = "s"
     unite_altitude: str = "m"
     unite_angle: str = "deg"
@@ -175,6 +182,9 @@ class DeclarationLot:
             raise ErreurLot("lot.evenements : une seule forme parmi seuils, fichier, colonne")
         if self.tolerance_phia <= 0:
             raise ErreurLot("lot.tolerance_phia : un angle positif (deg) est attendu")
+        if self.tirs_concatenes and self.colonne_tir is not None:
+            raise ErreurLot("lot : colonne_tir et tirs_concatenes s'excluent (une seule façon de "
+                            "séparer les tirs d'un fichier)")
 
     @classmethod
     def depuis_dict(cls, d: Mapping[str, Any], base: Path) -> DeclarationLot:
@@ -235,6 +245,7 @@ class DeclarationLot:
             colonnes=colonnes,
             base=base,
             colonne_tir=None if d.get("colonne_tir") is None else str(d["colonne_tir"]),
+            tirs_concatenes=_booleen(d.get("tirs_concatenes", False), "lot.tirs_concatenes"),
             unite_temps=unites.get("t", "s"),
             unite_altitude=unites.get("altitude", "m"),
             unite_angle=unites.get("angle", "deg"),
@@ -289,6 +300,12 @@ class DeclarationLot:
         return lignes
 
 
+def _booleen(valeur: Any, ou: str) -> bool:
+    if not isinstance(valeur, bool):
+        raise ErreurLot(f"{ou} : true ou false attendu, reçu {valeur!r}")
+    return valeur
+
+
 def _mapping(valeur: Any, ou: str) -> dict[str, str]:
     if not isinstance(valeur, Mapping):
         raise ErreurLot(f"{ou} : un dictionnaire est attendu, reçu {type(valeur).__name__}")
@@ -326,6 +343,7 @@ class _Tir:
 
     nom: str
     valeurs: dict[str, Tableau]
+    scenario: str = ""
     libelles_phase: NDArray[np.str_] | None = None
     evenements: list[Evenement] = field(default_factory=list)
 
@@ -339,6 +357,17 @@ def _tirs_du_fichier(decl: DeclarationLot, chemin: Path, constats: list[Constat]
             raise ErreurLot(f"{ou} : colonne de tir {decl.colonne_tir!r} absente")
         groupes = [(str(k), g) for k, g in df.groupby(decl.colonne_tir, sort=False)]
         groupes = [(f"{chemin.stem}:{k}" if plusieurs_fichiers else k, g) for k, g in groupes]
+    elif decl.tirs_concatenes:
+        colonne_t = decl.colonnes["t"]
+        if colonne_t not in df.columns:
+            raise ErreurLot(f"{ou} : colonne {colonne_t!r} absente (rôle t)")
+        t = pd.to_numeric(df[colonne_t], errors="coerce").to_numpy(dtype=float)
+        # un nouveau tir dès que le temps recule (les NaN ne coupent pas : ils seront retirés)
+        precedent = pd.Series(t).ffill().shift().to_numpy()
+        debuts = np.flatnonzero(t < precedent)
+        bornes = [0, *debuts.tolist(), len(df)]
+        groupes = [(f"{chemin.stem}:{k + 1:03d}", df.iloc[a:b])
+                   for k, (a, b) in enumerate(zip(bornes[:-1], bornes[1:]))]
     else:
         groupes = [(chemin.stem, df)]
     facteurs = {"t": UNITES_TEMPS[decl.unite_temps], "altitude": UNITES_LONGUEUR[decl.unite_altitude]}
@@ -360,7 +389,10 @@ def _tirs_du_fichier(decl: DeclarationLot, chemin: Path, constats: list[Constat]
             if decl.colonne_phase not in g.columns:
                 raise ErreurLot(f"{ou} : colonne de phase {decl.colonne_phase!r} absente")
             libelles = g[decl.colonne_phase].astype(str).str.strip().to_numpy(dtype=str)
-        tirs.append(_Tir(nom=nom, valeurs=valeurs, libelles_phase=libelles))
+        # un fichier n'est un scénario que s'il regroupe des tirs ; un tir par fichier : aucun
+        groupe = decl.colonne_tir is not None or decl.tirs_concatenes
+        tirs.append(_Tir(nom=nom, valeurs=valeurs, scenario=chemin.stem if groupe else "",
+                         libelles_phase=libelles))
     if libres := [c for c in df.columns
                   if c not in connues and pd.api.types.is_numeric_dtype(df[c])]:
         constats.append(Constat(INFO, "colonne_non_declaree",
@@ -388,8 +420,11 @@ def _nettoyer(tir: _Tir, constats: list[Constat]) -> _Tir | None:
     if np.any(pas <= 0):
         k = int(np.flatnonzero(pas <= 0)[0])
         nature = "dupliqué" if pas[k] == 0 else "décroissant"
+        conseil = (" ; plusieurs tirs bout à bout dans le fichier : lot.tirs_concatenes: true"
+                   if nature == "décroissant" else "")
         raise ErreurLot(f"{tir.nom} : temps {nature} entre les instants {k + 1} et {k + 2} "
-                        f"(t = {t[k]:g} puis {t[k + 1]:g} s) ; il doit être strictement croissant")
+                        f"(t = {t[k]:g} puis {t[k + 1]:g} s) ; il doit être strictement croissant"
+                        + conseil)
     return tir
 
 
@@ -509,6 +544,9 @@ class Lot:
     declaration: DeclarationLot
     fichiers: tuple[Path, ...]
     constats: tuple[Constat, ...] = ()
+    #: Scénario de chaque tir, dans l'ordre de ``noms_tirs`` : le nom du fichier qui regroupe
+    #: plusieurs tirs (``colonne_tir`` ou ``tirs_concatenes``), ``""`` pour un tir par fichier.
+    scenarios: tuple[str, ...] = ()
 
     # -- construction -------------------------------------------------------
 
@@ -579,6 +617,7 @@ class Lot:
             declaration=decl,
             fichiers=tuple(chemins),
             constats=tuple(constats),
+            scenarios=tuple(t.scenario for t in tirs),
         )
 
     @classmethod
@@ -601,6 +640,20 @@ class Lot:
     @property
     def n_instants(self) -> int:
         return len(self.tir)
+
+    @property
+    def noms_scenarios(self) -> tuple[str, ...]:
+        """Les scénarios, dans l'ordre des fichiers."""
+        return tuple(dict.fromkeys(self.scenarios))
+
+    def scenario_des_tirs(self) -> NDArray[np.int64]:
+        """Indice (dans ``noms_scenarios``) du scénario de chaque tir."""
+        noms = self.noms_scenarios
+        return np.asarray([noms.index(s) for s in self.scenarios], dtype=np.int64)
+
+    def scenario_des_instants(self) -> NDArray[np.int64]:
+        """Indice du scénario de chaque instant."""
+        return self.scenario_des_tirs()[self.tir]
 
     @property
     def braquages(self) -> tuple[str, ...]:
@@ -634,6 +687,7 @@ class Lot:
             declaration=self.declaration,
             fichiers=self.fichiers,
             constats=self.constats,
+            scenarios=tuple(self.scenarios[i] for i in index) if self.scenarios else (),
         )
 
     def vers_dataframe(self) -> pd.DataFrame:
@@ -643,6 +697,8 @@ class Lot:
         df = pd.DataFrame({k: self.valeurs[k] for k in ordre})
         df.insert(0, "phase", np.asarray(self.noms_phases, dtype=object)[self.phase])
         df.insert(0, "tir", np.asarray(self.noms_tirs, dtype=object)[self.tir])
+        if len(self.noms_scenarios) > 1:
+            df.insert(0, "scenario", np.asarray(self.scenarios, dtype=object)[self.tir])
         return df
 
 

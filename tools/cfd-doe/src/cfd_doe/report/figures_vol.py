@@ -8,7 +8,9 @@
   (projetées sur les autres axes), instants du lot en gris, nœuds du domaine en points ;
 * ``04_marges`` : nœuds contre couverture de tirs non vus, une marge candidate par point ;
 * ``05_hors_domaine`` : αt contre Mach, le lot en gris, les instants manqués nommés en couleur ;
-* ``06_masque`` : nœuds du masque projetés sur (Mach, premier angle), par niveau de fidélité.
+* ``06_masque`` : nœuds du masque projetés sur (Mach, premier angle), par niveau de fidélité ;
+* ``07_scenarios`` : chaque scénario tenu à l'écart — part de ses instants que le domaine des
+  autres couvre, et nœuds qu'il est seul à demander.
 
 Tracées par ``cfd-plot`` (profil « paper ») ; sans lui, :class:`FiguresIndisponibles`.
 """
@@ -113,7 +115,7 @@ def figure_noeuds(d: DomaineVol, chemin: Path, formats: Sequence[str]) -> Path:
             "Nœuds à calculer selon la description du domaine",
             f"{d.lot.n_tirs} tirs, grille {' × '.join(str(v.size) for v in d.grille.niveaux)} "
             f"({' × '.join(_symbole(a) for a in d.grille.axes)})\n"
-            f"gris : pavés, sous-domaines ; bleu : cellules visitées ; orange : part {_POIDS[d.vol.poids]} (HDR)"
+            f"gris : pavés, sous-domaines ; bleu : cellules visitées\norange : part {_POIDS[d.vol.poids]} (HDR)"
             + (" ; vert : niveaux ; vermillon : masque" if d.masque is not None else ""),
         )
         return _enregistrer(fig, chemin, formats)
@@ -438,6 +440,52 @@ def figure_masque(d: DomaineVol, chemin: Path, formats: Sequence[str]) -> Path |
         return _enregistrer(fig, chemin, formats)
 
 
+def figure_scenarios(d: DomaineVol, chemin: Path, formats: Sequence[str]) -> Path | None:
+    lignes = [sc for sc in d.scenarios if sc.couverture is not None]
+    if not lignes:
+        return None
+    from matplotlib.ticker import FuncFormatter
+
+    noms = [sc.nom for sc in lignes]
+    y = np.arange(len(lignes))[::-1]
+    inst = [100 * sc.couverture.instants for sc in lignes]  # type: ignore[union-attr]
+    imp = [100 * sc.couverture.impulsion for sc in lignes]  # type: ignore[union-attr]
+    propres = [max(sc.noeuds_propres, 0) for sc in lignes]
+    with _style() as cp:
+        fig, (ax1, ax2) = cp.new_figure(
+            figsize=(PAGE, 1.3 + 0.38 * len(lignes)),
+            ncols=2,
+            sharey=True,
+            gridspec_kw={"width_ratios": [3, 2]},
+        )
+        h = 0.38
+        ax1.barh(y + h / 2, inst, h, color=BLEU, label="instants")
+        ax1.barh(y - h / 2, imp, h, color=ORANGE, label="impulsion q̄·dt")
+        for yy, a, b in zip(y, inst, imp):
+            ax1.text(a, yy + h / 2, f" {_pc(a / 100)}", va="center", fontsize=6.5)
+            ax1.text(b, yy - h / 2, f" {_pc(b / 100)}", va="center", fontsize=6.5)
+        bas = min(90.0, math.floor(min([*inst, *imp]) / 5) * 5)
+        ax1.set_xlim(bas, 101.6)
+        ax1.axvline(100, color="0.5", lw=0.6, ls=":")
+        ax1.set_xlabel("couvert (%)")
+        ax1.set_yticks(y)
+        ax1.set_yticklabels(noms)
+        ax1.set_ylim(-0.7, len(lignes) - 0.3)
+        ax1.legend(loc="upper center", bbox_to_anchor=(0.5, -0.28), ncol=2, frameon=False)
+        ax2.barh(y, propres, 0.6, color=VERMILLON)
+        for yy, n in zip(y, propres):
+            ax2.text(n, yy, f" {_n(n)}", va="center", fontsize=6.5)
+        ax2.set_xlabel("nœuds")
+        ax2.set_xlim(0, max([*propres, 1]) * 1.3)
+        virgule = FuncFormatter(lambda x, _: f"{x:g}".replace(".", ","))
+        ax1.xaxis.set_major_formatter(virgule)
+        ax2.xaxis.set_major_formatter(FuncFormatter(lambda x, _: _n(round(x))))
+        ax1.tick_params(axis="y", which="minor", left=False)
+        _titre(ax1, "Couverture par les autres scénarios", "chaque scénario tenu à l'écart")
+        _titre(ax2, "Nœuds en propre", "domaine du lot moins celui des autres")
+        return _enregistrer(fig, chemin, formats)
+
+
 def tracer_figures_vol(
     d: DomaineVol, dossier: str | Path, formats: Sequence[str] = FORMATS_VOL
 ) -> list[Path]:
@@ -452,6 +500,7 @@ def tracer_figures_vol(
         ("04_marges", figure_marges),
         ("05_hors_domaine", figure_hors_domaine),
         ("06_masque", figure_masque),
+        ("07_scenarios", figure_scenarios),
     ):
         ecrit = fonction(d, dossier / nom, formats)
         if ecrit is not None:

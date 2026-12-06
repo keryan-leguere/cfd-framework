@@ -349,6 +349,44 @@ def acp(a: AnalyseLot, chemin: Path, formats: Sequence[str]) -> FigureLot:
 
 
 #: (nom de fichier, fonction) dans l'ordre de numérotation.
+def scenarios(a: AnalyseLot, chemin: Path, formats: Sequence[str]) -> FigureLot | None:
+    lot = a.lot
+    noms = lot.noms_scenarios
+    if len(noms) < 2:
+        return None
+    from matplotlib.lines import Line2D
+
+    fig = _figure(_LARGEUR, 7.5 * _CM)
+    ax1, ax2 = fig.subplots(1, 2)
+    scen_tir = lot.scenario_des_tirs()
+    for i in range(lot.n_tirs):
+        m = lot.tir == i
+        couleur = _COULEURS[int(scen_tir[i]) % len(_COULEURS)]
+        ax1.plot(lot["mach"][m], lot["altitude"][m] * 1e-3, color=couleur, lw=0.6, alpha=0.7)
+        ax2.plot(lot["mach"][m], lot["alphat"][m], ".", color=couleur, ms=1.2, alpha=0.6,
+                 rasterized=True)
+    ax1.set_xlabel("Mach")
+    ax1.set_ylabel("Altitude (km)")
+    ax2.set_xlabel("Mach")
+    ax2.set_ylabel("Incidence totale αt (°)")
+    for ax in (ax1, ax2):
+        _graduer(ax)
+    parts: dict[str, float] = (
+        {str(k): float(v) for k, v in zip(a.par_scenario["scenario"], a.par_scenario["part_impulsion"])}
+        if len(a.par_scenario) else {}
+    )
+    poignees = [
+        Line2D([], [], color=_COULEURS[k % len(_COULEURS)], lw=1.5,
+               label=f"{nom} ({_nombre(100 * float(parts[nom]))} % de l'impulsion)" if nom in parts else nom)
+        for k, nom in enumerate(noms)
+    ]
+    _legende_dessous(fig, poignees)
+    fichiers = _ecrire(fig, chemin, formats)
+    return FigureLot(chemin.name, fichiers,
+                     f"Les {len(noms)} scénarios du lot : enveloppe Mach – altitude (un trait par tir) et "
+                     "incidence totale en fonction du Mach, une couleur par scénario.")
+
+
 FIGURES_LOT: tuple[tuple[str, Callable[[AnalyseLot, Path, Sequence[str]], FigureLot | None]], ...] = (
     ("01_historiques", historiques),
     ("02_mach_altitude", mach_altitude),
@@ -357,6 +395,7 @@ FIGURES_LOT: tuple[tuple[str, Callable[[AnalyseLot, Path, Sequence[str]], Figure
     ("05_trim", trim),
     ("06_temps_impulsion", temps_impulsion),
     ("07_acp", acp),
+    ("08_scenarios", scenarios),
 )
 
 

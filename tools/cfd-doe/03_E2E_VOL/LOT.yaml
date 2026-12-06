@@ -1,0 +1,29 @@
+# Lecture du lot de trajectoires (cfd-trajcast).
+#   un fichier CSV = un scénario ; dans un fichier, les tirs sont mis bout à bout,
+#   chacun avec son temps croissant : un nouveau tir commence là où le temps recule.
+# Les noms de colonnes de droite sont ceux des CSV : c'est la seule chose à changer
+# quand les fichiers changent de format (cfd-trajcast lot --proposer 'TRAJECTOIRES/*.csv'
+# propose cette section d'après l'en-tête).
+lot:
+  fichiers: TRAJECTOIRES/*.csv
+  tirs_concatenes: true
+  colonnes:
+    t: time
+    mach: Mach
+    altitude: Altitude
+    alpha: alpha
+    beta: beta
+    phia: phi            # φa aérodynamique, contrôlé contre φa(α, β)
+    DL: dl
+    DM: dm
+    DN: dn
+  unites: {t: s, altitude: m, angle: deg}
+  autres:
+    NPR: info            # ne vient pas de la trajectoire : croisé dans VOL.yaml (parametres)
+    PARA1: info
+    PARA2: info
+    PARA3: info
+  evenements:
+    seuils:
+      - {nom: Fin de propulsion, maximum: mach}
+  phases: [propulsé, balistique]

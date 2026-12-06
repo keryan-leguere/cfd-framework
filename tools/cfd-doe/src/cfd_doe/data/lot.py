@@ -48,6 +48,8 @@ class LotVol:
     roles_autres: Mapping[str, str] = field(default_factory=dict)
     remarques: tuple[str, ...] = ()
     source: str = ""
+    #: Scénario (fichier d'origine) de chaque tir ; vide : un seul scénario.
+    scenarios: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         manquantes = [
@@ -75,6 +77,14 @@ class LotVol:
     def n_instants(self) -> int:
         return len(self.tir)
 
+    @property
+    def noms_scenarios(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(self.scenarios))
+
+    def tirs_du_scenario(self, nom: str) -> NDArray[np.int64]:
+        """Indices des tirs d'un scénario."""
+        return np.asarray([i for i, s in enumerate(self.scenarios) if s == nom], dtype=np.int64)
+
     def sous_lot(self, tirs: Sequence[int] | NDArray[np.int64]) -> LotVol:
         """Le lot restreint aux tirs d'indices donnés (renumérotés)."""
         index = np.asarray(tirs, dtype=np.int64)
@@ -90,6 +100,7 @@ class LotVol:
             roles_autres=self.roles_autres,
             remarques=self.remarques,
             source=self.source,
+            scenarios=tuple(self.scenarios[i] for i in index) if self.scenarios else (),
         )
 
 
@@ -104,6 +115,7 @@ def _depuis_trajcast(lot: Any) -> LotVol:
         roles_autres=dict(lot.roles_autres),
         remarques=remarques,
         source=", ".join(sorted({str(p.parent) for p in lot.fichiers})),
+        scenarios=tuple(getattr(lot, "scenarios", ()) or ()),
     )
 
 

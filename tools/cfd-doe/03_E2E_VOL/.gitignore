@@ -1,0 +1,5 @@
+# Sorties régénérées par executer_e2e.py
+SORTIE/
+# Lot de démonstration écrit par executer_e2e.py --exemple (les vôtres vont ici)
+TRAJECTOIRES/*.csv
+__pycache__/

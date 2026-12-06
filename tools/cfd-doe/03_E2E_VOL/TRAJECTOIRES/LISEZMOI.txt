@@ -1,0 +1,3 @@
+Déposez ici vos CSV : un fichier par scénario, plusieurs tirs par fichier mis bout à bout
+(le temps repart à chaque tir). Les noms de colonnes se déclarent dans ../LOT.yaml.
+Dossier vide : executer_e2e.py y écrit un lot de démonstration (3 scénarios × 8 tirs).

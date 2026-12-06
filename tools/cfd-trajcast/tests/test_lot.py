@@ -242,3 +242,54 @@ def test_cli_lot_erreur_de_controle(tmp_path: Path) -> None:
         "lot:\n  fichiers: tir_*.csv\n  colonnes: {t: time, mach: Mach, altitude: Altitude,"
         " alpha: alpha, beta: beta, phia: phi}\n")
     assert main(["lot", str(tmp_path / "LOT.yaml")]) == EXIT_CONTROLE
+
+
+# -- scénarios : un fichier par scénario, tirs mis bout à bout ----------------------
+
+
+def _scenario(chemin: Path, n_tirs: int, durees: list[float] | None = None) -> None:
+    """Tirs concaténés dans un seul fichier, le temps repartant de 0 à chaque tir."""
+    morceaux = []
+    for k in range(n_tirs):
+        fin = (durees or [10.0] * n_tirs)[k]
+        morceaux.append(_tir(np.arange(0.0, fin, 0.5)))
+    pd.concat(morceaux).to_csv(chemin, index=False)
+
+
+def test_tirs_concatenes_et_scenarios(tmp_path: Path) -> None:
+    _scenario(tmp_path / "SC_A.csv", 3, [10.0, 12.0, 8.0])
+    _scenario(tmp_path / "SC_B.csv", 2)
+    decl = DeclarationLot.depuis_dict(
+        {"fichiers": "SC_*.csv", "colonnes": dict(COLONNES), "tirs_concatenes": True}, tmp_path)
+    lot = Lot.depuis_declaration(decl)
+    assert lot.noms_tirs == ("SC_A:001", "SC_A:002", "SC_A:003", "SC_B:001", "SC_B:002")
+    assert lot.noms_scenarios == ("SC_A", "SC_B")
+    assert lot.scenarios == ("SC_A",) * 3 + ("SC_B",) * 2
+    assert list(lot.duree()) == pytest.approx([9.5, 11.5, 7.5, 9.5, 9.5])
+    assert list(lot.scenario_des_tirs()) == [0, 0, 0, 1, 1]
+    df = lot.vers_dataframe()
+    assert list(df.columns[:2]) == ["scenario", "tir"]
+    sous = lot.sous_lot([4, 0])
+    assert sous.scenarios == ("SC_B", "SC_A")
+
+
+def test_tirs_concatenes_sans_option_refuse_avec_conseil(tmp_path: Path) -> None:
+    _scenario(tmp_path / "tir_A.csv", 2)
+    with pytest.raises(ErreurLot, match="tirs_concatenes: true"):
+        Lot.depuis_declaration(_decl(tmp_path))
+
+
+def test_tirs_concatenes_et_colonne_tir_exclusifs(tmp_path: Path) -> None:
+    with pytest.raises(ErreurLot, match="s'excluent"):
+        _decl(tmp_path, tirs_concatenes=True, colonne_tir="tir")
+    with pytest.raises(ErreurLot, match="true ou false"):
+        _decl(tmp_path, tirs_concatenes="oui")
+
+
+def test_tirs_concatenes_nan_dans_le_temps_ne_coupe_pas(tmp_path: Path) -> None:
+    df = _tir(np.arange(0.0, 5.0, 0.5))
+    df.loc[3, "time"] = np.nan
+    pd.concat([df, _tir(np.arange(0.0, 5.0, 0.5))]).to_csv(tmp_path / "tir_A.csv", index=False)
+    lot = Lot.depuis_declaration(_decl(tmp_path, tirs_concatenes=True))
+    assert lot.n_tirs == 2
+    assert any(c.code == "instants_incomplets" for c in lot.constats)

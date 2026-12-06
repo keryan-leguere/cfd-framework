@@ -1,0 +1,7 @@
+# Partie 1 : trajectoire et symétries de l'engin. Les plages des angles et des braquages
+# ne sont pas écrites ici : cfd-doe vol les tire du lot (arrondies au pas de la grille).
+etude:
+  nom: E2E_VOL
+trajectoire: 6DOF
+geometrie: cruciforme
+repere: polaire

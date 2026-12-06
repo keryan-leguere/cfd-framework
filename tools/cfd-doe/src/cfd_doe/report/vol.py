@@ -250,6 +250,33 @@ def _marges(d: DomaineVol) -> Table | None:
     return t
 
 
+def _scenarios(d: DomaineVol) -> Table | None:
+    if not d.scenarios:
+        return None
+    t = _table(
+        "Scénarios : chacun tenu à l'écart, couvert par le domaine des autres ?",
+        [
+            ("scénario", "left"),
+            ("tirs", "right"),
+            ("impulsion", "right"),
+            ("instants couverts", "right"),
+            ("impulsion couverte", "right"),
+            ("nœuds en propre", "right"),
+        ],
+    )
+    for sc in d.scenarios:
+        c = sc.couverture
+        t.add_row(
+            sc.nom,
+            str(sc.tirs),
+            _pc(sc.part_impulsion),
+            _pc(c.instants) if c else "",
+            _pc(c.impulsion) if c else "",
+            _entier(sc.noeuds_propres),
+        )
+    return t
+
+
 def _cout(d: DomaineVol) -> Table | None:
     if not d.cout:
         return None
@@ -278,7 +305,7 @@ def _cout(d: DomaineVol) -> Table | None:
 def rapport_vol(d: DomaineVol, *, verbeux: bool = False) -> RenderableType:
     """Le rapport complet ; ``verbeux`` ajoute les cellules les plus lourdes."""
     blocs: list[RenderableType] = [_entete(d), Text(""), _grille(d), _comparaison(d)]
-    for bloc in (_couverture(d), _marges(d), _cout(d)):
+    for bloc in (_couverture(d), _scenarios(d), _marges(d), _cout(d)):
         if bloc is not None:
             blocs.append(bloc)
     if verbeux:

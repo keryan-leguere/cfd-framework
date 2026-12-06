@@ -9,7 +9,8 @@ le temps qu'il pèse (``dt``) et la pression dynamique qui y règne (``q̄``). D
 * les **corrélations de trim** (δm ~ α, δn ~ β) d'un engin piloté ;
 * la **dimension intrinsèque** du nuage (ACP pondérée par le temps) : 2 ou 3 composantes
   qui portent 95 % de la variance disent que le lot est un tube, pas un volume ;
-* un résumé **par tir** (maxima, et à quel Mach l'incidence est maximale).
+* un résumé **par tir** (maxima, et à quel Mach l'incidence est maximale) et **par scénario**
+  (un fichier = un scénario) : ce que chaque scénario ajoute au lot.
 
 Pas de Matplotlib ici : les figures sont dans ``engine/figures_lot.py``.
 """
@@ -17,7 +18,7 @@ Pas de Matplotlib ici : les figures sont dans ``engine/figures_lot.py``.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -71,6 +72,8 @@ class AnalyseLot:
     variables_acp: tuple[str, ...]
     variance_acp: Tableau
     dimension_acp: int
+    #: Une ligne par scénario (fichier) ; vide si le lot n'en a qu'un.
+    par_scenario: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     @property
     def impulsion_totale(self) -> float:
@@ -118,6 +121,7 @@ def _par_tir(lot: Lot) -> pd.DataFrame:
         k = int(np.argmax(at))
         ligne: dict[str, object] = {
             "tir": nom,
+            **({"scenario": lot.scenarios[i]} if len(lot.noms_scenarios) > 1 else {}),
             "duree_s": float(lot["dt"][m].sum()),
             "mach_max": float(lot["mach"][m].max()),
             "altitude_max": float(lot["altitude"][m].max()),
@@ -130,6 +134,30 @@ def _par_tir(lot: Lot) -> pd.DataFrame:
         for e in lot.evenements[nom]:
             ligne[f"t_{e.nom}"] = e.t
         lignes.append(ligne)
+    return pd.DataFrame(lignes)
+
+
+def _par_scenario(lot: Lot) -> pd.DataFrame:
+    """Tirs, durée, maxima et part de l'impulsion du lot, par scénario."""
+    if len(lot.noms_scenarios) < 2:
+        return pd.DataFrame()
+    scen = lot.scenario_des_instants()
+    impulsion = lot["qbar"] * lot["dt"]
+    lignes = []
+    for k, nom in enumerate(lot.noms_scenarios):
+        m = scen == k
+        lignes.append({
+            "scenario": nom,
+            "tirs": len(np.unique(lot.tir[m])),
+            "instants": int(m.sum()),
+            "duree_moyenne_s": float(lot["dt"][m].sum() / max(1, len(np.unique(lot.tir[m])))),
+            "mach_max": float(lot["mach"][m].max()),
+            "altitude_max": float(lot["altitude"][m].max()),
+            "alphat_max": float(lot["alphat"][m].max()),
+            "alphat_q99": float(np.quantile(lot["alphat"][m], 0.99)),
+            "part_temps": float(lot["dt"][m].sum() / lot["dt"].sum()),
+            "part_impulsion": float(impulsion[m].sum() / impulsion.sum()),
+        })
     return pd.DataFrame(lignes)
 
 
@@ -200,4 +228,5 @@ def analyser(lot: Lot, *, bornes_alphat: Sequence[float] = BORNES_ALPHAT) -> Ana
         variables_acp=noms,
         variance_acp=parts,
         dimension_acp=dimension,
+        par_scenario=_par_scenario(lot),
     )

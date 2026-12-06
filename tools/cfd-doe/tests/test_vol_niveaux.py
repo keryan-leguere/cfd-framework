@@ -118,6 +118,8 @@ def test_un_plan_par_niveau(cas) -> None:  # type: ignore[no-untyped-def]
     d, vol = cas
     remplissage = charger_remplissage(vol.dossier / "REMPLISSAGE_VOL.yaml")
     assert [p.niveaux_masque for p in remplissage.plans] == [("fin",), ("fin", "grossier")]
+    # le DOE écrit par défaut couvre tout le masque : le niveau le plus large
+    assert remplissage.retenu == "grossier"
     resultat = remplir(remplissage)
     compte = {p.spec.nom: p.compter() for p in resultat.plans}
     assert compte["fin"] == int((d.niveau == "fin").sum())

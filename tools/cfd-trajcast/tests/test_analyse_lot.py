@@ -108,6 +108,56 @@ def test_figures_et_cli(tmp_path: Path) -> None:
     assert len(pd.read_csv(sortie / "par_tir.csv")) == 24
 
 
+def _lot_scenarios(tmp: Path) -> Lot:
+    """Deux scénarios de deux tirs, mis bout à bout ; le second vole plus vite."""
+    t = np.arange(0.0, 20.0, 0.5)
+    for nom, gain in (("SC_LENT", 1.0), ("SC_RAPIDE", 1.5)):
+        morceaux = []
+        for i in range(2):
+            alpha = 5.0 * np.cos(np.pi * t / 10.0) + i
+            morceaux.append(pd.DataFrame({
+                "time": t, "Mach": gain * (0.5 + 2.0 * np.sin(np.pi * t / 20.0)),
+                "Altitude": 300.0 * t, "alpha": alpha, "beta": 0.1 * alpha, "dm": -alpha}))
+        pd.concat(morceaux).to_csv(tmp / f"{nom}.csv", index=False)
+    decl = DeclarationLot.depuis_dict(
+        {"fichiers": "SC_*.csv", "colonnes": COLONNES, "tirs_concatenes": True}, tmp)
+    return Lot.depuis_declaration(decl)
+
+
+def test_par_scenario(tmp_path: Path) -> None:
+    a = analyser(_lot_scenarios(tmp_path))
+    ps = a.par_scenario.set_index("scenario")
+    assert list(ps.index) == ["SC_LENT", "SC_RAPIDE"]
+    assert ps["tirs"].tolist() == [2, 2]
+    assert ps["part_temps"].sum() == pytest.approx(1.0)
+    assert ps["part_impulsion"].sum() == pytest.approx(1.0)
+    # q̄ ∝ M² : le scénario rapide porte plus d'impulsion pour le même temps
+    assert ps.loc["SC_RAPIDE", "part_impulsion"] > ps.loc["SC_LENT", "part_impulsion"]
+    assert ps.loc["SC_RAPIDE", "mach_max"] == pytest.approx(1.5 * ps.loc["SC_LENT", "mach_max"])
+    assert set(a.par_tir["scenario"]) == {"SC_LENT", "SC_RAPIDE"}
+
+
+def test_par_scenario_vide_pour_un_seul_scenario(tmp_path: Path) -> None:
+    assert analyser(_lot(tmp_path)).par_scenario.empty
+
+
+@pytest.mark.skipif(not cfd_plot_disponible(), reason="cfd-plot absent")
+def test_figure_scenarios_et_csv(tmp_path: Path) -> None:
+    _lot_scenarios(tmp_path)
+    (tmp_path / "LOT.yaml").write_text(
+        "lot:\n  fichiers: SC_*.csv\n  tirs_concatenes: true\n"
+        "  colonnes: {t: time, mach: Mach, altitude: Altitude, alpha: alpha, beta: beta, DM: dm}\n",
+        encoding="utf-8")
+    sortie = tmp_path / "A"
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", category=UserWarning)
+        warnings.filterwarnings("ignore", category=DeprecationWarning)
+        code = main(["analyser", str(tmp_path / "LOT.yaml"), "--sortie", str(sortie), "--formats", "svg"])
+    assert code == EXIT_OK
+    assert (sortie / "FIGURES" / "08_scenarios.svg").is_file()
+    assert len(pd.read_csv(sortie / "par_scenario.csv")) == 2
+
+
 def test_cli_sans_figures(tmp_path: Path) -> None:
     sortie = tmp_path / "A"
     assert main(["analyser", str(EXEMPLE_DIR / "LOT.yaml"), "--sortie", str(sortie), "--sans-figures"]) == EXIT_OK

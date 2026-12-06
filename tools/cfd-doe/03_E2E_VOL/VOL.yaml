@@ -1,0 +1,30 @@
+# Partie 3 : du lot de trajectoires au domaine à calculer (cfd-doe vol).
+nom: E2E — domaine de vol d'un lot de scénarios
+lot: LOT.yaml
+etude: ETUDE.yaml
+
+# Grille de la future table aérodynamique : les nœuds à calculer en sont des sommets.
+grille:
+  mach: [0.1, 0.3, 0.5, 0.7, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.5, 2.0, 2.5, 3.0,
+         3.5, 4.0, 4.7]
+  alphat: {pas: 2.5}
+  phia: {pas: 15}
+  DMB: {pas: 2.5}
+  DNB: {pas: 2.5}
+  DL: {pas: 2.5}
+
+# Paramètres croisés : pas issus de la trajectoire, chaque nœud est calculé à chaque niveau.
+parametres:
+  NPR: [1, 10, 100, 1000, 3000]
+
+# Poids d'un instant : impulsion q̄·dt (ce qu'une erreur de coefficient injecte dans le vol).
+poids: impulsion
+hdr: [0.99, 0.999]
+# Deux niveaux de fidélité : « fin » = 99 % de l'impulsion, « grossier » = tout le lot.
+fidelite: {fin: 0.99, grossier: tout}
+# Marge (en cellules) autour des cellules visitées.
+marge: {alphat: 1, phia: 1}
+# Bandes de Mach : description « pavé par bande », pour comparaison seulement.
+bandes: {axe: mach, bornes: [0.1, 0.8, 1.2, 2.0, 3.0, 4.7]}
+# Couverture de tirs non vus : 25 % des tirs tenus à l'écart, 5 tirages.
+validation: {tenus_a_l_ecart: 0.25, tirages: 5, graine: 0}
