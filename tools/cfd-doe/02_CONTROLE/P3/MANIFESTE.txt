@@ -1,0 +1,9 @@
+Jalon P3 — régénérer : python 02_CONTROLE/generer_controle.py --jalon P3
+
+code de sortie : 0
+console.txt : rapport de cfd-doe vol -v (grille, nœuds par description, couverture)
+DOMAINE_VOL/ : noeuds.csv, cellules.csv, comparaison.csv, couverture.csv, hors_domaine.csv
+FIGURES/01_noeuds : l'ordre pavé ≫ bandes ≫ cellules + marge > cellules > HDR, échelle log
+FIGURES/02_couverture : la couverture monte-t-elle encore au plus grand lot appris ?
+FIGURES/03_occupation : chaque instant gris est-il dans une cellule teintée ; les nœuds
+  vermillon encadrent-ils les cellules visitées (marge α, β d'une cellule) ?

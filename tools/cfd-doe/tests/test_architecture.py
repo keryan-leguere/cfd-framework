@@ -105,3 +105,20 @@ def test_domaine_calcul_est_autonome() -> None:
     chemin = SOURCE / "01_EXEMPLE" / "domaine_calcul.py"
     fautifs = [n for n in _imports(chemin) if n.split(".")[0] == "cfd_doe"]
     assert not fautifs, f"domaine_calcul.py importe {fautifs}"
+
+
+def test_seul_data_lot_importe_cfd_trajcast() -> None:
+    """cfd-trajcast est optionnel : un seul module l'importe, paresseusement."""
+    fautifs = [
+        p.relative_to(SOURCE).as_posix()
+        for p in _modules()
+        if any(n.split(".")[0] == "cfd_trajcast" for n in _imports(p))
+        and p.relative_to(SOURCE).as_posix() != "data/lot.py"
+    ]
+    assert not fautifs, f"importent cfd_trajcast : {fautifs}"
+    arbre = ast.parse((SOURCE / "data" / "lot.py").read_text(encoding="utf-8"))
+    en_tete = [n for n in arbre.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+    assert not any(
+        isinstance(n, ast.ImportFrom) and (n.module or "").startswith("cfd_trajcast")
+        for n in en_tete
+    ), "data/lot.py doit importer cfd_trajcast dans charger_lot"

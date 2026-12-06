@@ -9,6 +9,7 @@
             --alpha -20 20 --beta -5 5 --dl -10 10 --dm -20 20 --dn -20 20
     cfd-doe check ETUDE.yaml                   le fichier tient-il debout ?
     cfd-doe remplir REMPLISSAGE.yaml           peupler les sous-domaines : doe.csv, figures
+    cfd-doe vol VOL.yaml                       domaine visité par un lot de trajectoires
     cfd-doe exemple [DEST]                     recopier l'exemple
 
 Les options priment sur le fichier : ``cfd-doe domaine ETUDE.yaml --repere
@@ -42,8 +43,11 @@ from cfd_doe.data.etude import (
     lire_plage,
 )
 from cfd_doe.data.geometries import GEOMETRIES
+from cfd_doe.data.lot import charger_lot
 from cfd_doe.data.remplissage import ErreurRemplissage, charger_remplissage
 from cfd_doe.data.trajectoires import TRAJECTOIRES
+from cfd_doe.data.vol import charger_vol
+from cfd_doe.engine.domaine_vol import construire_domaine, ecrire_domaine
 from cfd_doe.engine.precision import mesurer
 from cfd_doe.engine.reduction import reduire, vers_dict
 from cfd_doe.engine.remplissage import ecrire_csv, remplir
@@ -52,7 +56,9 @@ from cfd_doe.report import theme
 from cfd_doe.report.console import panneau_erreur, rapport_reduction
 from cfd_doe.report.figures import FiguresIndisponibles, tracer_figures
 from cfd_doe.report.figures_domaine import FORMATS_DOMAINE, tracer_figures_domaine
+from cfd_doe.report.figures_vol import FORMATS_VOL, tracer_figures_vol
 from cfd_doe.report.remplissage import rapport_remplissage
+from cfd_doe.report.vol import rapport_vol
 
 __all__ = ["build_parser", "main"]
 
@@ -221,6 +227,34 @@ def cmd_remplir(args: argparse.Namespace, sortie: _Sortie) -> int:
     return EXIT_OK
 
 
+def cmd_vol(args: argparse.Namespace, sortie: _Sortie) -> int:
+    """Domaine visité par un lot de trajectoires : rapport et tableaux."""
+    vol = charger_vol(args.vol)
+    with sortie.out.status("lecture du lot (cfd-trajcast)…"):
+        lot = charger_lot(vol.lot, vol.base)
+    with sortie.out.status("occupation de la grille et couverture…"):
+        domaine = construire_domaine(vol, lot, avec_validation=not args.sans_validation)
+    sortie.out.print(rapport_vol(domaine, verbeux=args.verbose))
+    dossier = Path(args.sortie) if args.sortie else vol.dossier
+    if not args.sans_csv:
+        sortie.out.print()
+        for chemin, quoi in ecrire_domaine(domaine, dossier):
+            sortie.out.print(f"[{theme.OK}]écrit :[/] {chemin} [{theme.DISCRET}]({quoi})[/]")
+    if args.figures is not None:
+        dossier_figures = Path(args.figures) if args.figures else dossier / "FIGURES"
+        formats = tuple(args.formats or FORMATS_VOL)
+        try:
+            with sortie.out.status("figures…"):
+                figures = tracer_figures_vol(domaine, dossier_figures, formats)
+            for chemin in figures:
+                sortie.out.print(
+                    f"[{theme.OK}]écrit :[/] {chemin} [{theme.DISCRET}](figure, {' + '.join(formats)})[/]"
+                )
+        except FiguresIndisponibles as erreur:
+            sortie.out.print(f"[{theme.ATTENTION}]! {erreur}[/]")
+    return EXIT_OK
+
+
 def cmd_exemple(args: argparse.Namespace, sortie: _Sortie) -> int:
     """Recopie l'exemple livré avec le paquet."""
     destination = Path(args.destination)
@@ -343,6 +377,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="chiffrer l'erreur de chaque plan sur le modèle d'essai (repère cartésien)",
     )
     remplir_.set_defaults(fonction=cmd_remplir)
+
+    vol_ = sous.add_parser(
+        "vol",
+        help="domaine visité par un lot de trajectoires (partie 3)",
+        description="Cellules de la grille de table visitées par un lot de trajectoires, "
+        "nœuds à calculer, comparaison au pavé et couverture de tirs tenus à l'écart.",
+    )
+    vol_.add_argument("vol", metavar="VOL.yaml", help="fichier de vol")
+    vol_.add_argument("-v", "--verbose", action="store_true", help="cellules les plus lourdes")
+    vol_.add_argument("--sortie", metavar="DOSSIER", help="dossier des tableaux (prime)")
+    vol_.add_argument("--sans-csv", action="store_true", help="ne rien écrire")
+    vol_.add_argument(
+        "--sans-validation",
+        action="store_true",
+        help="ne pas mesurer la couverture de tirs tenus à l'écart",
+    )
+    vol_.add_argument(
+        "--figures",
+        nargs="?",
+        const="",
+        metavar="DOSSIER",
+        help="tracer les figures (défaut : FIGURES/ dans le dossier de sortie)",
+    )
+    vol_.add_argument("--formats", nargs="+", metavar="FMT", help="formats des figures (svg pdf)")
+    vol_.set_defaults(fonction=cmd_vol)
 
     exemple = sous.add_parser("exemple", help="recopier l'exemple livré")
     exemple.add_argument("destination", nargs="?", default="cfd-doe-exemple")

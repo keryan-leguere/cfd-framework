@@ -1,2 +1,6 @@
 # Sortie de « cfd-doe exemple » lance depuis ce dossier (copie de 01_EXEMPLE + resultats)
 cfd-doe-exemple/
+
+# Contrôle qualitatif : seul le manifeste est versionné
+02_CONTROLE/P*/*
+!02_CONTROLE/P*/MANIFESTE.txt
