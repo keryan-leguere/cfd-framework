@@ -1,0 +1,377 @@
+"""Figures d'analyse d'un lot de trajectoires, prêtes pour un livrable (cfd-plot, style paper).
+
+Une fonction par figure, toutes de la forme ``f(analyse, chemin, formats) -> FigureLot`` ;
+:func:`tracer_figures_lot` les écrit toutes. Chaque figure rend aussi une **légende
+proposée** (le texte de la figure dans le rapport), imprimée par la CLI.
+
+1. ``01_historiques`` : faisceau des tirs en fonction du temps, médiane et bande 5–95 %,
+   événements ;
+2. ``02_mach_altitude`` : enveloppe de vol colorée par la pression dynamique ;
+3. ``03_incidence_mach`` : αt en fonction du Mach, un panneau par phase, couleur = q̄ ;
+4. ``04_plan_alpha_beta`` : le nuage dans le plan (α, β), couleur = Mach, iso-αt ;
+5. ``05_trim`` : braquage en fonction de l'incidence, droite de trim (engin piloté) ;
+6. ``06_temps_impulsion`` : part du temps et de l'impulsion q̄·dt par tranche d'αt ;
+7. ``07_acp`` : variance portée par chaque composante principale.
+
+Pas de pyplot (``Figure`` + ``FigureCanvasAgg``) : avec PyQt5 installé, pyplot choisirait un
+backend Qt de lui-même. Nuages rasterisés (des milliers de points), le reste vectoriel.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from cfd_trajcast.engine.analyse_lot import AnalyseLot
+from cfd_trajcast.engine.figure_ensemble import (
+    DPI_PNG,
+    FORMATS_FIGURE,
+    ErreurFigure,
+    _cfd_plot,
+    _nombre,
+)
+
+__all__ = ["FIGURES_LOT", "FORMATS_LOT", "FigureLot", "tracer_figures_lot"]
+
+Tableau = NDArray[np.float64]
+
+#: Formats écrits par défaut : vectoriels, pour le livrable.
+FORMATS_LOT = ("svg", "pdf")
+_CM = 1 / 2.54
+_LARGEUR = 16.0 * _CM
+#: Okabe-Ito (sans le noir, réservé à la médiane).
+_COULEURS = ("#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#F0E442")
+_GRIS = "0.62"
+_MOINS = "−"
+
+
+@dataclass(frozen=True)
+class FigureLot:
+    """Une figure écrite : un fichier par format, et sa légende proposée."""
+
+    nom: str
+    fichiers: tuple[Path, ...]
+    legende: str
+
+
+# -- outils -----------------------------------------------------------------------------
+
+
+def _virgule(v: float, _pos: object = None) -> str:
+    """Graduation à la française : virgule décimale, vrai signe moins."""
+    texte = f"{v:g}"
+    if "e" in texte:
+        texte = f"{v:.0f}"
+    return texte.replace(".", ",").replace("-", _MOINS)
+
+
+def _graduer(ax: Any, x: bool = True, y: bool = True) -> None:
+    from matplotlib.ticker import FuncFormatter
+
+    if x and ax.get_xscale() == "linear":
+        ax.xaxis.set_major_formatter(FuncFormatter(_virgule))
+    if y and ax.get_yscale() == "linear":
+        ax.yaxis.set_major_formatter(FuncFormatter(_virgule))
+
+
+def _figure(largeur: float, hauteur: float) -> Any:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    fig = Figure(figsize=(largeur, hauteur), layout="constrained")
+    FigureCanvasAgg(fig)
+    return fig
+
+
+def _legende_dessous(fig: Any, poignees: list[Any]) -> None:
+    """Légende de figure sous les axes ; ``"outside …"`` n'existe qu'à partir de Matplotlib 3.7."""
+    n = min(len(poignees), 4)
+    try:
+        fig.legend(handles=poignees, loc="outside lower center", ncol=n, frameon=False)
+    except ValueError:  # Matplotlib < 3.7 : sous la figure, l'emprise « tight » la garde
+        fig.legend(handles=poignees, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=n,
+                   frameon=False)
+
+
+def _ecrire(fig: Any, chemin: Path, formats: Sequence[str]) -> tuple[Path, ...]:
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    fichiers = []
+    for fmt in formats:
+        sortie = chemin.parent / f"{chemin.name}.{fmt}"  # pas de with_suffix (« M0.85 »)
+        fig.savefig(sortie, format=fmt, dpi=DPI_PNG, bbox_inches="tight", pad_inches=0.03)
+        fichiers.append(sortie)
+    return tuple(fichiers)
+
+
+def _evenements_medians(a: AnalyseLot) -> list[tuple[str, float]]:
+    noms = dict.fromkeys(e.nom for evts in a.lot.evenements.values() for e in evts)
+    return [(n, float(np.median([e.t for evts in a.lot.evenements.values() for e in evts if e.nom == n])))
+            for n in noms]
+
+
+def _norme_log(v: Tableau) -> Any:
+    from matplotlib.colors import LogNorm
+
+    positif = v[v > 0]
+    return LogNorm(vmin=float(positif.min()), vmax=float(positif.max()))
+
+
+def _faisceau(a: AnalyseLot, nom: str, facteur: float) -> tuple[Tableau, Tableau, Tableau, Tableau]:
+    """Grille de temps commune, médiane et quantiles 5/95 % sur les tirs en vol à chaque instant."""
+    lot = a.lot
+    grille = np.linspace(float(lot["t"].min()), float(lot["t"].max()), 400)
+    courbes = np.full((lot.n_tirs, grille.size), np.nan)
+    for i in range(lot.n_tirs):
+        m = lot.tir == i
+        t, v = lot["t"][m], lot[nom][m] * facteur
+        dedans = (grille >= t[0]) & (grille <= t[-1])
+        courbes[i, dedans] = np.interp(grille[dedans], t, v)
+    # Médiane et bande tant que **tous** les tirs volent : au-delà, chaque tir qui s'arrête
+    # ferait sauter la statistique (escalier) ; les tirs restants gardent leur trait gris.
+    assez = np.sum(np.isfinite(courbes), axis=0) == lot.n_tirs
+    med = np.full(grille.size, np.nan)
+    q05, q95 = med.copy(), med.copy()
+    if assez.any():
+        med[assez] = np.nanmedian(courbes[:, assez], axis=0)
+        q05[assez], q95[assez] = np.nanquantile(courbes[:, assez], [0.05, 0.95], axis=0)
+    return grille, med, q05, q95
+
+
+# -- figures ----------------------------------------------------------------------------
+
+_HISTORIQUES: tuple[tuple[str, str, float, str], ...] = (
+    ("mach", "Mach", 1.0, "linear"),
+    ("altitude", "Altitude (km)", 1e-3, "linear"),
+    ("alphat", "αt (°)", 1.0, "linear"),
+    ("qbar", "q̄ (kPa)", 1e-3, "log"),
+    ("DM", "δm (°)", 1.0, "linear"),
+    ("DN", "δn (°)", 1.0, "linear"),
+    ("DL", "δl (°)", 1.0, "linear"),
+)
+
+
+def historiques(a: AnalyseLot, chemin: Path, formats: Sequence[str]) -> FigureLot:
+    lot = a.lot
+    panneaux = [p for p in _HISTORIQUES if p[0] in lot.valeurs]
+    for nom in lot.axes_libres:
+        echelle = "log" if lot[nom].min() > 0 and lot[nom].max() / lot[nom].min() > 50 else "linear"
+        panneaux.append((nom, nom, 1.0, echelle))
+    colonnes = 2
+    rangees = -(-len(panneaux) // colonnes)
+    fig = _figure(_LARGEUR, rangees * 4.4 * _CM + 0.4)
+    axes = fig.subplots(rangees, colonnes, sharex=True, squeeze=False).ravel()
+    evts = _evenements_medians(a)
+    for ax, (nom, libelle, facteur, echelle) in zip(axes, panneaux):
+        for i in range(lot.n_tirs):
+            m = lot.tir == i
+            ax.plot(lot["t"][m], lot[nom][m] * facteur, color=_GRIS, linewidth=0.4, alpha=0.5,
+                    rasterized=True, zorder=1)
+        grille, med, q05, q95 = _faisceau(a, nom, facteur)
+        ax.fill_between(grille, q05, q95, color=_COULEURS[0], alpha=0.22, linewidth=0, zorder=2)
+        ax.plot(grille, med, color="black", linewidth=1.1, zorder=3)
+        ax.set_yscale(echelle)
+        ax.set_ylabel(libelle)
+        for k, (_nom_evt, t_evt) in enumerate(evts):
+            ax.axvline(t_evt, color=_COULEURS[1 + k % 6], linestyle=":", linewidth=0.9, zorder=2.5)
+        _graduer(ax)
+    for ax in axes[len(panneaux):]:
+        ax.set_visible(False)
+    for ax in axes[max(0, len(panneaux) - colonnes):len(panneaux)]:
+        ax.set_xlabel("Temps (s)")
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    poignees = [Line2D([], [], color=_GRIS, linewidth=0.8, label=f"tirs ({lot.n_tirs})"),
+                Line2D([], [], color="black", linewidth=1.1, label="médiane"),
+                Patch(color=_COULEURS[0], alpha=0.22, label="5 – 95 %")]
+    poignees += [Line2D([], [], color=_COULEURS[1 + k % 6], linestyle=":", label=f"{n} ({_nombre(t, 1)} s)")
+                 for k, (n, t) in enumerate(evts)]
+    _legende_dessous(fig, poignees)
+    fichiers = _ecrire(fig, chemin, formats)
+    return FigureLot(chemin.name, fichiers,
+                     f"Historiques des {lot.n_tirs} tirs du lot : chaque tir en gris, médiane en noir, "
+                     "bande des quantiles 5 et 95 %, tracées tant que tous les tirs volent ; événements "
+                     "à leur instant médian.")
+
+
+def mach_altitude(a: AnalyseLot, chemin: Path, formats: Sequence[str]) -> FigureLot:
+    lot = a.lot
+    fig = _figure(_LARGEUR * 0.75, 8.0 * _CM)
+    ax = fig.add_subplot()
+    ordre = np.argsort(lot["qbar"])
+    nuage = ax.scatter(lot["mach"][ordre], lot["altitude"][ordre] * 1e-3, c=lot["qbar"][ordre] * 1e-3,
+                       s=2.0, norm=_norme_log(lot["qbar"] * 1e-3), cmap="viridis", linewidths=0,
+                       rasterized=True)
+    fig.colorbar(nuage, ax=ax, label="q̄ (kPa)")
+    ax.set_xlabel("Mach")
+    ax.set_ylabel("Altitude (km)")
+    _graduer(ax)
+    fichiers = _ecrire(fig, chemin, formats)
+    return FigureLot(chemin.name, fichiers,
+                     f"Enveloppe de vol du lot ({lot.n_instants} instants) dans le plan Mach – altitude, "
+                     "couleur = pression dynamique (échelle logarithmique).")
+
+
+def incidence_mach(a: AnalyseLot, chemin: Path, formats: Sequence[str]) -> FigureLot:
+    lot = a.lot
+    phases = [i for i in range(len(lot.noms_phases)) if (lot.phase == i).any()]
+    fig = _figure(_LARGEUR, 7.0 * _CM)
+    axes = fig.subplots(1, len(phases), sharey=True, squeeze=False).ravel()
+    norme = _norme_log(lot["qbar"] * 1e-3)
+    nuage = None
+    for ax, i in zip(axes, phases):
+        m = lot.phase == i
+        ordre = np.argsort(lot["qbar"][m])
+        nuage = ax.scatter(lot["mach"][m][ordre], lot["alphat"][m][ordre], c=lot["qbar"][m][ordre] * 1e-3,
+                           s=2.0, norm=norme, cmap="viridis", linewidths=0, rasterized=True)
+        part = float(lot["dt"][m].sum() / lot["dt"].sum())
+        ax.set_title(f"{lot.noms_phases[i]} ({_nombre(100 * part)} % du temps)", fontsize=8)
+        ax.set_xlabel("Mach")
+        _graduer(ax)
+    axes[0].set_ylabel("Incidence totale αt (°)")
+    if nuage is not None:
+        fig.colorbar(nuage, ax=list(axes), label="q̄ (kPa)")
+    fichiers = _ecrire(fig, chemin, formats)
+    return FigureLot(chemin.name, fichiers,
+                     "Incidence totale en fonction du Mach, un panneau par phase de vol ; couleur = "
+                     "pression dynamique. Les fortes incidences se produisent à faible q̄.")
+
+
+def plan_alpha_beta(a: AnalyseLot, chemin: Path, formats: Sequence[str]) -> FigureLot:
+    lot = a.lot
+    fig = _figure(_LARGEUR * 0.75, 8.5 * _CM)
+    ax = fig.add_subplot()
+    nuage = ax.scatter(lot["alpha"], lot["beta"], c=lot["mach"], s=2.0, cmap="plasma", linewidths=0,
+                       rasterized=True)
+    fig.colorbar(nuage, ax=ax, label="Mach")
+    rayon_max = float(lot["alphat"].max())
+    theta = np.linspace(0, 2 * np.pi, 200)
+    for r in (5.0, 10.0, 20.0, 30.0):
+        if r <= rayon_max * 1.1:
+            ax.plot(r * np.cos(theta), r * np.sin(theta), color="0.45", linestyle="--", linewidth=0.6)
+            ax.annotate(f"{_nombre(r)}°", (r * np.cos(np.pi / 4), r * np.sin(np.pi / 4)), fontsize=6.5,
+                        color="0.35", ha="left", va="bottom", xytext=(2, 2), textcoords="offset points")
+    ax.axhline(0, color="0.7", linewidth=0.5)
+    ax.axvline(0, color="0.7", linewidth=0.5)
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.set_xlabel("Incidence α (°)")
+    ax.set_ylabel("Dérapage β (°)")
+    _graduer(ax)
+    fichiers = _ecrire(fig, chemin, formats)
+    return FigureLot(chemin.name, fichiers,
+                     "Nuage des instants dans le plan (α, β), couleur = Mach ; cercles tiretés : "
+                     "iso-incidence totale, valeur en degrés (αt ≈ √(α² + β²) aux petits angles).")
+
+
+def trim(a: AnalyseLot, chemin: Path, formats: Sequence[str]) -> FigureLot | None:
+    if not a.trim:
+        return None
+    lot = a.lot
+    fig = _figure(_LARGEUR, 7.0 * _CM)
+    axes = fig.subplots(1, len(a.trim), squeeze=False).ravel()
+    libelles = {"alpha": "α", "beta": "β", "DM": "δm", "DN": "δn"}
+    for ax, aj in zip(axes, a.trim):
+        x, y = lot[aj.x], lot[aj.y]
+        ax.scatter(x, y, s=4.0, color=_COULEURS[0], alpha=0.6, linewidths=0, rasterized=True, zorder=2)
+        xs = np.array([x.min(), x.max()])
+        ax.plot(xs, aj.pente * xs + aj.ordonnee, color="black", linewidth=0.8, zorder=3)
+        texte = (f"{libelles[aj.y]} = {_nombre(aj.pente, 3)} · {libelles[aj.x]}"
+                 f" {'+' if aj.ordonnee >= 0 else _MOINS} {_nombre(abs(aj.ordonnee), 2)}°\n"
+                 f"résidu rms {_nombre(aj.residu_rms, 2)}°, max {_nombre(aj.residu_max, 1)}°\n"
+                 f"R² = {_nombre(aj.r2, 4)}")
+        ax.text(0.03, 0.04, texte, transform=ax.transAxes, fontsize=7, va="bottom",
+                bbox={"facecolor": "white", "edgecolor": "0.7", "linewidth": 0.5, "pad": 3})
+        ax.set_xlabel(f"{libelles[aj.x]} (°)")
+        ax.set_ylabel(f"{libelles[aj.y]} (°)")
+        _graduer(ax)
+    fichiers = _ecrire(fig, chemin, formats)
+    return FigureLot(chemin.name, fichiers,
+                     "Braquages en fonction de l'incidence : en vol trimé, le braquage compense "
+                     "l'incidence et le nuage se réduit à une bande autour d'une droite.")
+
+
+def temps_impulsion(a: AnalyseLot, chemin: Path, formats: Sequence[str]) -> FigureLot:
+    t = a.tranches_alphat
+    fig = _figure(_LARGEUR * 0.8, 7.0 * _CM)
+    ax = fig.add_subplot()
+    x = np.arange(len(t))
+    largeur = 0.38
+    plancher = 1e-5
+    for decalage, colonne, couleur, nom in ((-largeur / 2, "part_temps", _COULEURS[0], "temps"),
+                                             (largeur / 2, "part_impulsion", _COULEURS[3], "impulsion q̄·dt")):
+        valeurs = np.maximum(t[colonne].to_numpy(dtype=float) * 100, plancher)
+        barres = ax.bar(x + decalage, valeurs, largeur, color=couleur, label=nom)
+        for b, v in zip(barres, t[colonne].to_numpy(dtype=float) * 100):
+            texte = "0" if v == 0 else _nombre(v, max(1, int(-np.floor(np.log10(v))) + 1 if v < 1 else 1))
+            ax.annotate(texte, (b.get_x() + b.get_width() / 2, b.get_height()), xytext=(0, 1.5),
+                        textcoords="offset points", ha="center", va="bottom", fontsize=6)
+    ax.set_yscale("log")
+    ax.set_ylim(plancher * 0.8, 400.0)
+    etiquettes = [f"{_nombre(b, 1 if b % 1 else 0)} – {_nombre(h, 1 if h % 1 else 0)}" if np.isfinite(h)
+                  else f"> {_nombre(b)}" for b, h in zip(t["alphat_bas"], t["alphat_haut"])]
+    ax.set_xticks(x, etiquettes)
+    ax.set_xlabel("Tranche d'incidence totale αt (°)")
+    ax.set_ylabel("Part du lot (%)")
+    ax.legend(frameon=False, loc="upper right")
+    fichiers = _ecrire(fig, chemin, formats)
+    return FigureLot(chemin.name, fichiers,
+                     "Part du temps de vol et de l'impulsion aérodynamique q̄·dt passée dans chaque "
+                     "tranche d'incidence totale (échelle logarithmique) : une erreur de coefficient "
+                     "pèse en proportion de l'impulsion, pas du temps.")
+
+
+def acp(a: AnalyseLot, chemin: Path, formats: Sequence[str]) -> FigureLot:
+    fig = _figure(_LARGEUR * 0.6, 6.5 * _CM)
+    ax = fig.add_subplot()
+    n = len(a.variance_acp)
+    x = np.arange(1, n + 1)
+    ax.bar(x, a.variance_acp * 100, color=_COULEURS[0], label="par composante")
+    ax.plot(x, np.cumsum(a.variance_acp) * 100, color="black", marker="o", markersize=3, linewidth=1.0,
+            label="cumulée")
+    ax.axhline(95, color=_COULEURS[3], linestyle="--", linewidth=0.8)
+    ax.annotate("95 %", (0.6, 95), va="bottom", ha="left", fontsize=7, color=_COULEURS[3])
+    ax.set_xticks(x)
+    ax.set_ylim(0, 105)
+    ax.set_xlabel("Composante principale")
+    ax.set_ylabel("Variance expliquée (%)")
+    ax.legend(frameon=False, loc="center right")
+    _graduer(ax, x=False)
+    fichiers = _ecrire(fig, chemin, formats)
+    return FigureLot(chemin.name, fichiers,
+                     f"Analyse en composantes principales du nuage ({', '.join(a.variables_acp)}, centrées "
+                     f"réduites, pondérées par le temps) : {a.dimension_acp} composante(s) portent 95 % "
+                     "de la variance.")
+
+
+#: (nom de fichier, fonction) dans l'ordre de numérotation.
+FIGURES_LOT: tuple[tuple[str, Callable[[AnalyseLot, Path, Sequence[str]], FigureLot | None]], ...] = (
+    ("01_historiques", historiques),
+    ("02_mach_altitude", mach_altitude),
+    ("03_incidence_mach", incidence_mach),
+    ("04_plan_alpha_beta", plan_alpha_beta),
+    ("05_trim", trim),
+    ("06_temps_impulsion", temps_impulsion),
+    ("07_acp", acp),
+)
+
+
+def tracer_figures_lot(a: AnalyseLot, dossier: str | Path,
+                       formats: Sequence[str] = FORMATS_LOT) -> list[FigureLot]:
+    """Écrit toutes les figures dans ``dossier`` ; une figure sans objet (pas de trim) est sautée."""
+    cp = _cfd_plot()
+    inconnus = [f for f in formats if f not in FORMATS_FIGURE]
+    if inconnus or not formats:
+        raise ErreurFigure(f"formats : parmi {', '.join(FORMATS_FIGURE)} (reçu : {', '.join(formats) or 'aucun'})")
+    dossier = Path(dossier)
+    ecrites = []
+    with cp.style_context("paper"):
+        for nom, fonction in FIGURES_LOT:
+            figure = fonction(a, dossier / nom, formats)
+            if figure is not None:
+                ecrites.append(figure)
+    return ecrites

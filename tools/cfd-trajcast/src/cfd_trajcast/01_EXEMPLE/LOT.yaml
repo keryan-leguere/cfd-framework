@@ -8,11 +8,17 @@ lot:
     altitude: Altitude
     alpha: alpha
     beta: beta
+    phia: phi
     DL: dl
     DM: dm
     DN: dn
   unites: {t: s, altitude: m, angle: deg}
   autres:
+    NPR: axe                       # NPR = p(0)/p(h) : 1 au sol (outils/enrichir_lot.py)
     PARA1: info
     PARA2: info
     PARA3: info
+  evenements:
+    seuils:
+      - {nom: Fin de propulsion, maximum: mach}
+  phases: [propulsé, balistique]

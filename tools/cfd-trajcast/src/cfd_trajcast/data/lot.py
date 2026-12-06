@@ -15,7 +15,8 @@ Section YAML ``lot:`` (clés inconnues refusées, chemins relatifs au fichier YA
       unites: {t: s, altitude: m, angle: deg}
       autres: {NPR: axe, PARA1: info}      # colonnes libres : axe (domaine) ou info
       evenements:                          # facultatif, l'une des trois formes
-        seuils: [{nom: Fin de propulsion, condition: "NPR < 1.05"}]
+        seuils: [{nom: Fin de propulsion, condition: "NPR < 1.05"},
+                 {nom: Apogée, maximum: altitude}]
         # fichier: evenements.csv          # colonnes tir, t, nom (ou t, nom : tous les tirs)
         # colonne: phase                   # libellé de phase par instant
       phases: [propulsé, balistique]       # facultatif : nom des phases entre événements
@@ -81,6 +82,7 @@ ALIAS: dict[str, tuple[str, ...]] = {
 _CLES = {"fichiers", "colonne_tir", "colonnes", "unites", "autres", "evenements", "phases",
          "jusqu_a", "tolerance_phia"}
 _CONDITION = re.compile(r"^\s*(.+?)\s*(<=|>=|==|!=|<|>)\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)\s*$")
+_EXTREMA = ("maximum", "minimum")
 _OPERATEURS = {
     "<": np.less, "<=": np.less_equal, ">": np.greater, ">=": np.greater_equal,
     "==": np.equal, "!=": np.not_equal,
@@ -98,7 +100,14 @@ class ErreurLot(ValueError):
 
 @dataclass(frozen=True)
 class Seuil:
-    """Événement : premier instant où ``colonne op valeur`` devient vrai (après avoir été faux)."""
+    """Événement repéré sur une colonne, de deux façons.
+
+    * ``condition`` : premier instant où ``colonne op valeur`` devient vrai (après avoir été
+      faux) — fin de propulsion sur ``NPR < 1.05`` ;
+    * ``maximum`` / ``minimum`` : instant de l'extremum de la colonne — fin de propulsion au
+      Mach maximal, apogée à l'altitude maximale. Un extremum au premier ou au dernier instant
+      n'est pas un événement (le tir a commencé ou fini avant) : il est ignoré.
+    """
 
     nom: str
     colonne: str
@@ -114,6 +123,8 @@ class Seuil:
         return cls(nom=nom, colonne=m.group(1), operateur=m.group(2), valeur=float(m.group(3)))
 
     def decrire(self) -> str:
+        if self.operateur in _EXTREMA:
+            return f"{self.operateur} de {self.colonne}"
         return f"{self.colonne} {self.operateur} {self.valeur:g}"
 
 
@@ -202,9 +213,15 @@ class DeclarationLot:
                 liste = []
                 for i, s in enumerate(evts["seuils"]):
                     ou = f"lot.evenements.seuils[{i}]"
-                    if not isinstance(s, Mapping) or set(s) != {"nom", "condition"}:
-                        raise ErreurLot(f"{ou} : clés attendues nom et condition")
-                    liste.append(Seuil.depuis_texte(str(s["nom"]), str(s["condition"]), ou))
+                    formes = [c for c in ("condition", *_EXTREMA) if isinstance(s, Mapping) and c in s]
+                    if not isinstance(s, Mapping) or len(formes) != 1 or set(s) != {"nom", formes[0]}:
+                        raise ErreurLot(f"{ou} : clés attendues nom et une seule parmi "
+                                        "condition, maximum, minimum")
+                    if formes[0] == "condition":
+                        liste.append(Seuil.depuis_texte(str(s["nom"]), str(s["condition"]), ou))
+                    else:
+                        liste.append(Seuil(nom=str(s["nom"]), colonne=str(s[formes[0]]),
+                                           operateur=formes[0], valeur=float("nan")))
                 seuils = tuple(liste)
             elif "fichier" in evts:
                 fichier_evt = _absolu(str(evts["fichier"]), base)
@@ -396,6 +413,10 @@ def _seuil(tir: _Tir, s: Seuil) -> Evenement | None:
     if s.colonne not in tir.valeurs:
         raise ErreurLot(f"événement « {s.nom} » : colonne {s.colonne!r} inconnue ; "
                         f"connues : {', '.join(tir.valeurs)}")
+    if s.operateur in _EXTREMA:
+        v = tir.valeurs[s.colonne]
+        k = int(np.argmax(v) if s.operateur == "maximum" else np.argmin(v))
+        return Evenement(t=float(tir.valeurs["t"][k]), nom=s.nom) if 0 < k < len(v) - 1 else None
     vrai = _OPERATEURS[s.operateur](tir.valeurs[s.colonne], s.valeur)
     bascules = np.flatnonzero(vrai[1:] & ~vrai[:-1]) + 1
     return Evenement(t=float(tir.valeurs["t"][bascules[0]]), nom=s.nom) if len(bascules) else None

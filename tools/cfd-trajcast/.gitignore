@@ -21,3 +21,5 @@ src/cfd_trajcast/01_EXEMPLE/*_vent*.png
 src/cfd_trajcast/01_EXEMPLE/*_vent*.mp4
 02_CONTROLE/V*/*
 !02_CONTROLE/V*/MANIFESTE.txt
+02_CONTROLE/P*/*
+!02_CONTROLE/P*/MANIFESTE.txt

@@ -18,6 +18,7 @@
     cfd-trajcast exemple [DEST]              recopier l'exemple (Aim9 + vol de référence)
     cfd-trajcast lot LOT.yaml                lire un lot de trajectoires (conditions de vol, CSV)
     cfd-trajcast lot --proposer 'DIR/*.csv'  deviner la section lot: d'après l'en-tête
+    cfd-trajcast analyser LOT.yaml           analyse du lot : tableaux CSV et figures de livrable
 
 Codes de retour : ``0`` conforme (alertes permises), ``1`` erreur d'entrée
 (fichier illisible, déclaration invalide), ``2`` contrôle en erreur.
@@ -115,6 +116,14 @@ def build_parser() -> argparse.ArgumentParser:
                      help="deviner la section lot: d'après l'en-tête du premier CSV et l'imprimer")
     lot.add_argument("--csv", type=Path, metavar="FICHIER",
                      help="écrire le lot lu à plat (une ligne par instant, grandeurs calculées comprises)")
+    analyse = sous.add_parser("analyser", help="analyser un lot : phases, incidence vs impulsion, trim, figures")
+    analyse.add_argument("lot", type=Path, help="YAML avec une section lot:")
+    analyse.add_argument("--sortie", type=Path, default=None,
+                         help="dossier des tableaux et figures (défaut : ANALYSE_<nom du YAML>)")
+    analyse.add_argument("--formats", nargs="+", default=None, metavar="FMT",
+                         help="formats des figures parmi pdf, svg, png (défaut : svg pdf)")
+    analyse.add_argument("--sans-figures", action="store_true", help="tableaux seulement")
+    analyse.add_argument("-v", "--verbose", action="store_true", help="plages et un tir par ligne")
     rendre = sous.add_parser("rendre", help="rendre la vidéo")
     rendre.add_argument("config", type=Path, help="fichier YAML")
     rendre.add_argument("--sortie", type=Path, help="fichier MP4 (défaut : à côté du YAML)")
@@ -237,6 +246,49 @@ def _lot(args: argparse.Namespace, out: Console, err: Console) -> int:
         lot.vers_dataframe().to_csv(args.csv, index=False)
         out.print(f"Lot écrit : [{theme.ACCENT}]{args.csv}[/]")
     return EXIT_CONTROLE if a_des_erreurs(lot.constats) else EXIT_OK
+
+
+def _analyser(args: argparse.Namespace, out: Console, err: Console) -> int:
+    from cfd_trajcast.data.constats import a_des_erreurs
+    from cfd_trajcast.data.lot import ErreurLot, Lot
+    from cfd_trajcast.engine.analyse_lot import analyser
+    from cfd_trajcast.engine.figures_lot import FORMATS_LOT, tracer_figures_lot
+    from cfd_trajcast.report.analyse import rapport_analyse, rapport_fichiers
+    from cfd_trajcast.report.lot import rapport_lot
+
+    try:
+        lot = Lot.depuis_yaml(args.lot)
+    except ErreurLot as exc:
+        err.print(panneau_erreur(str(exc), indice=f"lot : {args.lot}"))
+        return EXIT_ERREUR_ENTREE
+    out.print(rapport_lot(lot, args.lot))
+    if a_des_erreurs(lot.constats):
+        err.print(panneau_erreur("le lot ne passe pas ses contrôles", indice=f"cfd-trajcast lot {args.lot}"))
+        return EXIT_CONTROLE
+    analyse = analyser(lot)
+    out.print(rapport_analyse(analyse, args.lot, verbeux=args.verbose))
+    sortie = args.sortie or Path(f"ANALYSE_{args.lot.stem}")
+    sortie.mkdir(parents=True, exist_ok=True)
+    fichiers = []
+    for nom, table in (("lot_conditions", lot.vers_dataframe()), ("plages", analyse.plages),
+                       ("par_phase", analyse.par_phase), ("par_tir", analyse.par_tir),
+                       ("tranches_alphat", analyse.tranches_alphat)):
+        chemin = sortie / f"{nom}.csv"
+        table.to_csv(chemin, index=False)
+        fichiers.append(chemin)
+    figures = []
+    if not args.sans_figures:
+        if not cfd_plot_disponible():
+            err.print(f"[{theme.ATTENTION}]figures non écrites : cfd-plot absent "
+                      "(pip install tools/cfd-plot)[/]")
+        else:
+            try:
+                figures = tracer_figures_lot(analyse, sortie / "FIGURES", args.formats or FORMATS_LOT)
+            except ErreurFigure as exc:
+                err.print(panneau_erreur(str(exc)))
+                return EXIT_ERREUR_ENTREE
+    out.print(rapport_fichiers(fichiers, figures))
+    return EXIT_OK
 
 
 def _film(config: Path, err: Console, sans_cache: bool = False) -> tuple[Film | None, int]:
@@ -448,6 +500,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _check(args.config, args.coherence, args.sans_cache, out, err)
     if args.commande == "lot":
         return _lot(args, out, err)
+    if args.commande == "analyser":
+        return _analyser(args, out, err)
     if args.commande == "rendre":
         return _rendre(args, out, err)
     if args.commande == "image":

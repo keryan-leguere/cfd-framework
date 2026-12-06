@@ -221,8 +221,8 @@ def test_proposer_declaration() -> None:
     fichiers = sorted((EXEMPLE_DIR / "LOT").glob("*.csv"))
     d, remarques = proposer_declaration(fichiers)
     assert d["lot"]["colonnes"] == {"t": "time", "mach": "Mach", "altitude": "Altitude", "alpha": "alpha",
-                                    "beta": "beta", "DL": "dl", "DM": "dm", "DN": "dn"}
-    assert set(d["lot"]["autres"]) == {"PARA1", "PARA2", "PARA3"}
+                                    "beta": "beta", "phia": "phi", "DL": "dl", "DM": "dm", "DN": "dn"}
+    assert set(d["lot"]["autres"]) == {"PARA1", "PARA2", "PARA3", "NPR"}
     assert not any("obligatoire" in r for r in remarques)
 
 

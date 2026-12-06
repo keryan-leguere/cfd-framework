@@ -1,0 +1,8 @@
+Contrôle qualitatif P2 (analyse d'un lot de trajectoires), régénérable :
+
+    cfd-trajcast analyser src/cfd_trajcast/01_EXEMPLE/LOT.yaml --sortie 02_CONTROLE/P2 --formats svg png
+
+À relire : console.txt (rapport), FIGURES/01…07 (png), les CSV d'analyse.
+Points vérifiés : médiane et bande coupées au plus court des tirs (pas d'escalier) ;
+parts du temps et de l'impulsion par tranche d'αt (§2.4 de cfd-doe/00_DOC/03) ;
+droites de trim δm = −0,996·α, δn = −1,083·β ; aucune alerte de glyphe manquant.
