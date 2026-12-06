@@ -6,12 +6,15 @@ Pour chaque table, en ordre de lecture Fortran :
    ``defauts``, les entrées ``fixes`` de la table, puis les colonnes de la table
    — directement quand une colonne porte le nom d'une entrée, sinon par
    ``vers_entrees`` ;
-2. option ``combinaisons`` : chaque nœud est rejoué pour toutes les
+2. une table en **valeur absolue** sur certains axes (``absolus``) : chaque
+   nœud est joué de chaque côté (``beta = ±|beta|``, colonne ``miroir``) ;
+   les deux doivent rendre la même valeur de table ;
+3. option ``combinaisons`` : chaque nœud est rejoué pour toutes les
    combinaisons des valeurs déclarées des entrées que la table ne pilote pas
    (ni fixées). La lecture d'une table ne doit pas en dépendre ;
-3. un seul appel de l'**évaluateur** par table, sur toutes les lignes ; la
+4. un seul appel de l'**évaluateur** par table, sur toutes les lignes ; la
    colonne ``sonde`` est la valeur que le code a lue ;
-4. comparaison par :func:`cfd_validation.core.ecarts.comparer_numerique` :
+5. comparaison par :func:`cfd_validation.core.ecarts.comparer_numerique` :
    référence = la table (l'oracle), test = le code.
 
 La combinaison 0 est toujours celle des défauts. Une sonde que le code n'a pas
@@ -45,6 +48,7 @@ from cfd_validation.engine.environnement import (
 from cfd_validation.engine.injection import (
     Combinable,
     dans_condition,
+    deplier_absolus,
     piloter,
     produit_combinaisons,
     verifier_combinaisons,
@@ -276,8 +280,11 @@ def _plan(
     """``(cles, entrees, pilotees, combinaisons, ignorees, defauts_hors_produit)`` ; ``cles`` = nœud, combinaison, axes."""
     entrees_modele = list(defauts)
     _, coords = coordonnees_noeuds(table.grilles)
-    n = len(coords)
-    axes_df = pd.DataFrame(coords, columns=list(table.noms_axes))
+    noeuds = pd.DataFrame(coords, columns=list(table.noms_axes))
+    noeuds.insert(0, "noeud", np.arange(len(coords)))
+    # Valeur absolue : chaque nœud joué de chaque côté ; axes_df porte les valeurs signées.
+    noeuds, axes_df = deplier_absolus(table, noeuds)
+    n = len(axes_df)
     pilote, pilotees = piloter(table, defauts, axes_df)
 
     base = {**defauts, **table.fixes}
@@ -286,9 +293,8 @@ def _plan(
     for numero, c in enumerate(liste):
         e = pd.DataFrame({k: (pilote[k] if k in pilote else np.full(n, c.get(k, base[k]))) for k in entrees_modele})
         blocs_entrees.append(e)
-        k_df = axes_df.copy()
-        k_df.insert(0, "combinaison", numero)
-        k_df.insert(0, "noeud", np.arange(n))
+        k_df = noeuds.copy()
+        k_df.insert(1, "combinaison", numero)
         blocs_cles.append(k_df)
     entrees = pd.concat(blocs_entrees, ignore_index=True)
     cles_df = pd.concat(blocs_cles, ignore_index=True)
@@ -311,7 +317,8 @@ def _relire(
         colonnes = ", ".join(map(str, list(sortie.columns)[:30]))
         raise ErreurTable(f"table {table.nom} : sonde « {table.sonde} » absente de la sortie de l'évaluateur ({colonnes})")
 
-    ref = np.tile(np.asarray(table.valeurs, dtype=np.float64).ravel(order="F"), len(liste))
+    # L'oracle est la table au nœud (|x| pour un axe en valeur absolue), de chaque côté.
+    ref = np.asarray(table.valeurs, dtype=np.float64).ravel(order="F")[cles["noeud"].to_numpy()]
     code = pd.to_numeric(sortie[table.sonde], errors="coerce").to_numpy(dtype=np.float64)
     dans = dans_condition(table, entrees)
     if not dans.any():

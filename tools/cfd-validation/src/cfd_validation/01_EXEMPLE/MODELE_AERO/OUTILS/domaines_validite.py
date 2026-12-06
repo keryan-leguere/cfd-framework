@@ -11,8 +11,11 @@ Tout vient de ce qui est déjà déclaré : les tables de ``declarer_tables(mode
 de table est ramené aux arguments du calcul :
 
 - **direct** : l'axe porte le nom d'un argument (``mach``, ``alpha``, ``dm``…) ;
+  un axe en valeur absolue (``absolus=("beta",)`` : DCXB, tabulée en ``|beta|``)
+  couvre l'argument des deux côtés, ``[−max, max]``, la consigne du côté max
+  valant aux deux bouts ;
 - **via un axe** : ``vers_entrees`` donne l'argument à partir d'un seul axe
-  (``alpha_rad`` → ``alpha`` en degrés, ``abeta`` → ``beta``) ; nœuds et consignes
+  (``alpha_rad`` → ``alpha`` en degrés) ; nœuds et consignes
   suivent, côtés inversés si la relation décroît ;
 - **couplé** : l'argument dépend de plusieurs axes (``alphat``, ``phia`` →
   ``alpha``, ``beta``) ; on en donne l'étendue, et le plan des deux arguments ;
@@ -24,8 +27,8 @@ coupe n'est **pas une limite** du domaine commun : en dessous, le code ne lit
 pas la table, il ne sature ni n'extrapole. Ce côté est marqué « hors condition ».
 
 Les dépendances sont **mesurées** sur le produit des nœuds, pas supposées. Deux
-déclarations d'une même sonde (DCXB, DCXB_NEG : les deux moitiés d'une table en
-|beta|) sont réunies avant d'intersecter : le **domaine commun** d'un argument est
+déclarations d'une même sonde (une table lue de deux façons) sont réunies avant
+d'intersecter : le **domaine commun** d'un argument est
 là où *toutes* les tables qui le lisent sont dans leur grille — au-delà, au moins
 une sature ou extrapole selon sa consigne.
 
@@ -143,8 +146,12 @@ def couvertures(tables: Sequence[Any], arguments: Sequence[str]) -> list[Couvert
                 resultat.append(Couverture(t.nom, sonde, arg, "fixe", (), v, v, np.array([v])))
             elif arg in t.axes:
                 g = np.asarray(t.axes[arg], float)
+                consignes = t.bornes.get(arg, (None, None))
+                if arg in getattr(t, "absolus", ()):  # table en |arg| : lue de −max à max
+                    g = np.union1d(0.0 - g[g > 0], g)
+                    consignes = (consignes[1], consignes[1])
                 resultat.append(Couverture(t.nom, sonde, arg, "direct", (arg,), float(g.min()), float(g.max()),
-                                           g, t.bornes.get(arg, (None, None))))
+                                           g, consignes))
             elif arg in inverses:
                 dep = _dependances(t, inverses[arg], noeuds)
                 if not dep:
@@ -223,7 +230,7 @@ class Domaine:
         return [c for c in self.couvertures if c.mode != "fixe"]
 
     def par_sonde(self, limites: bool = False) -> dict[str, tuple[float, float]]:
-        """Étendue de chaque table lue (sonde), réunion de ses déclarations (DCXB + DCXB_NEG).
+        """Étendue de chaque table lue (sonde), réunion de ses déclarations.
 
         ``limites`` : un côté coupé par une condition de lecture devient infini — il
         ne limite pas le domaine commun.

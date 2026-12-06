@@ -11,6 +11,13 @@ Par défaut, une polaire par axe et par condition — tous les nœuds des autres
 axes. C'est raisonnable en 2D (7 × 7 : 14 courbes) et déraisonnable en 5D
 (5⁵ : 3 125) ; ``noeuds`` restreint alors les conditions, ``abscisses`` les
 axes tracés.
+
+Une table en **valeur absolue** sur un axe (``TableReference.absolus``) : sa
+polaire le parcourt des deux côtés, de ``−(max + ecart × étendue)`` à
+``max + ecart × étendue`` — la moitié négative est l'image miroir de la table,
+ce que la figure indique. Comme condition, l'axe prend ses nœuds (positifs) ;
+``noeuds`` peut y ajouter leurs opposés (``{"beta": [-5, 5]}``) pour voir les
+deux courbes confondues.
 """
 
 from __future__ import annotations
@@ -25,7 +32,9 @@ from cfd_validation.data.tables import ErreurTable, TableReference
 
 __all__ = ["COURBES_MAX", "Polaires"]
 
-#: Courbes au-delà desquelles une table doit restreindre ses polaires.
+#: Courbes au-delà desquelles une table doit restreindre ses polaires (toutes abscisses
+#: confondues). C'est une garde, pas une limite du tracé : ``courbes_max=`` de
+#: ``valider_interpolation_tables`` / ``tracer_polaires_tables`` la relève.
 COURBES_MAX = 200
 
 
@@ -40,7 +49,8 @@ class Polaires:
     noeuds
         ``{axe: [valeurs]}`` : les seuls nœuds retenus pour cet axe quand il est
         une condition (jamais quand il est l'abscisse, toujours parcourue de
-        part en part). Chaque valeur doit être un nœud de la grille.
+        part en part). Chaque valeur doit être un nœud de la grille — ou
+        l'opposé d'un nœud pour un axe en valeur absolue.
     superposer
         Axe dont les conditions sont superposées sur une même figure
         (``fold`` « overlay » de ``batch_plot``). ``None`` : le premier axe,
@@ -73,7 +83,8 @@ class Polaires:
             raise ErreurTable(f"polaires de {table.nom} : aucune abscisse")
         for a, valeurs in self.noeuds.items():
             grille = table.axes[a]
-            absents = [v for v in valeurs if not np.any(grille == v)]
+            absolu = a in table.absolus
+            absents = [v for v in valeurs if not np.any(grille == (abs(v) if absolu else v))]
             if absents:
                 raise ErreurTable(
                     f"polaires de {table.nom} : {a} = {', '.join(f'{v:g}' for v in absents)} n'est pas un nœud "

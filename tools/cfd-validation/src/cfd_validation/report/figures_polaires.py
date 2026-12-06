@@ -8,6 +8,11 @@ leurs nœuds) :
 - **points bleus** : les nœuds de la table, par-dessus ;
 - **zones grisées** : au-delà des bornes, avec la consigne déclarée du côté
   (« Saturé », « Extrapolé ») ; pointillés aux bornes ; grille fine sous les courbes ;
+- **abscisse en valeur absolue** (``absolus``) : la polaire va de ``−max`` à
+  ``+max`` ; la moitié négative, teintée et marquée « Miroir », est l'image de
+  la table (le code y lit ``|x|``), ses nœuds en **points creux**, l'axe de
+  symétrie en tiret-point à 0 ; la courbe du code doit y être le reflet exact
+  de l'autre moitié ;
 - **zones hachurées** : hors de la condition de lecture de la table, quand
   l'abscisse est l'entrée conditionnée (« Hors condition », ``mach > 0.8``) —
   le code n'y lit pas la table, la courbe s'y interrompt.
@@ -46,7 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from cfd_validation.engine.polaires import COLONNE_VALEUR, Polaire
+from cfd_validation.engine.polaires import COLONNE_MIROIR, COLONNE_VALEUR, Polaire
 from cfd_validation.report.figures import BLEU, VERMILLON, _cfd_plot, _fichier
 from cfd_validation.report.figures_tables import FORMATS_TABLES
 
@@ -63,10 +68,14 @@ Libelles = Mapping[str, "str | tuple[str, str]"]
 #: Condition fictive des tables 1D : ``batch_plot`` veut au moins un point de vol.
 _SEULE = "_seule"
 ZONE = "#EDEDED"
+#: Teinte de la moitié miroir d'une abscisse en valeur absolue (bleu très pâle).
+ZONE_MIROIR = "#E3EDF6"
 #: Consigne hors bornes telle qu'affichée dans la zone grisée.
 CONSIGNES_AFFICHEES = {"sature": "Saturé", "extrapole": "Extrapolé"}
 SOURCE_CODE = "code"
 SOURCE_TABLE = "table"
+#: Les nœuds de la table reportés en −x (abscisse en valeur absolue) : points creux.
+SOURCE_MIROIR = "miroir"
 
 
 def _libelle(libelles: Libelles, nom: str) -> tuple[str, str | None]:
@@ -207,24 +216,46 @@ class HabillagePolaire:
     conditions: tuple[tuple[str, str, str | None], ...] = ()
     #: ``(min, max)`` que la condition de lecture laisse à l'abscisse ; ``None`` sans condition sur elle.
     domaine_condition: tuple[float, float] | None = None
+    #: Abscisse en valeur absolue : tracée des deux côtés de 0, moitié négative en miroir.
+    miroir: bool = False
 
     def _limites(self) -> tuple[float, float]:
         b0, b1 = self.bornes
         e = b1 - b0
         lo, hi = b0 - self.prolongements[0] * e, b1 + self.prolongements[1] * e
+        if self.miroir:
+            lo = -hi
         marge = 0.015 * (hi - lo)
         return lo - marge, hi + marge
+
+    def _intervalles_hors_bornes(self, lo: float, hi: float) -> list[tuple[float, float, int]]:
+        """``(début, fin, côté)`` de chaque zone hors des bornes (côté 0 : min, 1 : max)."""
+        b0, b1 = self.bornes
+        zones = []
+        if self.prolongements[1] > 0:
+            zones.append((b1, hi, 1))
+            if self.miroir:
+                zones.append((lo, -b1, 1))
+        if self.prolongements[0] > 0:
+            # En miroir, sous le premier nœud |x| < b0 : la bande centrale ]−b0, b0[.
+            zones.append((-b0, b0, 0) if self.miroir else (lo, b0, 0))
+        return zones
 
     def _zones(self, ax: Any) -> None:
         from matplotlib.transforms import blended_transform_factory
 
         lo, hi = self._limites()
         trans = blended_transform_factory(ax.transData, ax.transAxes)
-        for k, (debut, fin) in enumerate(((lo, self.bornes[0]), (self.bornes[1], hi))):
-            ax.axvline(self.bornes[k], color="0.45", lw=0.6, ls=(0, (1.5, 1.5)), zorder=1)
-            if self.prolongements[k] <= 0:
+        bornes = list(self.bornes)
+        if self.miroir:
+            bornes += [-b for b in self.bornes if b > 0]
+            self._moitie_miroir(ax, lo, trans)
+        for b in bornes:
+            ax.axvline(b, color="0.45", lw=0.6, ls=(0, (1.5, 1.5)), zorder=1)
+        for debut, fin, k in self._intervalles_hors_bornes(lo, hi):
+            if fin <= debut:
                 continue
-            ax.axvspan(debut, fin, facecolor=ZONE, edgecolor="none", zorder=0)
+            ax.axvspan(debut, fin, facecolor=ZONE, edgecolor="none", zorder=0.2)
             consigne = self.consignes[k]
             if consigne and self._hors_condition_entiere(debut, fin):
                 consigne = None  # la table n'y est pas lue : pas de consigne à afficher
@@ -234,6 +265,16 @@ class HabillagePolaire:
                         fontsize=6.5, color="0.35", style="italic", zorder=1.5)
         ax.set_xlim(lo, hi)
         self._hors_condition(ax, lo, hi)
+
+    def _moitie_miroir(self, ax: Any, lo: float, trans: Any) -> None:
+        """La moitié négative teintée (image de la table en |x|), l'axe de symétrie en 0, son nom en haut."""
+        b0, b1 = self.bornes
+        ax.axvspan(lo, 0.0, facecolor=ZONE_MIROIR, edgecolor="none", zorder=0)
+        ax.axvline(0.0, color="0.30", lw=0.7, ls=(0, (6, 2, 1, 2)), zorder=1)
+        centre = -(b0 + b1) / 2
+        ax.text(centre, 0.97, f"Miroir : lue en |{self.abscisse}|", transform=trans, ha="center", va="top",
+                fontsize=6.5, color="0.30", style="italic", zorder=1.5,
+                bbox={"boxstyle": "round,pad=0.15", "facecolor": ZONE_MIROIR, "edgecolor": "none", "alpha": 0.9})
 
     def _hors_condition_entiere(self, debut: float, fin: float) -> bool:
         """``[debut, fin]`` est-il entièrement hors de la condition de lecture ?"""
@@ -267,8 +308,13 @@ class HabillagePolaire:
             Line2D([], [], color=VERMILLON, lw=1.2, label="Code"),
             Line2D([], [], color=BLEU, marker="o", ls="", ms=4, label="Table (nœuds)"),
         ]
+        if self.miroir:
+            poignees.append(Line2D([], [], color=BLEU, marker="o", ls="", ms=4, markerfacecolor="white",
+                                   label="Table (image miroir)"))
         if any(p > 0 for p in self.prolongements):
             poignees.append(Patch(facecolor=ZONE, edgecolor="none", label="Hors des bornes"))
+        if self.miroir:
+            poignees.append(Patch(facecolor=ZONE_MIROIR, edgecolor="none", label=f"Miroir ({self.abscisse} < 0)"))
         if self.domaine_condition is not None:
             poignees.append(Patch(facecolor="none", edgecolor="0.6", hatch="////", lw=0.0, label="Hors condition"))
         cp.make_legend(ax, handles=poignees, fontsize=7)
@@ -285,7 +331,8 @@ class HabillagePolaire:
             if etiquette.startswith(prefixe):
                 poignees.append(Line2D([], [], color=ligne.get_color(), marker="o", ms=3.5, lw=1.0,
                                        label=_condition(etiquette[len(prefixe):])))
-        cp.make_legend(ax, handles=poignees, fontsize=6.5, title="Trait : code — Points : table",
+        titre = "Trait : code — Points : table" + (" (creux : miroir)" if self.miroir else "")
+        cp.make_legend(ax, handles=poignees, fontsize=6.5, title=titre,
                        title_fontsize=6.5, loc="center left", bbox_to_anchor=(1.0, 0.5),
                        bbox_transform=ax.transAxes + ScaledTranslation(
                            (largeur_etiquettes + 2 * DECALAGE_ETIQUETTE) / 72.0, 0.0, ax.figure.dpi_scale_trans),
@@ -307,9 +354,13 @@ class HabillagePolaire:
         cp = _cfd_plot()
         _grille(ax)
         self._zones(ax)
-        for ligne in ax.get_lines():  # les nœuds de la table : des points pleins
-            if str(ligne.get_label()).startswith(SOURCE_TABLE):
+        for ligne in ax.get_lines():  # les nœuds de la table : des points pleins ; leurs images : creux
+            etiquette = str(ligne.get_label())
+            if etiquette.startswith(SOURCE_TABLE):
                 ligne.set_markerfacecolor(ligne.get_color())
+            elif etiquette.startswith(SOURCE_MIROIR):
+                ligne.set_markerfacecolor("white")
+                ligne.set_markeredgecolor(ligne.get_color())
         largeur = self._etiquettes(ax)
         if context.fold_layout == "subplot":
             # Une case par valeur de la condition : le titre de la planche une fois, en
@@ -356,11 +407,16 @@ def _dictionnaires(p: Polaire, libelles: Libelles) -> tuple[dict[str, Any], dict
         code[_SEULE] = 0.0
         noeuds[_SEULE] = 0.0
         conditions = [_SEULE]
+    images = noeuds.pop(COLONNE_MIROIR).to_numpy(dtype=bool)
     configuration = {
         SOURCE_CODE: {"df": code, "label": SOURCE_CODE, "color": VERMILLON, "marker": "", "linewidth": 1.2},
-        SOURCE_TABLE: {"df": noeuds, "label": SOURCE_TABLE, "color": BLEU, "marker": "o", "linestyle": "none",
-                       "markersize": 3.5, "markeredgewidth": 0.0},
+        SOURCE_TABLE: {"df": noeuds.loc[~images], "label": SOURCE_TABLE, "color": BLEU, "marker": "o",
+                       "linestyle": "none", "markersize": 3.5, "markeredgewidth": 0.0},
     }
+    if p.miroir and images.any():
+        configuration[SOURCE_MIROIR] = {"df": noeuds.loc[images], "label": SOURCE_MIROIR, "color": BLEU,
+                                        "marker": "o", "linestyle": "none", "markersize": 3.5,
+                                        "markeredgewidth": 0.7, "markerfacecolor": "white"}
     nom_y, unite_y = _libelle(libelles, p.nom)
     y = {p.nom: {"col_name": COLONNE_VALEUR, "literal_name": nom_y, "y_save_name": _fichier(p.nom),
                  **({"unit": unite_y} if unite_y else {})}}
@@ -403,7 +459,7 @@ def tracer_polaires(
             nom=_libelle(libelles, p.nom)[0], abscisse=nom_x, bornes=p.bornes, consignes=p.consignes,
             prolongements=p.prolongements, superpose=p.superpose, unidim=not p.conditions,
             conditions=tuple((c, *_libelle(libelles, c)) for c in p.conditions),
-            domaine_condition=p.domaine_condition,
+            domaine_condition=p.domaine_condition, miroir=p.miroir,
         )
         fold = []
         if p.superpose is not None:

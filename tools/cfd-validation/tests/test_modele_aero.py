@@ -695,8 +695,8 @@ def test_lire_common(modele: Any, bibliotheques: dict[str, Any]) -> None:
 
 VALIDATION = PROJET / "VALIDATION"
 LECTURE = VALIDATION / "01_LECTURE_TABLES" / "01_lecture_tables.py"
-#: 10 tables, DCXB (tabulée en |beta|) déclarée des deux côtés : 11 déclarations.
-TABLES_DECLAREES = {"CX", "CZ", "CM", "CY", "CL", "CN", "DCXP", "DCZR", "DCXB", "DCXB_NEG", "DCMG"}
+#: 10 tables, une déclaration chacune — DCXB, tabulée en |beta|, comprise (absolus=("beta",)).
+TABLES_DECLAREES = {"CX", "CZ", "CM", "CY", "CL", "CN", "DCXP", "DCZR", "DCXB", "DCMG"}
 
 
 def _lecture(bibliotheques: dict[str, Any], sortie: Path, *options: str) -> subprocess.CompletedProcess[str]:
@@ -717,9 +717,11 @@ def test_lecture_tables_conforme(bibliotheques: dict[str, Any], tmp_path: Path) 
     assert all(t["conforme"] for t in tables.values())
     assert all(t["tolerees"] == 0 for n, t in tables.items() if n != "DCMG")  # aux nœuds, bit pour bit hors 5D
     assert tables["DCMG"]["noeuds"] == 5250 and tables["DCMG"]["inversion"]  # 6 × 5 × 5 × 7 × 5
-    for nom in ("DCXB", "DCXB_NEG"):  # lue au-dessus de Mach 0.8 : les 3 Mach du dessous × 7 |beta|
-        assert tables[nom]["conditions"] == "mach > 0.8" and tables[nom]["hors_condition"] == 21
-        assert tables[nom]["appels"] == 28
+    # DCXB, lue au-dessus de Mach 0.8, jouée en ±beta : 4 Mach × (7 |beta| + 6 miroirs, |beta| = 0 n'en a pas)
+    # jugés ; les 3 Mach du dessous × 13 hors condition.
+    dcxb = tables["DCXB"]
+    assert dcxb["conditions"] == "mach > 0.8" and dcxb["hors_condition"] == 39 and dcxb["appels"] == 52
+    assert dcxb["miroirs"] == {"+": {"echecs": 0, "appels": 28}, "\u2212beta": {"echecs": 0, "appels": 24}}
     resultats = pd.read_csv(tmp_path / "L" / "RESULTATS" / "CX.csv")
     assert {"valeur_TAB", "valeur_CODE", "ecart", "conforme"} <= set(resultats.columns)
     assert (tmp_path / "L" / "TABLES" / "DCMG.csv").exists()
@@ -792,7 +794,7 @@ def test_domaine_verifie_a_la_construction(bibliotheques: dict[str, Any]) -> Non
 
 @avec_compilateur
 def test_lecture_tables_combinaisons_par_les_bornes(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
-    """--combinaisons 3 : toutes les entrées bornées en 3 valeurs, produit complet — 880 551 appels jugés, conforme."""
+    """--combinaisons 3 : toutes les entrées bornées en 3 valeurs, produit complet — 874 719 appels jugés, conforme."""
     res = _lecture(bibliotheques, tmp_path / "C3", "--combinaisons", "3", "--sans-figures")
     assert res.returncode == 0, res.stdout + res.stderr
     resume = json.loads((tmp_path / "C3" / "resume.json").read_text())
@@ -802,7 +804,7 @@ def test_lecture_tables_combinaisons_par_les_bornes(bibliotheques: dict[str, Any
     assert tables["CX"]["combinaisons"] == 3 ** 6 * 2 and tables["CX"]["combinaisons_ignorees"] == ["mach", "alpha"]
     assert tables["DCXP"]["combinaisons"] == 3 ** 7  # ipropu fixée
     assert tables["DCMG"]["combinaisons"] == 3 ** 3 * 2  # alpha, beta, dm, dn pilotés par la 5D
-    assert sum(t["appels"] for t in tables.values()) == 880_551  # appels jugés : DCXB hors condition exclus
+    assert sum(t["appels"] for t in tables.values()) == 874_719  # appels jugés : DCXB hors condition exclus
     assert resume["combinaisons"]["alpha"] == [-20.0, 0.0, 20.0] and resume["combinaisons"]["ipropu"] == [0, 1]
     assert "combinaisons_3" in (tmp_path / "C3" / "lecture_tables.log").read_text()
 
@@ -822,8 +824,8 @@ def test_combinaisons_erreur_d_appel(copie: str, script: str, tmp_path: Path) ->
 
 
 @avec_compilateur
-@pytest.mark.parametrize(("script", "appels"), [("02_BORNES_TABLES/02_bornes_tables.py", 40_176),
-                                                ("03_INTERPOLATION_TABLES/03_interpolation_tables.py", 420_627)])
+@pytest.mark.parametrize(("script", "appels"), [("02_BORNES_TABLES/02_bornes_tables.py", 40_139),
+                                                ("03_INTERPOLATION_TABLES/03_interpolation_tables.py", 420_183)])
 def test_bornes_interpolation_combinaisons(bibliotheques: dict[str, Any], tmp_path: Path, script: str, appels: int) -> None:
     """--combinaisons sur 02 et 03 : les COMBINAISONS de la classe, conforme ; scénario et dossier suivent."""
     res = subprocess.run([sys.executable, str(VALIDATION / script), "--module", "aerolib_t0",
@@ -932,9 +934,9 @@ def test_recapitulatif(tmp_path: Path) -> None:
 
 def _verifier_run_validation(stdout: str, copie: Path) -> None:
     """Verdicts, appels (--combinaisons sur les trois tests de table) et emplacement des pièces."""
-    assert "6/6 tests conformes — TOUT EST À 100 %" in stdout and "11/11 tables, 41398 appels" in stdout
-    assert "02_BORNES_TABLES         CONFORME      11/11 tables, 40176 appels" in stdout
-    assert "03_INTERPOLATION_TABLES  CONFORME      11/11 tables, 420627 appels" in stdout
+    assert "6/6 tests conformes — TOUT EST À 100 %" in stdout and "10/10 tables, 41250 appels" in stdout
+    assert "02_BORNES_TABLES         CONFORME      10/10 tables, 40139 appels" in stdout
+    assert "03_INTERPOLATION_TABLES  CONFORME      10/10 tables, 420183 appels" in stdout
     assert "04_FORMULES              CONFORME      26/26 contrôles, 2000 points" in stdout
     assert "05_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes" in stdout
     assert "06_DISPERSION            CONFORME      6/6 contrôles, 2000 points" in stdout
@@ -1046,12 +1048,12 @@ def test_production_memes_tables(bibliotheques: dict[str, Any]) -> None:
         assert list(p.axes) == list(d.axes)
         for axe in d.axes:
             np.testing.assert_array_equal(p.axes[axe], d.axes[axe])
-        assert (p.sonde, dict(p.fixes), p.bornes, p.rtol, p.atol, p.justification, p.description) == \
-               (d.sonde, dict(d.fixes), d.bornes, d.rtol, d.atol, d.justification, d.description)
+        assert (p.sonde, dict(p.fixes), p.bornes, p.rtol, p.atol, p.justification, p.description, p.absolus) == \
+               (d.sonde, dict(d.fixes), d.bornes, d.rtol, d.atol, d.justification, d.description, d.absolus)
         assert (p.vers_entrees is None) == (d.vers_entrees is None)
         if d.vers_entrees is not None and p.vers_entrees is not None:
             df = pd.DataFrame({"alphat": [0.0, 10.0, 20.0], "phia": [-90.0, 45.0, 180.0],
-                               "alpha_rad": [-0.35, 0.0, 0.17], "abeta": [0.0, 2.0, 10.0]})
+                               "alpha_rad": [-0.35, 0.0, 0.17]})
             for k, v in d.vers_entrees(df).items():
                 np.testing.assert_array_equal(p.vers_entrees(df)[k], v)
 
@@ -1272,11 +1274,13 @@ def test_bornes_tables_conforme(bibliotheques: dict[str, Any], tmp_path: Path) -
     assert sorted(f["face"] for f in dcmg["non_testees"]) == ["alphat−", "phia+", "phia−"]
     assert {f["face"]: f["observe"] for f in dcmg["faces"]}["alphat+"] == "extrapole"
     assert dcmg["appels"] == 2 * 875 + 1050 + 2 * 750 + 2 * 1050  # mach±, alphat+, dm±, dn± (6×5×5×7×5)
-    for nom in ("DCXB", "DCXB_NEG"):  # |beta| < 0 n'existe pas ; au-delà de 10, des deux côtés, extrapole
-        # sous Mach 0.3, la table n'est pas lue (condition mach > 0.8) : face hors condition
-        assert [(f["face"], f["consigne"]) for f in tables[nom]["non_testees"]] == [
-            ("abeta−", "inatteignable"), ("mach−", "hors condition")]
-        assert {f["face"]: f["observe"] for f in tables[nom]["faces"]}["abeta+"] == "extrapole"
+    # |beta| < 0 n'existe pas (inatteignable sans le déclarer) ; au-delà de 10, des deux côtés, extrapole.
+    # Sous Mach 0.3, la table n'est pas lue (condition mach > 0.8) : face hors condition.
+    dcxb = tables["DCXB"]
+    assert [(f["face"], f["consigne"]) for f in dcxb["non_testees"]] == [
+        ("beta−", "inatteignable"), ("mach−", "hors condition")]
+    assert {f["face"]: f["observe"] for f in dcxb["faces"]}["beta+"] == "extrapole"
+    assert set(dcxb["miroirs"]) == {"+", "\u2212beta"}  # la face beta+ jouée en beta = 11 et beta = −11
     assert {f["face"]: f["observe"] for f in tables["DCZR"]["faces"]} == {
         "mach−": "sature", "mach+": "sature", "alpha_rad−": "extrapole", "alpha_rad+": "extrapole"}
 
@@ -1313,7 +1317,7 @@ def test_interpolation_tables_conforme(bibliotheques: dict[str, Any], tmp_path: 
     assert res.returncode == 0, res.stdout + res.stderr
     resume = json.loads((tmp_path / "I" / "resume.json").read_text())
     tables = {t["nom"]: t for t in resume["tables"]}
-    assert set(tables) == TABLES_DECLAREES and resume["appels"] == 68739
+    assert set(tables) == TABLES_DECLAREES and resume["appels"] == 68727
     assert {g["groupe"] for g in tables["DCMG"]["groupes"]} == {"mach", "alphat", "phia", "dm", "dn", "centres"}
     assert {g["observe"] for t in tables.values() for g in t["groupes"]} == {"linéaire"}
 
@@ -1333,8 +1337,8 @@ def test_interpolation_palier_detecte_et_polaires(bibliotheques: dict[str, Any],
     assert (polaires / "CM" / "POLAIRE_ALPHA" / "SUPERPOSITION" / "CM_vs_alpha_by_MACH.svg").exists()
     assert (polaires / "DCMG" / "POLAIRE_ALPHAT" / "SUPERPOSITION" / "PHIA_90" / "DCMG_vs_alphat_by_DM.svg").exists()
     assert (polaires / "CM" / "POLAIRE_ALPHA" / "COTE_A_COTE" / "CM_vs_alpha_by_MACH.svg").exists()
-    # regroupements : 2D (9 × 2) puis DCMG (7), chacun superposé et côte à côte
-    assert len(list(polaires.rglob("*.svg"))) == sum(p["courbes"] for p in resume["polaires"]) + 2 * (18 + 7)
+    # regroupements : 2D (8 × 2) puis DCMG (7), chacun superposé et côte à côte
+    assert len(list(polaires.rglob("*.svg"))) == sum(p["courbes"] for p in resume["polaires"]) + 2 * (16 + 7)
 
 
 # -- cas pratiques de construction : table en radians, table en |beta| ----------
@@ -1364,8 +1368,8 @@ def _lecture_copie(copie: Path, sortie: Path) -> dict[str, Any]:
 
 @avec_compilateur
 @pytest.mark.parametrize(("faute", "fichier", "avant", "apres", "seule_en_echec"), [
-    # le code oublie la valeur absolue : beta > 0 ne voit rien, seule DCXB_NEG échoue
-    ("abs", "aero_modele.f", "MACH, ABS(BETA), IS)", "MACH, BETA, IS)", "DCXB_NEG"),
+    # le code oublie la valeur absolue : seule DCXB échoue, et du seul côté −beta (vérifié plus bas)
+    ("abs", "aero_modele.f", "MACH, ABS(BETA), IS)", "MACH, BETA, IS)", "DCXB"),
     # le code lit la table en radians avec l'angle en degrés
     ("rad", "aero_modele.f", "     &              MACH, ARAD, IS)", "     &              MACH, ALPHA, IS)", "DCZR"),
     # format N/TX/T : le pas d'index pris sur la dimension de TX (LDX = 5) au lieu de NT(K)
@@ -1378,6 +1382,9 @@ def test_lecture_indirecte_faute_detectee(tmp_path: Path, faute: str, fichier: s
     """Chaque déclaration indirecte attrape la faute qui la concerne, et elle seule."""
     tables = _lecture_copie(_construire_fautif(tmp_path, faute, avant, apres, fichier), tmp_path / "L")
     assert [n for n, t in tables.items() if not t["conforme"]] == [seule_en_echec]
+    if faute == "abs":  # une seule déclaration suffit : les échecs sont tous du côté −beta, tous sauf |beta| = 0
+        assert tables["DCXB"]["miroirs"] == {"+": {"echecs": 0, "appels": 28},
+                                             "\u2212beta": {"echecs": 24, "appels": 24}}
 
 
 def test_table_ntx_relue_dans_le_common(bibliotheques: dict[str, Any]) -> None:
@@ -1403,13 +1410,39 @@ def test_condition_de_lecture_dcxb(bibliotheques: dict[str, Any]) -> None:
 
 
 def test_declarations_indirectes() -> None:
-    """vers_entrees : radians → degrés comme l'inverse de ALPHA / DEG ; |beta| → ±beta, sans −0."""
+    """vers_entrees : radians → degrés comme l'inverse de ALPHA / DEG."""
     tm = _charger_tables(VALIDATION, "tables_indirectes")
-    df = pd.DataFrame({"alpha_rad": [0.0, 0.17, -0.35], "abeta": [0.0, 2.0, 10.0]})
+    df = pd.DataFrame({"alpha_rad": [0.0, 0.17, -0.35]})
     np.testing.assert_allclose(tm.radians_vers_degres(df)["alpha"], [0.0, 9.740282517223996, -20.053522829578812])
-    assert tm.beta_positif(df)["beta"].tolist() == [0.0, 2.0, 10.0]
-    negatif = tm.beta_negatif(df)["beta"]
-    assert negatif.tolist() == [0.0, -2.0, -10.0] and math.copysign(1.0, negatif[0]) == 1.0
+
+
+@avec_compilateur
+def test_dcxb_valeur_absolue_et_radians(modele: Any) -> None:
+    """``declarer_dcxb_radians`` : DCXB en |beta| degrés, pour un code qui recevrait beta en radians.
+
+    Le « code en radians » est AERCAL derrière une conversion en degrés ; les trois
+    tests passent, et un code qui ne convertit pas échoue des deux côtés.
+    """
+    from cfd_validation import relire_tables, verifier_bornes, verifier_interpolation
+
+    for dossier in (VALIDATION, PRODUCTION):
+        tm = _charger_tables(dossier, f"tables_radians_{dossier.name}")
+        t = tm.declarer_dcxb_radians(modele)
+        assert t.absolus == ("beta_deg",) and t.bornes["beta_deg"] == ("inatteignable", "extrapole")
+
+        def en_radians(df: pd.DataFrame) -> pd.DataFrame:
+            assert df["beta"].abs().max() < 0.2  # des radians : |beta| ≤ 11° au plus loin
+            return modele.calcul_aero_elementaire(df.assign(beta=np.degrees(df["beta"])))
+
+        lecture = relire_tables([t], en_radians, tm.DEFAUTS)
+        assert lecture.conforme
+        assert lecture.tables[0].resume()["miroirs"] == {"+": {"echecs": 0, "appels": 28},
+                                                         "\u2212beta_deg": {"echecs": 0, "appels": 24}}
+        assert verifier_bornes([t], en_radians, tm.DEFAUTS).conforme
+        assert verifier_interpolation([t], en_radians, tm.DEFAUTS).conforme
+        # Sans conversion (des radians lus comme des degrés) : faux des deux côtés.
+        faux = relire_tables([t], modele.calcul_aero_elementaire, tm.DEFAUTS).tables[0].echecs_par_miroir()
+        assert faux["+"][0] > 0 and faux["\u2212beta_deg"][0] > 0
 
 
 # -- OUTILS/generer_classe.py, generer_yaml_*.py : pour un nouveau code ----------------
@@ -1750,7 +1783,7 @@ def test_domaines_validite_sur_le_modele(bibliotheques: dict[str, Any], tmp_path
     assert {"domaines.csv", "01_synthese.svg", "03_plan_alpha_beta.svg",
             *(f"02_remplissage_{a}.svg" for a in ("mach", "alpha", "beta", "dm", "dn"))} <= noms
     csv = pd.read_csv(tmp_path / "demo" / "domaines.csv")
-    assert len(csv) == 25 and set(csv["mode"]) == {"direct", "via", "couple", "fixe"}
+    assert len(csv) == 23 and set(csv["mode"]) == {"direct", "via", "couple", "fixe"}
     assert dv.main([*commun, "--tables", str(PRODUCTION / "tables_modele.py"),
                     "--sortie", str(tmp_path / "prod"), "--sans-figures"]) == 0
     assert (tmp_path / "prod" / "domaines.csv").read_bytes() == (tmp_path / "demo" / "domaines.csv").read_bytes()

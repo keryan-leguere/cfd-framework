@@ -51,6 +51,7 @@ from cfd_validation.engine.environnement import (
 from cfd_validation.engine.injection import (
     Combinable,
     appeler_combine,
+    deplier_absolus,
     verifier_combinaisons,
     verifier_defauts,
 )
@@ -391,8 +392,12 @@ def _verifier_table(
         tous_indices.append(indices)
         tous_poids.append(poids)
     une = pd.concat(blocs, ignore_index=True)
+    une.insert(0, "_rang", np.arange(len(une)))  # pour retrouver indices et poids après le dépliage
+    # Valeur absolue : chaque point joué de chaque côté ; l'oracle reste sur |x| (axes_df).
+    une, signes = deplier_absolus(table, une)
+    rang = une.pop("_rang").to_numpy()
     axes_df = une[list(table.noms_axes)].reset_index(drop=True)
-    appel = appeler_combine(table, evaluer, defauts, axes_df, combinaisons)
+    appel = appeler_combine(table, evaluer, defauts, signes, combinaisons)
     code = appel.code
     n_comb = len(appel.combinaisons)
     # Les points d'une combinaison à l'autre sont les mêmes : la table aussi, donc l'oracle.
@@ -434,8 +439,10 @@ def _verifier_table(
         statut = e.statut[dans]
         mailles = resultats.loc[dans, "maille"].to_numpy()
         en_echec = statut >= st.ECART
-        coins = np.tile(_coins(table, tous_indices[numero], tous_poids[numero]), (n_comb, 1))
-        coins = coins[m[groupe_avant == numero]]
+        debut = sum(len(i) for i in tous_indices[:numero])  # rang du premier point du groupe, avant dépliage
+        dans_groupe = groupe_avant[: len(rang)] == numero
+        coins = _coins(table, tous_indices[numero], tous_poids[numero])[rang[dans_groupe] - debut]
+        coins = np.tile(coins, (n_comb, 1))[m[groupe_avant == numero]]
         bilans.append(BilanGroupe(
             groupe=g, tolerance=tol, n_points=int(dans.sum()), n_mailles=len(set(mailles)),
             n_identiques=int((statut == st.IDENTIQUE).sum()), n_toleres=int((statut == st.TOLERE).sum()),

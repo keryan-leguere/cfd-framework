@@ -146,11 +146,11 @@ python OUTILS/domaines_validite.py     # → SORTIE/DOMAINES/ (cible CMake « do
 
 Tout vient des déclarations de `VALIDATION/tables_modele.py` (grilles, consignes,
 `fixes`, `vers_entrees`) et des `BORNES` de `ModeleAero`. Chaque table est
-ramenée aux arguments de AERCAL : directement (`mach`), via un axe (`alpha_rad` →
-`alpha`, `abeta` → `beta`, consignes réorientées), par des axes couplés
-(`alphat`, `phia` → `alpha`, `beta`) ou fixée (DCXP à `ipropu` = 1). Les
-dépendances sont mesurées, pas supposées ; DCXB et DCXB_NEG, deux moitiés d'une
-même sonde, sont réunies.
+ramenée aux arguments de AERCAL : directement (`mach` ; `beta` pour DCXB,
+tabulée en |β| et donc couverte de −10° à 10°), via un axe (`alpha_rad` →
+`alpha`, consignes réorientées), par des axes couplés (`alphat`, `phia` →
+`alpha`, `beta`) ou fixée (DCXP à `ipropu` = 1). Les dépendances sont mesurées,
+pas supposées ; deux déclarations d'une même sonde sont réunies.
 
 - Terminal et `domaines.csv` : par argument, les BORNES, le **domaine commun**
   (toutes les tables dans leur grille) et les tables qui le limitent — ici Mach
@@ -177,3 +177,242 @@ Options pour un module plus rapide (mesurées, et ce qu'elles coûtent) :
 `PYTHON/README.md`, « Options de compilation ». Le détail de l'encapsulation et la marche à suivre pour un autre
 code sont dans `PYTHON/README.md` ; les sources sont expliquées dans
 `DOC/01_SOURCES.md`.
+
+## Validation physique : les figures de post-traitement
+
+Les tests de `VALIDATION/` prouvent que le code fait **ce qu'on a écrit** : il
+lit ses tables, interpole, sature et compose les coefficients comme la
+spécification le dit. Ils ne disent pas si ce qu'on a écrit est **la bonne
+physique**. Une fois le modèle vérifié, il reste à le regarder comme un
+aérodynamicien. Ce qui suit est la liste des figures standard, dans l'ordre où
+on les fait d'habitude. Aucune n'est encore scriptée ici.
+
+Conventions, à fixer une fois pour toutes avant de tracer :
+
+- **Les axes.** Le modèle est en axes corps FRD : x vers l'avant, z vers le bas
+  (`DOC/01_SOURCES.md`). Les figures se lisent plus facilement avec les
+  coefficients usuels : force normale `CN = −CZ`, force axiale `CA = −CX` si
+  `CX` est compté vers l'avant. Il faut vérifier ces signes sur un cas connu
+  avant tout le reste.
+- **Les moments** se tracent au centre de gravité, pas au point de référence.
+  `calcul_aero` le fait déjà : les moments qu'il rend sont transportés au CDG
+  demandé.
+- **Le calibre** est le diamètre D. Ici `LREF` = 0,2 m est le diamètre.
+
+Les données s'obtiennent avec `ModeleAero.calcul_aero(df)` sur une grille de
+points de vol, comme `PYTHON/exemple_pdv.yaml`. Les figures se tracent avec
+cfd-plot : `batch_plot` pour les polaires, `batch_carto` pour les cartes à deux
+paramètres.
+
+### 1. Polaires de base : le modèle a-t-il la bonne forme ?
+
+| Figure | Ce qu'on vérifie |
+|---|---|
+| `CN(α)` et `Cm(α)` au CDG, une courbe par Mach | Linéarité aux petits α, non-linéarité au-delà de ~10° (portance de corps). `CN(0) = 0` et `Cm(0) = 0` à gouvernes nulles, par symétrie. `CN` est impair en α. |
+| `CY(β)`, `Cn(β)` contre `CN(α)`, `Cm(α)` | Pour une fusée axisymétrique (ou à ailerons en croix), le plan latéral doit reproduire le plan longitudinal, au signe près. |
+| `CA(M)` à α = 0, propulsion allumée et éteinte | Le pic transsonique (vers M 1 à 1,2), la décroissance en supersonique, et l'écart culot moteur allumé / éteint. C'est la courbe qui fait l'apogée. |
+| `CA(α)` par Mach | Une croissance lente avec α, sans saut. |
+| `CN_α(M)` | Une croissance en subsonique (≈ 1/√(1 − M²)), un maximum transsonique, puis une décroissance en supersonique. Un saut entre deux nœuds de Mach trahit une table mal construite. |
+
+Une cassure, un saut ou un changement de signe isolé désigne presque toujours
+une valeur de table, pas la physique.
+
+### 2. Stabilité statique : la fusée revient-elle face au vent ?
+
+C'est la figure qu'on demande en premier pour une fusée.
+
+- **Les dérivées** `CN_α(M)` et `Cm_α(M)` au CDG, par différences finies autour
+  de α = 0 (par exemple α = ±1°). Une fusée est statiquement stable si un α
+  positif crée un moment qui le réduit : `Cm_α < 0` avec un moment cabreur
+  compté positif. Il faut vérifier ce sens sur la convention du modèle.
+- **Le centre de poussée** :
+
+  ```
+  x_cp = x_ref − L_ref · Cm_α,ref / CN_α
+  ```
+
+  `Cm_α,ref` est pris au point de référence. On le trace contre M, et contre α
+  à quelques Mach : il recule en général quand α augmente, avec la portance de
+  corps. Le signe est à valider sur un cas connu, par exemple un corps sans
+  ailerons, dont le centre de poussée est loin devant.
+- **La marge statique en calibres** :
+
+  ```
+  MS = (x_cg − x_cp) / D
+  ```
+
+  En repère FRD, avec x vers l'avant, elle est positive quand le CDG est devant
+  le centre de poussée. On la trace contre M pour **deux CDG au moins** :
+  propulseur plein (décollage) et vide (fin de combustion). Le CDG avance
+  pendant la combustion, ce qui augmente la marge. Une carte `MS(M, x_cg)` par
+  `batch_carto` montre tout le domaine d'un coup.
+- **Les critères.** La pratique courante pour une fusée non pilotée est une
+  marge d'environ 1,5 à 2 calibres. Trop faible, la fusée est instable ; trop
+  forte, elle girouette dans le vent. Le cahier des charges de Planète Sciences
+  pour les fusées expérimentales borne aussi `CN_α` et le produit
+  `MS × CN_α` ; il faut prendre les valeurs de la version en vigueur. Les
+  limites se tracent en traits horizontaux sur la figure `MS(M)`.
+
+### 3. Stabilité dynamique : comment revient-elle, et à quelle vitesse ?
+
+La stabilité statique dit seulement que la fusée revient vers α = 0. La
+stabilité dynamique dit **comment** elle y revient : à quelle fréquence, avec
+quel amortissement, et si le roulis peut entretenir l'oscillation. Pour une
+fusée, elle est aussi importante que la marge statique.
+
+> **Ce modèle ne permet pas encore de l'évaluer.** AERCAL ne reçoit pas les
+> vitesses angulaires (p, q, r) et n'a pas de dérivées d'amortissement. Il
+> faut ajouter au moins :
+>
+> - `Cm_q + Cm_α̇`, l'amortissement en tangage (le même en lacet par symétrie) ;
+> - `Cl_p`, l'amortissement en roulis ;
+> - `Cl_δ`, ou le calage des ailerons, si la fusée est mise en roulis.
+>
+> Ce sont des tables en Mach (et en α) de plus, avec leurs sondes, que les
+> tests 01 à 03 vérifient comme les autres.
+
+Les modes à regarder sont les suivants.
+
+- **L'oscillation d'incidence**, ou mode d'incidence (« short period »), en
+  tangage et en lacet. La pulsation propre au CDG s'écrit :
+
+  ```
+  ω_n = √( −Cm_α · q · S · D / I_yy )
+  ```
+
+  L'amortissement réduit, sous sa forme classique, s'écrit :
+
+  ```
+  ζ = [ −(Cm_q + Cm_α̇)·q·S·D² / (2·V·I_yy) + CN_α·q·S / (m·V) ] / (2·ω_n)
+  ```
+
+  Cette forme est à adapter à la normalisation des dérivées (D/2V ou D/V).
+  On trace `ω_n(t)` (ou la fréquence en Hz) et `ζ(t)` le long du vol, pour le
+  CDG plein et vide. ω_n croît avec q, donc avec la vitesse. ζ est souvent
+  minimal en altitude, où l'air est peu dense, et au passage transsonique. Un ζ
+  trop faible, de l'ordre de 0,05 ou moins, laisse l'incidence osciller
+  longtemps après une rafale ou la sortie de rampe. C'est l'amortissement
+  minimal le long du vol qui se juge.
+- **La réponse à une perturbation.** On simule α(t) après un échelon : la
+  sortie de rampe sous vent de travers, ou une rafale au maximum de q. On lit
+  l'incidence maximale, le dépassement et le temps de retour à 10 %. C'est la
+  figure que comprend un relecteur qui ne lit pas les dérivées.
+- **Le roulis et la résonance roulis–tangage.** Une fusée qui roule,
+  volontairement (calage des ailerons) ou par défaut (désalignement), a une
+  vitesse de roulis stabilisée :
+
+  ```
+  p ≈ −Cl_δ·δ·2V / (Cl_p·D)
+  ```
+
+  On trace sur une même figure `p(t)` et `ω_n(t)`, en rad/s. Si `p` **croise**
+  `ω_n` pendant le vol, l'incidence entre en résonance. Elle peut grossir
+  fortement, voire rester bloquée à la fréquence propre (« roll lock-in »).
+  C'est une cause classique de vol erratique. On cherche des courbes qui ne se
+  croisent pas, ou qui se croisent vite, loin du maximum de q.
+- **Le girouettement** (« weathercocking ») : l'angle `atan(W/V)` dont la
+  fusée tourne vers le vent en sortie de rampe. On trace la vitesse de sortie
+  de rampe contre l'incidence induite par le vent maximal admis. La vitesse
+  minimale de sortie de rampe est une exigence des cahiers des charges, à
+  reprendre dans la version en vigueur. Une marge statique trop forte aggrave
+  le girouettement.
+- **La stabilité gyroscopique et l'effet Magnus**, pour une fusée qui roule
+  vite seulement : le moment de Magnus `Cn_pα` peut déstabiliser le
+  « coning ». Pour une fusée d'amateur qui roule peu, c'est le plus souvent
+  négligeable ; il faut le dire plutôt que l'omettre.
+
+### 4. Manœuvrabilité : que peuvent les gouvernes ?
+
+Ce volet concerne les braquages `DM` et `DN`, la table DCMG.
+
+| Figure | Ce qu'on vérifie |
+|---|---|
+| `ΔCm(δm)` pour plusieurs α et Mach | Linéarité aux petits braquages, saturation aux grands, et perte d'efficacité à forte incidence. |
+| `Cm_δ(M)` | L'efficacité de gouverne. Elle chute souvent en transsonique. |
+| `Cm_δ / Cm_α` contre M | Le **gain statique** : l'incidence d'équilibre obtenue par degré de braquage. Trop faible, la fusée ne manœuvre pas ; trop fort, le pilotage est hypersensible. |
+| `δm_équilibre(α, M)` | La carte d'équilibre : le braquage qui annule `Cm` au CDG pour chaque α. Les zones où aucun braquage n'y suffit sont **non équilibrables**, à hachurer (la colonne `Equilibre` de `batch_carto`). |
+| `n/δ` le long du vol | Le facteur de charge par degré de braquage, `q·S·CN_α·(α_éq/δ) / (m·g)`. C'est ce que voit le pilote automatique. |
+| `Cm(β)` à `DM`, `DN` fixés | Les couplages : en angles polaires, l'efficacité dépend de l'azimut `φA`. Pour des ailerons en croix, `Cm(φA)` doit avoir la période attendue (90°). |
+
+**Les actionneurs : vitesse de braquage et moment de charnière.** Le modèle
+dit combien rapporte un braquage, pas si l'actionneur peut le donner assez vite.
+Trois figures dimensionnent l'actionneur.
+
+- **La bande passante** contre la fréquence propre. On trace `ω_n(t)`
+  (mode d'incidence, §3) et la bande passante de la boucle de pilotage
+  souhaitée. L'actionneur doit être nettement plus rapide que la boucle, qui
+  doit elle-même être plus rapide que le mode qu'elle contrôle. La règle
+  d'usage est un facteur 3 à 5 à chaque étage : sinon, le retard de
+  l'actionneur mange la marge de phase.
+- **La vitesse de braquage requise contre la vitesse disponible.**
+  L'ordre de grandeur est `δ̇_requis ≈ δ_requis · ω_boucle`, ou bien la
+  dérivée de `δm_équilibre(t)` le long d'une manœuvre type. On le compare à la
+  vitesse maximale de l'actionneur, en °/s. Un actionneur saturé en vitesse
+  retarde la commande, et la boucle peut entrer en cycle limite : la fusée
+  oscille avec une amplitude fixe, sans que la marge statique soit en cause.
+- **Le moment de charnière** :
+
+  ```
+  M_ch = C_h(M, α, δ) · q · S_g · c_g
+  ```
+
+  Il se trace le long du vol et culmine en général au maximum de q, au plus
+  grand braquage demandé. C'est le couple que l'actionneur doit tenir, et il
+  faut aussi en vérifier le signe : un moment qui aide le braquage rend la
+  gouverne instable. **Ce modèle n'a pas de table `C_h`** : à ajouter si les
+  gouvernes sont actionnées.
+
+### 5. Performances : où va la fusée ?
+
+- **La traînée** : `D = q·S·CA(M)`, puis le coefficient balistique `m/(S·CA)`
+  le long du vol.
+- **La sensibilité de l'apogée à CA**. On trace l'apogée obtenue avec `CA`
+  multiplié par 0,9, 1 et 1,1. Un écart de 10 % sur la traînée transsonique
+  coûte souvent plusieurs pour cent d'apogée : c'est la manière la plus directe
+  de dire quelle table il faut soigner.
+- **La finesse** `CN/CA(α)`, utile si la fusée doit manœuvrer.
+
+### 6. Le long de la trajectoire : le vol reste-t-il dans le modèle ?
+
+Les figures ci-dessus balaient des grilles. Le vol, lui, ne passe que par
+quelques points.
+
+- `M(t)`, `α(t)`, `q(t)`, avec `q` calculée par cfd-atm. On y repère le passage
+  transsonique et le maximum de pression dynamique.
+- `MS(t)`, `CN_α(t)` et `Cm_δ(t)` : la stabilité et l'efficacité **au moment où
+  elles servent**. La marge minimale est souvent au décollage ou au passage
+  transsonique.
+- La trajectoire superposée aux domaines de validité
+  (`OUTILS/domaines_validite.py`) : un vol qui sort des grilles vole sur des
+  valeurs saturées ou extrapolées, que le rapport de validation ne garantit pas.
+
+### 7. Avec les dispersions
+
+Avec `calcul_aero(df, n_tirage=…)` et cfd-dispersion, on reprend les figures
+qui décident :
+
+- l'enveloppe de `MS(M)`, minimum et maximum sur les tirages, contre le critère
+  de stabilité. La question est la probabilité que la marge passe sous la
+  limite ;
+- la dispersion de `CA(M)`, et donc celle de l'apogée et du point de chute ;
+- l'enveloppe de `Cm_δ(M)` : l'efficacité minimale garantie des gouvernes.
+
+`PYTHON/exemple_dispersion.py` montre comment décorer une polaire par le
+faisceau des tirages (`hook_dispersion_tableau`).
+
+### 8. Comparaisons croisées : la validation proprement dite
+
+Une figure n'est une validation que si une autre source y figure. Les
+superpositions classiques sont les suivantes :
+
+- en subsonique, `CN_α` et `x_cp` contre la méthode de **Barrowman**, qui
+  donne la référence des fusées d'amateur ;
+- `CA(M)` et `CN_α(M)` contre une méthode semi-empirique (Missile DATCOM,
+  RASAero, OpenRocket) sur tout le domaine de Mach ;
+- quelques points contre la **CFD** de référence, ou contre la soufflerie et le
+  vol quand on en a. L'écart se donne en valeur, et en marge statique pour
+  `x_cp`.
+
+L'écart accepté se décide **avant** de tracer et s'écrit, avec sa
+justification, comme une tolérance de `VALIDATION/`. Par exemple : x_cp à
+0,25 calibre près de Barrowman en subsonique.

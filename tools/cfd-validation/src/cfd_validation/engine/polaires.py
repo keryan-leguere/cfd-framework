@@ -14,6 +14,12 @@ prolonge au-delà des bornes selon la consigne (bornes).
 Une table lue sous **condition** (``mach > 0.8``) : une courbe dont aucun point
 ne satisfait la condition n'est pas tracée (comptée), et quand l'abscisse est
 l'entrée conditionnée, la partie hors condition est marquée sur la figure.
+
+Une table en **valeur absolue** sur l'abscisse (``absolus``) : la polaire est
+tracée sur l'entrée **signée**, des deux côtés de 0 — le code appelé en
+``−x`` comme en ``+x`` — et les nœuds de la table posés en ``±x`` (colonne
+``miroir`` : vrai pour les images). La courbe doit être symétrique ; une moitié
+négative qui s'en écarte est un code qui ne prend pas la valeur absolue.
 """
 
 from __future__ import annotations
@@ -34,10 +40,12 @@ from cfd_validation.data.tables import ErreurTable, TableReference
 from cfd_validation.engine.injection import appeler
 from cfd_validation.engine.lecture_tables import Evaluateur
 
-__all__ = ["COLONNE_VALEUR", "Polaire", "calculer_polaires"]
+__all__ = ["COLONNE_MIROIR", "COLONNE_VALEUR", "Polaire", "calculer_polaires"]
 
 #: Colonne de la grandeur dans les tableaux d'une polaire.
 COLONNE_VALEUR = "valeur"
+#: Colonne des nœuds : vrai pour l'image miroir d'un nœud (abscisse en valeur absolue).
+COLONNE_MIROIR = "miroir"
 
 
 @dataclass(frozen=True)
@@ -63,6 +71,8 @@ class Polaire:
     domaine_condition: tuple[float, float] | None = None
     #: Courbes non tracées : aucun de leurs points ne satisfait la condition de lecture.
     courbes_hors_condition: int = 0
+    #: L'abscisse est en valeur absolue : la polaire est tracée des deux côtés de 0.
+    miroir: bool = False
 
     @property
     def nom(self) -> str:
@@ -70,7 +80,7 @@ class Polaire:
 
     @property
     def n_courbes(self) -> int:
-        return len(self.noeuds) // len(self.table.axes[self.axe])
+        return int((~self.noeuds[COLONNE_MIROIR].to_numpy(dtype=bool)).sum()) // len(self.table.axes[self.axe])
 
     @property
     def n_appels(self) -> int:
@@ -107,11 +117,23 @@ def _polaire(
     axe: str, ecart: float,
 ) -> Polaire:
     grille = table.axes[axe]
-    consignes = table.bornes.get(axe)
-    c_min, c_max = consignes if consignes else (None, None)
+    c_min, c_max = table.consignes_axe(axe)
     prolongements = (0.0 if c_min == INATTEIGNABLE else ecart, 0.0 if c_max == INATTEIGNABLE else ecart)
     x = abscisses_polaire(grille, subdivisions=spec.subdivisions,
                           ecart_min=prolongements[0], ecart_max=prolongements[1])
+    miroir = axe in table.absolus
+    abscisses_noeuds = grille
+    images = np.zeros(len(grille), dtype=bool)
+    if miroir:
+        # |x| ne descend pas sous 0 : le prolongement côté min s'arrête à 0, puis chaque
+        # abscisse est jouée des deux côtés (0.0 − x : pas de −0).
+        x = x[x >= 0.0]
+        if prolongements[0] > 0 and grille[0] > 0:
+            x = np.union1d(x, [0.0])
+        x = np.union1d(0.0 - x[x > 0], x)
+        positifs = grille[grille > 0]
+        abscisses_noeuds = np.concatenate([0.0 - positifs[::-1], grille])
+        images = np.concatenate([np.ones(len(positifs), dtype=bool), images])
     autres, conditions = _conditions(table, spec, axe)
     colonnes = table.noms_axes
     points = _croiser(conditions, axe, x, colonnes)
@@ -119,21 +141,25 @@ def _polaire(
     code = points.copy()
     code[COLONNE_VALEUR] = appel.code
 
-    noeuds = _croiser(conditions, axe, grille, colonnes)
-    indices = [np.searchsorted(table.axes[a], noeuds[a].to_numpy()) for a in colonnes]
+    noeuds = _croiser(conditions, axe, abscisses_noeuds, colonnes)
+    # La table se lit en |x| sur ses axes en valeur absolue (abscisse comme conditions).
+    indices = [np.searchsorted(table.axes[a], np.abs(v) if a in table.absolus else v)
+               for a, v in ((a, noeuds[a].to_numpy()) for a in colonnes)]
     noeuds[COLONNE_VALEUR] = table.valeurs[tuple(indices)]
+    noeuds[COLONNE_MIROIR] = np.tile(images, len(conditions))
 
     # Conditions de lecture : une courbe sans aucun point dans la condition n'est pas tracée.
     gardees = appel.dans_condition.reshape(len(conditions), len(x)).any(axis=1)
     if not gardees.all():
         code = code.loc[np.repeat(gardees, len(x))].reset_index(drop=True)
-        noeuds = noeuds.loc[np.repeat(gardees, len(grille))].reset_index(drop=True)
+        noeuds = noeuds.loc[np.repeat(gardees, len(abscisses_noeuds))].reset_index(drop=True)
         conditions = conditions.loc[gardees].reset_index(drop=True)
     return Polaire(
         table=table, axe=axe, conditions=tuple(autres), superpose=_superpose(spec, autres, conditions),
         code=code, noeuds=noeuds, bornes=(float(grille[0]), float(grille[-1])),
         consignes=(c_min, c_max), prolongements=prolongements,
         domaine_condition=_domaine_condition(table, axe), courbes_hors_condition=int((~gardees).sum()),
+        miroir=miroir,
     )
 
 
@@ -181,7 +207,8 @@ def calculer_polaires(
         if n_courbes > courbes_max:
             raise ErreurTable(
                 f"polaires de {table.nom} : {n_courbes} courbes (plus de {courbes_max}) — restreindre les "
-                f"conditions, par exemple Polaires(noeuds={{\"{table.noms_axes[-1]}\": [...]}}), ou les abscisses"
+                f"conditions, par exemple Polaires(noeuds={{\"{table.noms_axes[-1]}\": [...]}}), ou les abscisses ; "
+                f"ou relever la garde : courbes_max={n_courbes} (valider_interpolation_tables, tracer_polaires_tables)"
             )
         rendu += [_polaire(table, evaluer, defauts, spec, a, ecart) for a in abscisses]
     return tuple(rendu)

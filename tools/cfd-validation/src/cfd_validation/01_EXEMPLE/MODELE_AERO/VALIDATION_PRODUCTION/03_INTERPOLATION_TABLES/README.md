@@ -13,7 +13,7 @@ Pour chaque table, deux familles de points, chacune un **groupe** du rapport :
   d'interpolations 1D, passe le long des axes mais s'y voit.
 
 ```bash
-python 03_interpolation_tables.py                   # 11 déclarations, 68 739 appels, 212 figures de polaires
+python 03_interpolation_tables.py                   # 10 tables, 68 727 appels, 197 figures de polaires
 python 03_interpolation_tables.py --jobs 4          # polaires tracées sur 4 processus
 python 03_interpolation_tables.py --fractions 0.1 0.5 0.9
 python 03_interpolation_tables.py --combinaisons    # + chaque point rejoué pour ModeleAero.COMBINAISONS

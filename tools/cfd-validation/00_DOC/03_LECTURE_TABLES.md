@@ -165,6 +165,68 @@ sur le nœud. La table 5D de l'exemple sort à 13 ULP au plus, et sa tolérance
 (`rtol=1e-12`) est déclarée **avec sa justification**. Le rapport distingue
 toujours une tolérance par défaut d'une tolérance déclarée.
 
+### Tables en valeur absolue
+
+Beaucoup de tables sont tabulées en **valeur absolue** d'un angle : la traînée
+de dérapage est paire en β, on ne tabule que |β| ≥ 0 et le code lit
+`ABS(BETA)`. Une déclaration qui n'injecterait que `beta = |β|` ne verrait que
+la moitié du domaine : un code qui oublie `ABS` la passerait sans un écart.
+`absolus` le déclare, **une seule fois** :
+
+```python
+TableReference("DCXB", tdcxb, {"mach": tmach, "beta": tabeta}, sonde="valid_tab_dcxb",
+               absolus=("beta",))                                  # le code lit ABS(BETA)
+TableReference("T", t, {"mach": m, "alpha": a, "beta": b, "dm": d}, sonde="s",
+               absolus=("alpha", "beta", "dm"))                    # plusieurs angles en |x|
+```
+
+- L'axe porte le nom de l'entrée (`beta`, pas `abeta`) et sa grille est en |x| :
+  des nœuds ≥ 0, sinon la déclaration est refusée.
+- Chaque point est joué pour **chaque combinaison de signes** des axes
+  absolus : `+`, `−alpha`, `−beta`, `−alpha −beta`, … Le signe est appliqué à la
+  colonne de l'axe avant l'injection (directe ou par `vers_entrees`, qui reçoit
+  donc la valeur signée) ; l'oracle reste la table en |x|. `0.0 − x` : jamais de
+  −0, et un nœud nul n'a pas de miroir (c'est le même point).
+- Les résultats portent une colonne `miroir` ; les axes y gardent leur
+  coordonnée de table (|x|), l'entrée signée est dans la colonne de l'entrée
+  injectée quand elle diffère de l'axe — ou se lit dans `miroir`.
+- Le rapport dit « tabulée en |beta| — chaque nœud joué de chaque côté » et,
+  en cas d'échec, compte les échecs **par côté** : des échecs du seul côté
+  `−beta` (« le résultat dépend du côté joué ») sont la signature d'un `ABS`
+  oublié. `resume.json` porte la même chose sous `miroirs`.
+- Côté min, une grille qui commence à 0 est `inatteignable` sans avoir à le
+  déclarer (|x| < 0 n'existe pas) ; `bornes={"beta": "extrapole"}` vaut alors
+  pour le côté max. Une grille en |x| qui commence plus haut (|β| ≥ 2) garde sa
+  face min, entre 0 et le premier nœud, jouée des deux côtés.
+- Les **polaires** dont l'abscisse est un axe absolu vont de `−max` à `+max` :
+  la moitié négative est teintée « Miroir : lue en |β| », les nœuds y sont
+  reportés en points creux, l'axe de symétrie tracé en 0
+  (`05_INTERPOLATION_TABLES.md` §5).
+
+**Valeur absolue et changement d'unité.** Table en |β| **degrés**, code qui
+reçoit β en **radians** : les deux mécanismes se composent. L'axe prend un nom
+à lui (`beta_deg` ; nommé `beta`, il serait injecté tel quel, des degrés dans
+une entrée en radians), c'est lui qui est déclaré absolu, et `vers_entrees`
+convertit la valeur **déjà signée** — `radians(−x) = −radians(x)` au bit près :
+
+```python
+TableReference("DCXB", tdcxb, {"mach": tmach, "beta_deg": tabeta}, sonde="valid_tab_dcxb",
+               absolus=("beta_deg",),
+               vers_entrees=lambda df: {"beta": np.radians(df["beta_deg"].to_numpy())},
+               bornes={"mach": "sature", "beta_deg": "extrapole"},
+               rtol=1e-12, atol=1e-15, justification="aller-retour degrés → radians → degrés …")
+```
+
+Plusieurs angles : un axe `*_deg` par angle, tous dans `absolus`, une seule
+fonction `vers_entrees` qui les convertit tous. La tolérance couvre
+l'aller-retour degrés → radians → degrés, qui rate parfois le nœud d'1 ULP
+(comme DCZR). Exemple complet, vérifié sur le Fortran compilé :
+`declarer_dcxb_radians` dans `VALIDATION/tables_modele.py`.
+
+Un repliement qui n'est pas une valeur absolue (un angle ramené dans un
+secteur, φ modulo 90°) se déclare encore une fois par branche, chacune avec son
+`vers_entrees`.
+
 **Piège de l'axe singulier.** À alphaT = 0, phiA n'est pas défini : le code y
 calcule phiA = 0 quel que soit le nœud. La table doit donc y être
 indépendante de phiA. La table de l'exemple est générée ainsi, et le test le
@@ -228,7 +290,7 @@ entier). L'option de `01_lecture_tables.py` les lit :
 
 Le dossier de sortie suit le choix (`SORTIE/combinaisons_3_alpha5`), et l'en-tête
 du rapport liste les valeurs. Une spécification mal écrite sort en 1, jamais en
-2 (« non conforme »). Avec `--combinaisons 3` sur l'exemple : 880 551 appels jugés,
+2 (« non conforme »). Avec `--combinaisons 3` sur l'exemple : 874 719 appels jugés,
 CX rejouée pour 3⁶ × 2 = 1 458 combinaisons, conforme, environ une minute.
 
 Un niveau impair garde le défaut dans le produit, ce qui permet l'attribution.

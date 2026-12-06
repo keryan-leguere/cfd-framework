@@ -19,19 +19,19 @@ python 01_lecture_tables.py --sans-figures --sortie /tmp/L01
 
 ## Les tables
 
-Elles sont toutes déclarées dans `../tables_modele.py` : 10 tables, 11 déclarations.
+Elles sont toutes déclarées dans `../tables_modele.py` : 10 tables, une déclaration chacune.
 
 | Table | Ce qu'elle exerce |
 |---|---|
 | CX, CZ, CM (mach, alpha) ; CY, CL, CN (mach, beta) | Le cas direct : chaque axe est une entrée du modèle. Identité bit pour bit. |
 | DCXP (mach) | Lue propulsion allumée seulement : `fixes={"ipropu": 1}`. |
 | DCZR (mach, alpha_rad) | Tabulée en radians, appelée en degrés : `vers_entrees` convertit. La tolérance est déclarée (1 ULP d'angle sur environ 9 % des allers-retours). |
-| DCXB, DCXB_NEG (mach, abeta) | Tabulée en \|β\| : déclarée pour β > 0 et pour β < 0. Lue seulement au-dessus de Mach 0,8 : `conditions={"mach": "> 0.8"}`. |
+| DCXB (mach, beta) | Tabulée en \|β\| : `absolus=("beta",)`, chaque nœud joué en β > 0 et en β < 0 (colonne `miroir`). Lue seulement au-dessus de Mach 0,8 : `conditions={"mach": "> 0.8"}`. |
 | DCMG (mach, alphat, phia, dm, dn) | 5D, 6 × 5 × 5 × 7 × 5 nœuds, au format N/TX/T (`TableReference.depuis_ntx`). Ses axes polaires ne sont pas des entrées : (alphaT, phiA) → (α, β), avec une tolérance déclarée. |
 
-**Hors condition.** Les nœuds de DCXB à Mach 0,3, 0,6 et 0,8 (21 par
-déclaration) sont appelés mais pas jugés. Le rapport le dit : « DCXB : lue si
-mach > 0.8 — 21 nœuds hors condition, appelés mais non jugés ».
+**Hors condition.** Les nœuds de DCXB à Mach 0,3, 0,6 et 0,8 (21, 39 avec leurs
+miroirs en −β) sont appelés mais pas jugés. Le rapport le dit : « DCXB : lue si
+mach > 0.8 — 39 nœuds hors condition, appelés mais non jugés ».
 
 **Combinaisons.** Une lecture de table ne doit dépendre que des axes de la
 table. Avec `--combinaisons`, chaque nœud est rejoué pour le produit des

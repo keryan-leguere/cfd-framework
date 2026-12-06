@@ -3,8 +3,9 @@
 
     cd ../../PYTHON && bash construire.sh          # une fois
     cd ../VALIDATION/03_INTERPOLATION_TABLES
-    python 03_interpolation_tables.py               # les 11 déclarations, ¼ ½ ¾ de chaque maille + centres, polaires
+    python 03_interpolation_tables.py               # les 10 tables, ¼ ½ ¾ de chaque maille + centres, polaires
     python 03_interpolation_tables.py --jobs 4      # polaires tracées sur 4 processus
+    python 03_interpolation_tables.py --courbes-max 500  # relève la garde du nombre de courbes par table
     python 03_interpolation_tables.py --combinaisons  # + chaque point rejoué pour les COMBINAISONS de la classe
     python 03_interpolation_tables.py --combinaisons 3 # chaque entrée de BORNES en 3 valeurs (polaires : aux défauts)
     python 03_interpolation_tables.py --defaut      # CM relu en palier (simulé) : NON CONFORME
@@ -49,7 +50,7 @@ from tables_modele import (  # noqa: E402
     option_combinaisons,
 )
 
-from cfd_validation import valider_interpolation_tables  # noqa: E402
+from cfd_validation import COURBES_MAX, valider_interpolation_tables  # noqa: E402
 
 
 def cm_en_palier(modele: ModeleAero):  # type: ignore[no-untyped-def]
@@ -79,6 +80,9 @@ def main() -> int:
     p.add_argument("--defaut", action="store_true",
                    help="CM relu en palier (alpha au nœud le plus proche, simulé) : verdict NON CONFORME")
     p.add_argument("--jobs", type=int, default=1, help="processus pour tracer les polaires (-1 : tous)")
+    p.add_argument("--courbes-max", type=int, default=COURBES_MAX, metavar="N",
+                   help=f"garde : une table dont les polaires dépasseraient N courbes est refusée "
+                        f"(défaut {COURBES_MAX} ; restreindre plutôt par POLAIRES dans tables_modele.py)")
     p.add_argument("--sans-superposition", action="store_true",
                    help="ne pas tracer les figures superposées (fold « overlay » de batch_plot)")
     p.add_argument("--sans-cote-a-cote", action="store_true",
@@ -109,6 +113,7 @@ def main() -> int:
         polaires=POLAIRES,
         libelles=LIBELLES,
         superposer=not args.sans_superposition,
+        courbes_max=args.courbes_max,
         cote_a_cote=not args.sans_cote_a_cote,
         n_jobs=args.jobs,
         identifiant="VAL-TAB-03",

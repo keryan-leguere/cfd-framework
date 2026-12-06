@@ -8,6 +8,10 @@ Pour chaque table, chaque axe et chaque côté (une **face**) :
 2. la valeur **attendue** suit la consigne déclarée (``sature`` / ``extrapole``),
    calculée sur la table par :func:`cfd_validation.core.bornes.interpoler` ;
    une face ``inatteignable`` n'est pas appelée, et le rapport le dit ;
+   un axe en **valeur absolue** (``absolus``) est joué de chaque côté
+   (``beta = ±|beta|``) : la face ``beta+`` vaut pour ``beta > max`` comme pour
+   ``beta < −max`` ; côté min, une grille qui commence à 0 est inatteignable, une
+   qui commence plus haut a sa face entre 0 et le premier nœud ;
 3. un appel de l'évaluateur par table ; la sonde est comparée à l'attendu ;
 4. le comportement **observé** de chaque face est établi en comparant la sonde
    aux deux consignes possibles : « sature », « extrapole », « indiscernable »
@@ -54,6 +58,7 @@ from cfd_validation.engine.environnement import (
 from cfd_validation.engine.injection import (
     Combinable,
     appeler_combine,
+    deplier_absolus,
     verifier_combinaisons,
     verifier_defauts,
 )
@@ -319,15 +324,17 @@ class ResultatBornesTables:
 def _faces(table: TableReference, ecart: float, ecarts: Mapping[str, float], consigne_defaut: str) -> list[Face]:
     faces = []
     for axe, grille in table.axes.items():
-        declaree = table.bornes.get(axe)
+        declaree = table.consignes_axe(axe)
         for k, cote in enumerate(COTES):
-            consigne = declaree[k] if declaree else consigne_defaut
-            origine = ORIGINE_DECLAREE if declaree else ORIGINE_DEFAUT
+            consigne = declaree[k] or consigne_defaut
+            origine = ORIGINE_DECLAREE if declaree[k] else ORIGINE_DEFAUT
             borne = float(grille[0] if cote == "min" else grille[-1])
             try:
                 valeur = point_hors_bornes(grille, cote, ecarts.get(axe, ecart))
             except ValueError as erreur:
                 raise ErreurTable(f"table {table.nom}, axe {axe} : {erreur}") from None
+            if axe in table.absolus and cote == "min":
+                valeur = max(valeur, 0.0)  # |x| ne descend pas sous 0 : la face est entre 0 et le premier nœud
             faces.append(Face(axe, cote, consigne, origine, borne, valeur))
     return faces
 
@@ -382,9 +389,10 @@ def _verifier_table(
         pts.insert(0, "face", f.nom)
         pts.insert(0, "num_face", numero)
         blocs.append(pts)
-    une = pd.concat(blocs, ignore_index=True)
+    # Valeur absolue : chaque point joué de chaque côté ; l'oracle reste sur |x| (axes_df).
+    une, signes = deplier_absolus(table, pd.concat(blocs, ignore_index=True))
     axes_df = une[list(table.noms_axes)].reset_index(drop=True)
-    appel = appeler_combine(table, evaluer, defauts, axes_df, combinaisons)
+    appel = appeler_combine(table, evaluer, defauts, signes, combinaisons)
     entrees, code, pilotees = appel.entrees, appel.code, appel.pilotees
     n_comb = len(appel.combinaisons)
     # Les points d'une combinaison à l'autre sont les mêmes : la table aussi, donc l'oracle.

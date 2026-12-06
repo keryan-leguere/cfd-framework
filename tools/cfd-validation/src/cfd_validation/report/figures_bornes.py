@@ -59,14 +59,17 @@ def _panneau(cp: Any, ax: Any, b: BilanBornes) -> None:
 
     tout = b.resultats
     n_comb = len(b.combinaisons)
-    n = len(tout) // n_comb  # les points d'une combinaison ; les blocs se suivent, combinaison 0 d'abord
-    # L'attendu ne dépend pas de la combinaison (la table non plus) : celui du bloc 0.
-    r = tout.iloc[:n]
-    x = np.arange(n)
+    # Un rang par point de face ; combinaisons et miroirs (valeur absolue) d'un même point le partagent.
+    rang = tout.groupby(["face", "point"], sort=False).ngroup().to_numpy()
+    tout = tout.assign(_rang=rang)
+    # L'attendu ne dépend ni de la combinaison ni du côté joué (la table non plus) : la première occurrence.
+    r = tout.drop_duplicates(subset="_rang")
+    n = len(r)
+    x = r["_rang"].to_numpy()
     # Le code, pour toutes les combinaisons, au rang de son point : une croix par valeur distincte.
-    traces = tout.assign(_rang=np.arange(len(tout)) % n).drop_duplicates(subset=["_rang", "valeur_CODE"])
+    traces = tout.drop_duplicates(subset=["_rang", "valeur_CODE"])
     xc = traces["_rang"].to_numpy()
-    s_tab, s_code, epaisseur = _tailles(max(f.n_points // n_comb for f in b.faces))
+    s_tab, s_code, epaisseur = _tailles(int(r.groupby("face").size().max()))
     tramer = len(traces) > TRAME_AU_DELA
     attendu = r["valeur_ATTENDUE"].to_numpy(dtype=float)
     autre = np.where(r["consigne"].to_numpy() == SATURE, r["valeur_EXTRAPOLATION"].to_numpy(dtype=float),
@@ -91,8 +94,9 @@ def _panneau(cp: Any, ax: Any, b: BilanBornes) -> None:
         ax.scatter(xc[nf], np.full(int(nf.sum()), 0.02), s=10, marker="^", color="k", transform=trans,
                    clip_on=False, zorder=6)
     debut = 0
+    largeurs = r.groupby("face", sort=False).size()  # points distincts par face, sans combinaisons ni miroirs
     for k, f in enumerate(b.faces):
-        largeur = f.n_points // n_comb
+        largeur = int(largeurs.get(f.face.nom, 0))
         if k:
             ax.axvline(debut - 0.5, color="0.80", lw=0.5, zorder=0)
         couleur = "0.35" if f.conforme else VERMILLON

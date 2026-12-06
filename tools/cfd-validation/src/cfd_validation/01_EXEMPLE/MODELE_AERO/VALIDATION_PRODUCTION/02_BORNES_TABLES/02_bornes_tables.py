@@ -3,7 +3,7 @@
 
     cd ../../PYTHON && bash construire.sh     # une fois
     cd ../VALIDATION_PRODUCTION/02_BORNES_TABLES
-    python 02_bornes_tables.py                 # les 11 déclarations, à 10 % de l'étendue au-delà de chaque borne
+    python 02_bornes_tables.py                 # les 10 tables, à 10 % de l'étendue au-delà de chaque borne
     python 02_bornes_tables.py --ecart 0.25    # plus loin
     python 02_bornes_tables.py --combinaisons  # + chaque point rejoué pour les COMBINAISONS de la classe
     python 02_bornes_tables.py --combinaisons 3 dn=0  # chaque entrée de BORNES en 3 valeurs, sans dn

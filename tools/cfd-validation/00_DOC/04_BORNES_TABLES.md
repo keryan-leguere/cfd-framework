@@ -64,6 +64,13 @@ lecture Fortran. C'est la face de la table, déplacée vers l'extérieur :
 | 1D 7 | 2 | 1 | 2 |
 | 5D 6×5×5×7×5 | 10, dont 3 inatteignables | 750 à 1 050 | 6 400 |
 
+Un axe en **valeur absolue** (`absolus=("beta",)`, `03_LECTURE_TABLES.md` §4)
+est joué des deux côtés : la face `beta+` (|β| au-delà du dernier nœud) est
+appelée en β = +11° **et** en β = −11°, et doit extrapoler (ou saturer) de même
+des deux côtés. Côté min, une grille qui commence à 0 est inatteignable sans
+déclaration ; une qui commence plus haut a sa face entre 0 et le premier nœud
+(jamais sous 0).
+
 Une fraction de l'**étendue**, et non de la borne : « 10 % de la borne » n'a
 pas de sens pour α ∈ [−20°, 20°] (−22° ? −18° ?), ni pour une borne nulle.
 
@@ -78,8 +85,8 @@ d'une table ne doit dépendre d'aucune de ces entrées ; quand elle en dépend, 
 rapport la nomme (« Le comportement hors bornes dépend de dn »). Le CSV porte la
 colonne `combinaison`, le résumé les mêmes clés que la lecture (`combinaisons`,
 `combinaisons_ignorees`, `dependances`). Dans l'exemple, les valeurs viennent de
-`ModeleAero.COMBINAISONS` / `BORNES` (`--combinaisons [N] [VAR=N]`) : 30 791
-appels avec les combinaisons de la classe, 587 628 avec `--combinaisons 3`.
+`ModeleAero.COMBINAISONS` / `BORNES` (`--combinaisons [N] [VAR=N]`) : 40 139
+appels avec les combinaisons de la classe, 666 360 avec `--combinaisons 3`.
 
 ## 4. L'oracle et l'observé
 

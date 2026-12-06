@@ -63,9 +63,9 @@ RÉCAPITULATIF DE LA VALIDATION — 2026-12-01T10:12:44+00:00 (UTC)
 ==============================================================================
 Test                     Verdict       Détail                   Conformes
 ------------------------------------------------------------------------------
-01_LECTURE_TABLES        CONFORME      11/11 tables, 41398 appels    100 %
-02_BORNES_TABLES         CONFORME      11/11 tables, 40176 appels    100 %
-03_INTERPOLATION_TABLES  CONFORME      11/11 tables, 420627 appels   100 %
+01_LECTURE_TABLES        CONFORME      10/10 tables, 41250 appels    100 %
+02_BORNES_TABLES         CONFORME      10/10 tables, 40139 appels    100 %
+03_INTERPOLATION_TABLES  CONFORME      10/10 tables, 420183 appels   100 %
 04_FORMULES              CONFORME      26/26 contrôles, 2000 points    100 %
 05_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes     100 %
 06_DISPERSION            CONFORME      6/6 contrôles, 2000 points    100 %
@@ -108,7 +108,7 @@ vérifient est déclaré une fois, dans quatre fichiers :
 
 | Fichier | Ce qu'il déclare |
 |---|---|
-| `tables_modele.py` | Les tables (10 tables, 11 déclarations). Pour chacune : valeurs et grilles **lues dans le COMMON** du code, sonde, passage des colonnes aux entrées du modèle, consigne hors bornes par axe, conditions de lecture, tolérance et sa justification. S'y ajoutent les polaires à tracer et les libellés des figures. |
+| `tables_modele.py` | Les tables (10 tables, une déclaration chacune). Pour chacune : valeurs et grilles **lues dans le COMMON** du code, sonde, passage des colonnes aux entrées du modèle, consigne hors bornes par axe, conditions de lecture, tolérance et sa justification. S'y ajoutent les polaires à tracer et les libellés des figures. |
 | `formules_modele.py` | Les formules et les symétries que le code doit respecter (test 04). |
 | `dispersion_modele.py` | Les sondes, les points de vol et la taille du lot du test 06. Les lois n'y sont pas recopiées : elles viennent de `../PYTHON/lois_dispersion.yaml`. |
 | `05_INTEGRATION/REFERENCE/` | Les résultats de l'autre environnement, un CSV par campagne. |
@@ -127,9 +127,9 @@ Trois façons de déclarer une table méritent d'être connues. Elles sont
 détaillées dans `../DOC/01_SOURCES.md` §4.4 à 4.6.
 
 - **Lecture indirecte.** DCZR est tabulée en radians, alors que le code reçoit
-  des degrés. DCXB est tabulée en |β| ; elle est déclarée deux fois, pour β > 0
-  et pour β < 0. Dans les deux cas, `vers_entrees` refait le passage inverse de
-  celui du code.
+  des degrés : `vers_entrees` refait le passage inverse de celui du code. DCXB
+  est tabulée en |β| : `absolus=("beta",)` la fait jouer en β > 0 et en β < 0,
+  et ses polaires vont de −11° à 11°, la moitié négative marquée « Miroir ».
 - **Format N/TX/T.** La table 5D des gouvernes, DCMG, est stockée en trois
   tableaux :
   - `NTDCMG(5)`, le nombre de points de chaque paramètre ;

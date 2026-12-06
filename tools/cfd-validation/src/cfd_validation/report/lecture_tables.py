@@ -24,7 +24,7 @@ from rich.text import Text
 
 from cfd_validation.core.format import formater, pourcentage
 from cfd_validation.core.tolerance import ORIGINE_DEFAUT
-from cfd_validation.engine.injection import Combinable
+from cfd_validation.engine.injection import COLONNE_MIROIR, MIROIR_DIRECT, Combinable
 from cfd_validation.engine.lecture_tables import BilanTable, ResultatLectureTables
 from cfd_validation.report import theme
 from cfd_validation.report.console import _grille, _table, _titre, _valeur
@@ -36,6 +36,7 @@ __all__ = [
     "dependances_combinaisons",
     "ecrire_journal_rich",
     "ecrire_journal_tables",
+    "lignes_absolus",
     "lignes_ignorees",
     "rendre_lecture_tables",
 ]
@@ -50,7 +51,9 @@ def _v(x: Any) -> str:
 
 
 def _point(ligne: pd.Series, noms: Sequence[str]) -> str:
-    return "  ".join(f"{n}={_valeur(ligne[n])}" for n in noms)
+    texte = "  ".join(f"{n}={_valeur(ligne[n])}" for n in noms)
+    miroir = ligne.get(COLONNE_MIROIR, MIROIR_DIRECT)
+    return texte if miroir == MIROIR_DIRECT else f"{texte}  joué en {miroir}"
 
 
 def _en_tete(res: ResultatLectureTables) -> Panel:
@@ -113,6 +116,7 @@ def _specification(res: ResultatLectureTables, complet: bool) -> list[Renderable
     blocs: list[RenderableType] = [g, Text(""), t, Text(""), notes]
     blocs += lignes_ignorees(res.tables, res.combinaisons)
     blocs += lignes_conditions(res.tables, "nœud")
+    blocs += lignes_absolus(res.tables, "nœud")
     if complet:
         for b in res.tables:
             if b.table.description:
@@ -184,6 +188,31 @@ def lignes_conditions(tables: Sequence[Any], quoi: str = "point") -> list[Render
     lignes = [Text.assemble((f"{b.nom} : ", theme.DISCRET), f"lue si {b.table.decrire_conditions}",
                             (f" — {compte(b.n_hors_condition)}", theme.DISCRET))
               for b in tables if b.table.liste_conditions]
+    return [Text(""), *lignes] if lignes else []
+
+
+def lignes_absolus(tables: Sequence[Any], quoi: str = "point") -> list[RenderableType]:
+    """Les tables en valeur absolue : chaque côté joué, et les échecs côté par côté.
+
+    Des échecs d'un seul côté (``−beta``) disent que le code ne prend pas la
+    valeur absolue : il lit la table avec l'entrée signée.
+    """
+    lignes: list[RenderableType] = []
+    for b in tables:
+        if not b.table.absolus:
+            continue
+        par_miroir = b.echecs_par_miroir()
+        lignes.append(Text.assemble((f"{b.nom} : ", theme.DISCRET), f"tabulée en {b.table.decrire_absolus}",
+                                    (f" — chaque {quoi} joué de chaque côté ({', '.join(par_miroir)})", theme.DISCRET)))
+        if any(e for e, _ in par_miroir.values()):
+            detail = "  ".join(f"{m} : {e}/{n}" for m, (e, n) in par_miroir.items())
+            taux = {round(e / n, 12) for e, n in par_miroir.values() if n}
+            if len(taux) > 1:
+                lignes.append(Text.assemble(("  le résultat dépend du côté joué ", theme.ERREUR),
+                                            ("(échecs par côté)  ", theme.DISCRET), detail,
+                                            ("  — valeur absolue non prise ?", theme.ATTENTION)))
+            else:
+                lignes.append(Text.assemble(("  échecs par côté  ", theme.DISCRET), detail))
     return [Text(""), *lignes] if lignes else []
 
 

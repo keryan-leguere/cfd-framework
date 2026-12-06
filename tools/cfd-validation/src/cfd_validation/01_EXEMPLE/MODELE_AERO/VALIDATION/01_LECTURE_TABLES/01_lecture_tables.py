@@ -3,7 +3,7 @@
 
     cd ../../PYTHON && bash construire.sh     # une fois : le module instrumenté (sondes /PROBE/)
     cd ../VALIDATION/01_LECTURE_TABLES
-    python 01_lecture_tables.py                # les 11 déclarations, entrées libres aux défauts
+    python 01_lecture_tables.py                # les 10 tables, entrées libres aux défauts
     python 01_lecture_tables.py --combinaisons # + invariance : toutes les combinaisons des autres entrées
     python 01_lecture_tables.py --combinaisons 3            # chaque entrée bornée en 3 valeurs (BORNES)
     python 01_lecture_tables.py --combinaisons alpha=5 dm=0 # les défauts, alpha en 5, sans dm

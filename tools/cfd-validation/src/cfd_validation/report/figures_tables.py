@@ -102,7 +102,7 @@ def _panneau(cp: Any, ax: Any, b: BilanTable) -> None:
     traces = r.drop_duplicates(subset=["noeud", "valeur_CODE"])
     tramer = len(traces) > TRAME_AU_DELA
     s_tab, s_code, epaisseur = _tailles(n)
-    base = r[r["combinaison"] == 0]
+    base = r[r["combinaison"] == 0].drop_duplicates(subset="noeud")  # un nœud joué des deux côtés : une fois
     x = base["noeud"].to_numpy()
     ax.scatter(x, base["valeur_TAB"].to_numpy(dtype=float), s=s_tab, marker="o", color=BLEU, linewidths=0,
                label="Table", zorder=2, rasterized=tramer)

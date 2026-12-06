@@ -17,7 +17,7 @@ Consignes du modèle (SOURCES/aero_modele.f) :
 | phiA (5D)           | inatteignable (atan2 reste dans [−180, 180])          |
 | DM, DN (5D)         | sature                                                |
 | alpha_rad (DCZR)    | extrapole (comme alpha : c'est le même angle)         |
-| abeta (DCXB)        | inatteignable sous 0 (valeur absolue), extrapole au-delà |
+| beta (DCXB, en |beta|) | inatteignable sous 0 (valeur absolue), extrapole au-delà |
 
 Deux tables à lecture **indirecte**, les cas pratiques de construction
 (``DOC/01_SOURCES.md`` §4.4) :
@@ -31,11 +31,21 @@ Deux tables à lecture **indirecte**, les cas pratiques de construction
   déclarée et justifiée. Cas inverse (table en degrés, code en radians) :
   ``{"alpha_rad": np.radians(df["alpha"])}``.
 - **DCXB** est tabulée en ``|beta|`` : le code lit ``ABS(BETA)``. Une seule
-  déclaration ne verrait que la moitié du domaine ; on la déclare **deux fois**,
-  mêmes valeurs et même sonde, ``beta = +|beta|`` puis ``beta = −|beta|``
-  (``DCXB_NEG``) : c'est la seconde qui prouve que le code prend bien la valeur
-  absolue, y compris au-delà de la borne (|beta| > 10 par β < −10). Côté min,
-  ``|beta| < 0`` n'existe pas : ``inatteignable``.
+  déclaration, l'axe nommé comme l'entrée (``beta``) et ``absolus=("beta",)`` :
+  chaque point est joué en ``beta = +|beta|`` et ``beta = −|beta|`` (colonne
+  ``miroir`` des résultats), et c'est le côté ``−beta`` qui prouve que le code
+  prend bien la valeur absolue, y compris au-delà de la borne (β < −10). Côté
+  min, ``|beta| < 0`` n'existe pas : ``inatteignable``, sans avoir à le dire.
+  Plusieurs angles en valeur absolue (alpha, beta, dm) : ``absolus=("alpha",
+  "beta", "dm")``, toutes les combinaisons de signes sont jouées.
+- **DCXB, code en radians** (``declarer_dcxb_radians``, exemple hors de
+  ``declarer_tables``) : la même table en ``|beta|`` **degrés**, pour un code
+  qui recevrait beta en **radians**. Les deux mécanismes se composent : l'axe
+  porte son propre nom (``beta_deg``), c'est lui qui est déclaré absolu
+  (``absolus=("beta_deg",)``), et ``vers_entrees`` convertit la valeur **déjà
+  signée** : ``beta = radians(±beta_deg)``. Plusieurs angles : un axe ``*_deg``
+  par angle, tous dans ``absolus``, une seule fonction ``vers_entrees`` qui les
+  convertit tous.
 
 Une table lue **sous condition** : DCXB n'est lue que pour Mach > 0.8 (le
 ``IF (MACH .GT. MDCXB)`` d'AERCAL). Sa déclaration le dit,
@@ -79,9 +89,9 @@ __all__ = [
     "PYTHON",
     "ErreurModele",
     "ModeleAero",
-    "beta_negatif",
-    "beta_positif",
+    "beta_degres_vers_radians",
     "charger_modele",
+    "declarer_dcxb_radians",
     "declarer_tables",
     "lire_combinaisons",
     "metadonnees",
@@ -105,9 +115,8 @@ LIBELLES: dict[str, str | tuple[str, str]] = {
     "dm": (r"$\delta_m$", "°"), "dn": (r"$\delta_n$", "°"),
     "CX": "$C_X$", "CY": "$C_Y$", "CZ": "$C_Z$", "CL": "$C_l$", "CM": "$C_m$", "CN": "$C_n$",
     "DCXP": r"$\Delta C_{X,\mathrm{prop}}$", "DCMG": r"$\Delta C_{m,\mathrm{gouv}}$",
-    "alpha_rad": (r"$\alpha$", "rad"), "abeta": (r"$|\beta|$", "°"),
+    "alpha_rad": (r"$\alpha$", "rad"),
     "DCZR": r"$\Delta C_{Z,\mathrm{voil}}$", "DCXB": r"$\Delta C_{X,\beta}$",
-    "DCXB_NEG": r"$\Delta C_{X,\beta}\ (\beta < 0)$",
 }
 
 #: Polaires : toutes par défaut (2D : une courbe par nœud de l'autre axe, dans les deux sens).
@@ -148,20 +157,56 @@ def radians_vers_degres(df: pd.DataFrame) -> dict[str, np.ndarray]:
     return {"alpha": np.degrees(df["alpha_rad"].to_numpy())}
 
 
-def beta_positif(df: pd.DataFrame) -> dict[str, np.ndarray]:
-    """DCXB : |beta| → beta, côté positif."""
-    return {"beta": df["abeta"].to_numpy()}
+def beta_degres_vers_radians(df: pd.DataFrame) -> dict[str, np.ndarray]:
+    """Table en |beta| degrés, code en radians : ``beta = radians(beta_deg)``.
+
+    ``beta_deg`` arrive **signé** : le dépliage des axes absolus met le signe sur
+    la colonne de l'axe avant ``vers_entrees``, et ``radians(−x) = −radians(x)``
+    au bit près — les deux côtés reçoivent le même angle au signe près.
+    Plusieurs angles : ``{"alpha": np.radians(df["alpha_deg"]), "beta": …, "dm": …}``.
+    """
+    return {"beta": np.radians(df["beta_deg"].to_numpy())}
 
 
-def beta_negatif(df: pd.DataFrame) -> dict[str, np.ndarray]:
-    """DCXB_NEG : |beta| → beta, côté négatif (0.0 − x : pas de −0)."""
-    return {"beta": 0.0 - df["abeta"].to_numpy()}
+def declarer_dcxb_radians(modele: ModeleAero) -> TableReference:
+    """Exemple : DCXB si AERCAL recevait beta **en radians** — table en |beta|, en degrés.
+
+    Hors de ``declarer_tables`` : AERCAL reçoit des degrés. Pour l'essayer, appeler
+    le modèle à travers un code « en radians », qui convertit en degrés avant AERCAL
+    (``tests/test_modele_aero.py::test_dcxb_valeur_absolue_et_radians``) :
+
+        def evaluer(df):
+            return modele.calcul_aero_elementaire(df.assign(beta=np.degrees(df["beta"])))
+
+        valider_lecture_tables([declarer_dcxb_radians(modele)], evaluer, DEFAUTS)
+
+    Ce qui change par rapport à DCXB : l'axe s'appelle ``beta_deg`` (nommé ``beta``,
+    il serait injecté tel quel, des degrés dans une entrée en radians), c'est lui
+    qui est en valeur absolue, ``vers_entrees`` convertit, et la tolérance couvre
+    l'aller-retour degrés → radians → degrés.
+    """
+    lire = modele.lire
+    return TableReference(
+        "DCXB", lire("aertab.tdcxb"), {"mach": lire("aertab.tmach"), "beta_deg": lire("aertab.tabeta")},
+        sonde="valid_tab_dcxb",
+        absolus=("beta_deg",),  # joué en beta_deg = +|beta| et −|beta|, puis converti
+        vers_entrees=beta_degres_vers_radians,
+        conditions={"mach": "> 0.8"},
+        bornes={"mach": "sature", "beta_deg": "extrapole"},  # côté min : inatteignable, impliqué
+        rtol=1e-12, atol=1e-15,
+        justification=(
+            "beta_deg → radians (numpy) → degrés (dans le code) ne retombe pas toujours au bit près "
+            "sur le nœud : 1 ULP d'angle fois la pente de la table reste sous 1e-15 ; 1e-12 relatif "
+            "laisse un facteur 1000."
+        ),
+        description="incrément de CX en dérapage, tabulé en |beta| degrés, code en radians — joué en ±beta",
+    )
 
 
 def declarer_tables(
     modele: ModeleAero, *, cm_faussee: bool = False, consigne_cx_alpha: str | None = None
 ) -> list[TableReference]:
-    """Les 11 déclarations (10 tables, DCXB des deux côtés) du modèle.
+    """Les 10 tables du modèle.
 
     ``cm_faussee`` : une valeur de CM modifiée côté référence (test 1, ``--defaut``) ;
     ``consigne_cx_alpha`` : remplace la consigne d'alpha de CX (test 2, ``--defaut``).
@@ -204,13 +249,12 @@ def declarer_tables(
                            "1 ULP d'angle fois la pente reste sous 1e-15 ; 1e-12 relatif laisse un facteur 1000."
                        ),
                        description="incrément de CZ de la voilure, tabulé en alpha en radians"),
-        # Table en |beta| : déclarée des deux côtés, même table, même sonde. Lue au-dessus de
-        # Mach 0.8 seulement (IF (MACH .GT. MDCXB) dans AERCAL) : en dessous, rien à juger.
-        *(TableReference(nom, lire("aertab.tdcxb"), {"mach": lire("aertab.tmach"), "abeta": lire("aertab.tabeta")},
-                         sonde="valid_tab_dcxb", vers_entrees=vers_beta, conditions={"mach": "> 0.8"},
-                         bornes={"mach": "sature", "abeta": ("inatteignable", "extrapole")},
-                         description=f"incrément de CX en dérapage, tabulé en |beta| — lu par beta {signe} 0")
-          for nom, vers_beta, signe in (("DCXB", beta_positif, ">"), ("DCXB_NEG", beta_negatif, "<"))),
+        # Table en |beta| (ABS(BETA) dans AERCAL) : une déclaration, jouée en +beta et en −beta.
+        # Lue au-dessus de Mach 0.8 seulement (IF (MACH .GT. MDCXB)) : en dessous, rien à juger.
+        TableReference("DCXB", lire("aertab.tdcxb"), {"mach": lire("aertab.tmach"), "beta": lire("aertab.tabeta")},
+                       sonde="valid_tab_dcxb", absolus=("beta",), conditions={"mach": "> 0.8"},
+                       bornes={"mach": "sature", "beta": "extrapole"},  # côté min : |beta| < 0, inatteignable
+                       description="incrément de CX en dérapage, tabulé en |beta| — joué en ±beta"),
         # 5D au format N/TX/T (NTDCMG, TXDCMG, TDCMG), en angles polaires : alphat et phia
         # ne sont pas des entrées du modèle.
         TableReference.depuis_ntx(

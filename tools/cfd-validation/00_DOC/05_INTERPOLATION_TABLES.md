@@ -95,6 +95,19 @@ finement (`core/mailles.abscisses_polaire`) : les nœuds, 7 points par maille,
 et 8 points de chaque côté jusqu'à `ecart × étendue` au-delà des bornes (10 %,
 comme le test des bornes ; rien d'un côté `inatteignable`).
 
+**Abscisse en valeur absolue** (`absolus=("beta",)`) : la polaire parcourt
+l'entrée **signée**, de `−(max + ecart × étendue)` à `max + ecart × étendue`, le
+code appelé des deux côtés. La figure reflète la symétrie : la moitié négative
+est teintée en bleu pâle et marquée « Miroir : lue en |β| », l'axe de symétrie
+est tracé en tiret-point à 0, les nœuds de la table y sont reportés en **points
+creux** (« Table (image miroir) »), et les zones hors bornes grisées des deux
+côtés (au centre aussi, ]−b₀, b₀[, quand la grille en |x| ne commence pas à 0).
+La courbe du code doit être le reflet exact de sa moitié positive : un `ABS`
+oublié se voit d'un coup d'œil, la courbe négative passant à côté des points
+creux. Un axe absolu pris comme **condition** prend ses nœuds positifs ;
+`Polaires(noeuds={"beta": [-5, 5]})` y ajoute des opposés de nœuds, pour voir
+les deux courbes confondues.
+
 Une table lue **sous condition** (`conditions={"mach": "> 0.8"}`) : les points
 de maille hors condition ne sont pas jugés (comptés au rapport). Sur les
 polaires, quand l'abscisse est l'entrée conditionnée, la partie hors condition
@@ -152,7 +165,11 @@ justes si la mise en page redimensionne les axes.
 **Quelles polaires.** Par défaut, toutes : chaque axe en abscisse, chaque
 combinaison de nœuds des autres axes. C'est raisonnable en 2D (7 × 7 : 14
 courbes, 16 figures) et déraisonnable en 5D (6×5×5×7×5 : 4 775 courbes). Au-delà de
-`courbes_max` (200) la table est refusée, avec la façon de la restreindre :
+`courbes_max` (200, toutes abscisses confondues) la table est refusée, avec la façon de
+la restreindre. C'est une **garde**, pas une limite du tracé : elle se relève par
+`valider_interpolation_tables(..., courbes_max=500)` ou
+`tracer_polaires_tables(..., courbes_max=500)` (`--courbes-max 500` dans le script de
+l'exemple) — au prix d'autant de figures. Restreindre vaut en général mieux :
 
 ```python
 Polaires(

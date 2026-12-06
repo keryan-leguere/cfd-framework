@@ -36,6 +36,7 @@ from cfd_validation.report.lecture_tables import (
     ajouter_combinaisons,
     dependances_combinaisons,
     ecrire_journal_rich,
+    lignes_absolus,
     lignes_conditions,
     lignes_ignorees,
 )
@@ -97,7 +98,7 @@ def _specification(res: ResultatInterpolationTables, complet: bool) -> list[Rend
         notes.add_row(f"({numero})", texte)
     blocs: list[RenderableType] = [g, Text(""), tol_table, Text(""), notes,
                                    *lignes_ignorees(res.tables, res.combinaisons),
-                                   *lignes_conditions(res.tables)]
+                                   *lignes_conditions(res.tables), *lignes_absolus(res.tables)]
     if complet:
         for b in res.tables:
             if b.table.description:

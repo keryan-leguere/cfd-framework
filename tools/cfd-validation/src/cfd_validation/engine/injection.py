@@ -11,6 +11,13 @@ ligne de ``axes_df``, une colonne par axe de la table), dans cet ordre :
 3. les colonnes de la table : directement quand une colonne porte le nom d'une
    entrée, sinon par ``vers_entrees`` (la relation inverse de celle du code).
 
+Les axes en **valeur absolue** (``TableReference.absolus``) se **déplient**
+avant l'injection (``deplier_absolus``) : chaque point est répété pour chaque
+combinaison de signes de ces axes (``+``, ``−beta``, ``−alpha −beta``…, colonne
+``miroir``), la colonne de l'axe prenant la valeur signée ; l'oracle, lui, reste
+calculé sur ``|x|``, la coordonnée de la table. Un nœud nul n'a pas de miroir
+(``−0`` est le même point).
+
 Les **conditions** de lecture de la table (``mach > 0.8``) se jugent sur ce
 point injecté : ``dans_condition`` dit, point par point, si le code doit lire
 la table. Les engines retirent les autres de ce qu'ils jugent et les comptent.
@@ -30,17 +37,62 @@ from cfd_validation.core.conditions import masque_conditions
 from cfd_validation.data.tables import ErreurTable, TableReference
 
 __all__ = [
+    "COLONNE_MIROIR",
+    "MIROIR_DIRECT",
     "Appel",
     "AppelCombine",
     "Combinable",
     "appeler",
     "appeler_combine",
     "dans_condition",
+    "deplier_absolus",
+    "nom_miroir",
     "piloter",
     "produit_combinaisons",
     "verifier_combinaisons",
     "verifier_defauts",
 ]
+
+
+#: Colonne qui dit, pour une table en valeur absolue, de quel côté le point a été joué.
+COLONNE_MIROIR = "miroir"
+#: Le point tel que la table le décrit, tous les axes en valeur absolue du côté positif.
+MIROIR_DIRECT = "+"
+
+
+def nom_miroir(negatifs: Sequence[str]) -> str:
+    """``+`` ; ``−beta`` ; ``−alpha −beta``."""
+    return " ".join(f"\u2212{a}" for a in negatifs) if negatifs else MIROIR_DIRECT
+
+
+def deplier_absolus(table: TableReference, cles: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """``(cles dépliées, axes signés)`` : chaque ligne répétée pour chaque combinaison de signes.
+
+    ``cles`` porte au moins une colonne par axe de la table, en coordonnées de la
+    table (``|beta|``). Rend ``cles`` répétée bloc par bloc — miroir ``+`` d'abord,
+    puis chaque combinaison de signes, sans les lignes dont un axe à nier vaut 0 —
+    avec la colonne ``miroir`` en plus, et les colonnes des axes **signées**, à
+    injecter. Sans axe en valeur absolue : ``cles`` inchangée, sans colonne ``miroir``.
+    """
+    axes = list(table.noms_axes)
+    if not table.absolus:
+        return cles.reset_index(drop=True), cles[axes].reset_index(drop=True)
+    blocs, signes = [], []
+    # Ordre : +, −premier axe, −deuxième, −premier −deuxième… (le premier axe varie le plus vite).
+    for renverses in itertools.product((False, True), repeat=len(table.absolus)):
+        negatifs = renverses[::-1]
+        nies = [a for a, n in zip(table.absolus, negatifs) if n]
+        garde = np.ones(len(cles), dtype=bool)
+        for a in nies:
+            garde &= cles[a].to_numpy(dtype=np.float64) != 0.0
+        bloc = cles.loc[garde].copy()
+        bloc[COLONNE_MIROIR] = nom_miroir(nies)
+        signe = bloc[axes].copy()
+        for a in nies:
+            signe[a] = 0.0 - signe[a].to_numpy(dtype=np.float64)  # 0.0 − x : jamais de −0
+        blocs.append(bloc)
+        signes.append(signe)
+    return pd.concat(blocs, ignore_index=True), pd.concat(signes, ignore_index=True)
 
 
 def _colonne(valeurs: Any, n: int, quoi: str) -> np.ndarray:
@@ -296,9 +348,23 @@ class Combinable:
                 liees[k] = par_valeur
         return liees
 
+    def echecs_par_miroir(self) -> dict[str, tuple[int, int]]:
+        """``{miroir: (échecs, appels)}`` d'une table en valeur absolue ; ``{}`` sinon.
+
+        Des échecs du seul côté ``−beta`` : le code ne prend pas la valeur
+        absolue de beta (il lit la table en ``beta`` signé).
+        """
+        r = self.resultats
+        if COLONNE_MIROIR not in r.columns or not len(r):
+            return {}
+        echec = ~r["conforme"].to_numpy(dtype=bool)
+        miroirs = r[COLONNE_MIROIR].to_numpy()
+        return {str(m): (int(echec[miroirs == m].sum()), int((miroirs == m).sum())) for m in pd.unique(miroirs)}
+
     def resume_combinaisons(self) -> dict[str, Any]:
-        """Les clés communes des ``resume()`` : nombre, ignorées, dépendances."""
+        """Les clés communes des ``resume()`` : nombre, ignorées, dépendances, miroirs."""
         return {
+            "miroirs": {m: {"echecs": e, "appels": n} for m, (e, n) in self.echecs_par_miroir().items()},
             "combinaisons": len(self.combinaisons),
             "combinaisons_ignorees": list(getattr(self, "combinaisons_ignorees", ())),
             "dependances": {k: {str(v): {"echecs": e, "appels": n} for v, (e, n) in d.items()}

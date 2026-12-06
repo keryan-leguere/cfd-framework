@@ -7,7 +7,7 @@ Python (`../PYTHON`), un répertoire par test.
 VALIDATION/
 ├── RUN_VALIDATION.sh      lance tous les tests, puis le récapitulatif
 ├── recapituler.py         SORTIE/RECAP.txt : un test par ligne, conforme ou non, en %
-├── tables_modele.py       les 10 tables du modèle (11 déclarations), polaires et libellés, déclarés une fois
+├── tables_modele.py       les 10 tables du modèle, polaires et libellés, déclarés une fois
 ├── formules_modele.py     les formules du modèle (dispersion, reconstruction, transport) et ses symétries
 ├── dispersion_modele.py   les dispersions à valider : lois reprises de la classe, sondes, points de vol
 ├── controle_dispersion.py les six contrôles du test 06 (cfd-dispersion)
@@ -53,9 +53,9 @@ RÉCAPITULATIF DE LA VALIDATION — 2026-11-21T23:42:01+00:00 (UTC)
 ==============================================================================
 Test                     Verdict       Détail                   Conformes
 ------------------------------------------------------------------------------
-01_LECTURE_TABLES        CONFORME      11/11 tables, 41398 appels    100 %
-02_BORNES_TABLES         CONFORME      11/11 tables, 40176 appels    100 %
-03_INTERPOLATION_TABLES  CONFORME      11/11 tables, 420627 appels   100 %
+01_LECTURE_TABLES        CONFORME      10/10 tables, 41250 appels    100 %
+02_BORNES_TABLES         CONFORME      10/10 tables, 40139 appels    100 %
+03_INTERPOLATION_TABLES  CONFORME      10/10 tables, 420183 appels   100 %
 04_FORMULES              CONFORME      26/26 contrôles, 2000 points    100 %
 05_INTEGRATION           CONFORME      7/7 sorties, 1016 lignes     100 %
 06_DISPERSION            CONFORME      6/6 contrôles, 2000 points    100 %
@@ -83,7 +83,7 @@ dans la classe du modèle, `PYTHON/modele_aero.py`, nulle part ailleurs :
 ou `ModeleAero.BORNES` discrétisées — `--combinaisons 3` met chaque entrée
 bornée en 3 valeurs, bornes comprises ; `--combinaisons alpha=5 dm=0` ne change
 qu'alpha et retire dm. Coût de `--combinaisons 3` sur l'exemple : test 01,
-880 551 appels jugés ; test 02, 667 818 ; environ une minute chacun.
+874 719 appels jugés ; test 02, 666 360 ; environ une minute chacun.
 
 **Les tables** (valeurs et grilles lues dans le COMMON, sondes, passage aux
 entrées, consignes hors bornes, polaires à tracer, libellés des axes) sont déclarées une seule fois, dans

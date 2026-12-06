@@ -247,36 +247,45 @@ TableReference("DCZR", lire("aertab.tdczr"),
 
 **`TDCXB` — incrément de CX en dérapage, tabulé en |β|.** La traînée de
 dérapage est paire en β : on ne tabule que |β| ≥ 0, et le code lit
-`ABS(BETA)`. Une seule déclaration (`beta = |β|`) ne verrait que la moitié du
-domaine : un code qui oublierait la valeur absolue la passerait sans un écart.
-On la déclare donc **deux fois**, même table, même sonde :
+`ABS(BETA)`. La table se déclare **une fois**, l'axe nommé comme l'entrée
+(`beta`) et déclaré en valeur absolue :
 
 ```python
-def beta_positif(df):  return {"beta": df["abeta"].to_numpy()}
-def beta_negatif(df):  return {"beta": 0.0 - df["abeta"].to_numpy()}   # pas de −0
-
-for nom, vers_beta in (("DCXB", beta_positif), ("DCXB_NEG", beta_negatif)):
-    TableReference(nom, lire("aertab.tdcxb"),
-                   {"mach": lire("aertab.tmach"), "abeta": lire("aertab.tabeta")},
-                   sonde="valid_tab_dcxb", vers_entrees=vers_beta,
-                   bornes={"mach": "sature", "abeta": ("inatteignable", "extrapole")})
+TableReference("DCXB", lire("aertab.tdcxb"),
+               {"mach": lire("aertab.tmach"), "beta": lire("aertab.tabeta")},
+               sonde="valid_tab_dcxb", absolus=("beta",),
+               bornes={"mach": "sature", "beta": "extrapole"})
 ```
 
-- Aucune tolérance : `ABS` est exact, le bit près reste dû.
-- **Bornes.** Sous |β| = 0, rien : côté min `inatteignable` (déclaré, non testé,
-  dit dans le rapport). Au-delà de 10°, `extrapole` — et c'est `DCXB_NEG` qui
-  vérifie qu'à β = −11° le code extrapole aussi, et pas seulement à +11°.
+Chaque point est alors joué **des deux côtés**, `beta = +|β|` et `beta = −|β|`
+(`0.0 − x` : pas de −0 ; un nœud nul n'a pas de miroir), et les résultats
+portent une colonne `miroir` (`+`, `−beta`) ; l'oracle reste la table en |β|.
+Plusieurs angles en valeur absolue — une table en (|α|, |β|, |δm|) —
+s'écrivent `absolus=("alpha", "beta", "dm")` : toutes les combinaisons de signes
+sont jouées (`+`, `−alpha`, `−beta`, `−alpha −beta`, …).
 
-Le principe vaut pour toute symétrie : une table construite sur une variable
-repliée (|β|, |φ|, un angle ramené dans un secteur) se déclare une fois par
-**branche** du repliement, chacune avec son `vers_entrees`.
+- Aucune tolérance : `ABS` est exact, le bit près reste dû.
+- **Bornes.** Sous |β| = 0, rien : la grille commence à 0, le côté min est
+  `inatteignable` sans qu'on ait à le déclarer (non testé, dit dans le rapport).
+  Au-delà de 10°, `extrapole`, vérifié à β = +11° **et** à β = −11°. Une grille
+  en |x| qui commence plus haut (|β| ≥ 2) garde une face min, entre 0 et le
+  premier nœud, jouée elle aussi des deux côtés.
+- **Polaires.** Le long de β, la polaire va de −11° à +11° : la moitié négative
+  est teintée « Miroir : lue en |β| », les nœuds y sont reportés en points
+  creux, l'axe de symétrie tracé en 0. Un code qui oublie `ABS` y montre une
+  courbe qui n'est pas le reflet de l'autre moitié.
+
+Le principe vaut pour toute table construite sur une variable repliée par
+une valeur absolue. Un repliement d'une autre forme (un angle ramené dans un
+secteur) se déclare encore une fois par **branche**, chacune avec son
+`vers_entrees`.
 
 **Preuve.** `tests/test_modele_aero.py::test_lecture_indirecte_faute_detectee`
 compile deux variantes fautives du Fortran. Avec `BETA` lu au lieu de
-`ABS(BETA)`, `DCXB` reste conforme et **seule** `DCXB_NEG` échoue (24 de ses 28 nœuds
-jugés, tous sauf |β| = 0). Avec l'angle lu en degrés dans la table en radians, seule `DCZR`
-échoue. Les tests 2 et 3 et le test d'intégration échouent aussi, chacun sur sa
-table.
+`ABS(BETA)`, `DCXB` échoue **du seul côté `−beta`** — le rapport le dit, « le
+résultat dépend du côté joué », échecs par côté à l'appui. Avec l'angle lu en
+degrés dans la table en radians, seule `DCZR` échoue. Les tests 2 et 3 et le
+test d'intégration échouent aussi, chacun sur sa table.
 
 ### 4.5 Une table au format N/TX/T : les gouvernes
 

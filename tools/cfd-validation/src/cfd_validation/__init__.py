@@ -60,7 +60,7 @@ from cfd_validation.bornes_tables import valider_bornes_tables
 from cfd_validation.data.tables import ErreurTable, TableReference
 from cfd_validation.engine.bornes_tables import BilanBornes, ResultatBornesTables, verifier_bornes
 from cfd_validation.engine.lecture_tables import BilanTable, ResultatLectureTables, relire_tables
-from cfd_validation.data.polaires import Polaires
+from cfd_validation.data.polaires import COURBES_MAX, Polaires
 from cfd_validation.data.lecture import ErreurLecture, lire_table
 from cfd_validation.engine.interpolation_tables import (
     BilanInterpolation,
@@ -78,6 +78,7 @@ from cfd_validation.polaires import tracer_polaires_tables
 
 __all__ = [
     "__version__",
+    "COURBES_MAX",
     "BilanBornes",
     "BilanControle",
     "BilanInterpolation",

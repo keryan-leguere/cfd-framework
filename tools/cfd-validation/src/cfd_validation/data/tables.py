@@ -14,6 +14,10 @@ Une table, c'est :
 - les **conditions** de lecture (``mach > 0.8`` pour une table que le code ne
   lit qu'en transsonique) : un point qui n'y satisfait pas n'est pas appelé,
   il est compté « hors condition » et n'est pas jugé ;
+- les axes tabulés en **valeur absolue** (``absolus``) : le code lit ``|beta|``,
+  la table n'a que des nœuds positifs ; chaque point est alors joué des deux
+  côtés, ``beta = +|beta|`` et ``beta = −|beta|`` (toutes les combinaisons de
+  signes pour plusieurs axes : alpha, beta, dm…) — une seule déclaration ;
 - la tolérance et sa justification — par défaut l'identité bit pour bit, ce que
   doit rendre une interpolation dont les poids valent 0 ou 1 sur un nœud.
 
@@ -32,7 +36,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from cfd_validation.core.bornes import CONSIGNES
+from cfd_validation.core.bornes import CONSIGNES, INATTEIGNABLE
 from cfd_validation.core.conditions import Condition, analyser_conditions, decrire_conditions
 from cfd_validation.core.noeuds import (
     coordonnees_noeuds,
@@ -85,6 +89,15 @@ class TableReference:
         comparaisons combinées par ET (``{"mach": ["> 0.8", "<= 1.5"]}``), sur
         des entrées du modèle. Un point injecté qui n'y satisfait pas n'est pas
         appelé : il est compté « hors condition », jamais jugé.
+    absolus
+        Axes tabulés en **valeur absolue** : le code lit ``ABS(BETA)``, la grille
+        ne porte que des valeurs ≥ 0. Nommer l'axe comme l'entrée (``beta``) :
+        chaque point est joué pour ``+|beta|`` et ``−|beta|`` (et, pour
+        plusieurs axes, pour chaque combinaison de signes), le signe appliqué à
+        la colonne de l'axe **avant** l'injection (``vers_entrees`` reçoit donc
+        la valeur signée). Un nœud nul n'a pas de miroir. Côté min, une grille
+        qui commence à 0 est ``inatteignable`` (``|beta| < 0`` n'existe pas),
+        sans avoir à le déclarer.
     rtol, atol, justification
         Tolérance ; par défaut identité bit pour bit (``JUSTIFICATION_NOEUD``).
     description
@@ -108,6 +121,7 @@ class TableReference:
     description: str = ""
     bornes: Mapping[str, Any] = field(default_factory=dict)
     conditions: Mapping[str, Any] = field(default_factory=dict)
+    absolus: Sequence[str] = ()
 
     def __post_init__(self) -> None:
         if not self.nom or not str(self.nom).strip():
@@ -129,6 +143,7 @@ class TableReference:
         object.__setattr__(self, "valeurs", valeurs)
         object.__setattr__(self, "axes", grilles)
         object.__setattr__(self, "fixes", dict(self.fixes))
+        object.__setattr__(self, "absolus", self._lire_absolus(grilles))
         object.__setattr__(self, "bornes", self._lire_bornes(grilles))
         try:
             analyser_conditions(self.conditions, quoi=f"table {self.nom}, condition")
@@ -139,6 +154,23 @@ class TableReference:
             self.tolerance  # noqa: B018 — valide rtol/atol dès la déclaration
         except (TypeError, ValueError) as erreur:
             raise ErreurTable(f"table {self.nom} : {erreur}") from None
+
+    def _lire_absolus(self, grilles: Mapping[str, Any]) -> tuple[str, ...]:
+        """Les axes en valeur absolue, dans l'ordre des axes ; grille ≥ 0 exigée."""
+        demandes = (self.absolus,) if isinstance(self.absolus, str) else tuple(self.absolus)
+        noms = [str(a) for a in demandes]
+        inconnus = [a for a in noms if a not in grilles]
+        if inconnus:
+            raise ErreurTable(f"table {self.nom}, absolus : {', '.join(inconnus)} n'est pas un axe ({', '.join(grilles)})")
+        if len(set(noms)) != len(noms):
+            raise ErreurTable(f"table {self.nom}, absolus : axe en double ({', '.join(noms)})")
+        for a in noms:
+            if grilles[a][0] < 0:
+                raise ErreurTable(
+                    f"table {self.nom} : {a} déclaré en valeur absolue, mais sa grille commence à "
+                    f"{grilles[a][0]:g} — une table en |{a}| n'a que des nœuds ≥ 0"
+                )
+        return tuple(a for a in grilles if a in noms)
 
     def _lire_bornes(self, grilles: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
         """``{axe: (consigne min, consigne max)}`` ; refuse un axe ou une consigne inconnus."""
@@ -152,8 +184,29 @@ class TableReference:
                     f"table {self.nom}, bornes de {axe} : {consigne!r} — attendu une consigne "
                     f"ou un couple (min, max) parmi {', '.join(CONSIGNES)}"
                 )
+            if axe in self.absolus and grilles[axe][0] == 0 and paire[0] != INATTEIGNABLE:
+                if isinstance(consigne, str):  # « extrapole » pour les deux côtés : le côté min n'existe pas
+                    paire = (INATTEIGNABLE, consigne)
+                else:
+                    raise ErreurTable(
+                        f"table {self.nom}, bornes de {axe} : côté min {paire[0]!r}, mais {axe} est en valeur "
+                        f"absolue et sa grille commence à 0 — |{axe}| < 0 n'existe pas (inatteignable)"
+                    )
             propres[axe] = (str(paire[0]), str(paire[1]))
         return propres
+
+    def consignes_axe(self, axe: str) -> tuple[str | None, str | None]:
+        """``(consigne min, consigne max)`` déclarées, ou impliquées par ``absolus`` ; ``None`` : non déclarée.
+
+        Un axe en valeur absolue dont la grille commence à 0 est inatteignable
+        côté min même sans déclaration.
+        """
+        if axe in self.bornes:
+            c_min, c_max = self.bornes[axe]
+            return (str(c_min), str(c_max))
+        if axe in self.absolus and self.axes[axe][0] == 0:
+            return (INATTEIGNABLE, None)
+        return (None, None)
 
     @classmethod
     def depuis_ntx(
@@ -205,6 +258,11 @@ class TableReference:
     def decrire_conditions(self) -> str:
         """``mach > 0.8`` ; chaîne vide sans condition."""
         return decrire_conditions(self.liste_conditions)
+
+    @property
+    def decrire_absolus(self) -> str:
+        """``|beta|, |dm|`` ; chaîne vide sans axe en valeur absolue."""
+        return ", ".join(f"|{a}|" for a in self.absolus)
 
     @property
     def grilles(self) -> tuple[NDArray[np.float64], ...]:
