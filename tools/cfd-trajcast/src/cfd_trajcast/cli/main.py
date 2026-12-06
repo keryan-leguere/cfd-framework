@@ -16,6 +16,8 @@
     cfd-trajcast exporter CONFIG.yaml        la trajectoire lue (RocketPy compris) en CSV
     cfd-trajcast diagnostic                  ffmpeg, extras, fenêtres de rendu possibles
     cfd-trajcast exemple [DEST]              recopier l'exemple (Aim9 + vol de référence)
+    cfd-trajcast lot LOT.yaml                lire un lot de trajectoires (conditions de vol, CSV)
+    cfd-trajcast lot --proposer 'DIR/*.csv'  deviner la section lot: d'après l'en-tête
 
 Codes de retour : ``0`` conforme (alertes permises), ``1`` erreur d'entrée
 (fichier illisible, déclaration invalide), ``2`` contrôle en erreur.
@@ -107,6 +109,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="contrôler aussi l'axe du nez contre la vitesse pendant la montée "
         "(seulement si la trajectoire en a une)",
     )
+    lot = sous.add_parser("lot", help="lire un lot de trajectoires (conditions de vol, un ou plusieurs CSV)")
+    lot.add_argument("entree", help="YAML avec une section lot: ; avec --proposer, CSV ou motif glob")
+    lot.add_argument("--proposer", action="store_true",
+                     help="deviner la section lot: d'après l'en-tête du premier CSV et l'imprimer")
+    lot.add_argument("--csv", type=Path, metavar="FICHIER",
+                     help="écrire le lot lu à plat (une ligne par instant, grandeurs calculées comprises)")
     rendre = sous.add_parser("rendre", help="rendre la vidéo")
     rendre.add_argument("config", type=Path, help="fichier YAML")
     rendre.add_argument("--sortie", type=Path, help="fichier MP4 (défaut : à côté du YAML)")
@@ -204,6 +212,31 @@ def _check(config: Path, coherence: bool, sans_cache: bool, out: Console, err: C
     constats += [Constat(ALERTE, "configuration", r) for r in cfg.remarques]
     out.print(rapport_check(cfg, traj, maquette, constats))
     return EXIT_CONTROLE if a_des_erreurs(constats) else EXIT_OK
+
+
+def _lot(args: argparse.Namespace, out: Console, err: Console) -> int:
+    import glob
+
+    from cfd_trajcast.data.constats import a_des_erreurs
+    from cfd_trajcast.data.lot import ErreurLot, Lot, proposer_declaration
+    from cfd_trajcast.report.lot import rapport_lot, rapport_proposition
+
+    try:
+        if args.proposer:
+            fichiers = [Path(f) for f in sorted(glob.glob(args.entree))]
+            proposition, remarques = proposer_declaration(fichiers)
+            out.print(rapport_proposition(proposition, remarques))
+            return EXIT_OK
+        lot = Lot.depuis_yaml(args.entree)
+    except ErreurLot as exc:
+        err.print(panneau_erreur(str(exc), indice=f"entrée : {args.entree}"))
+        return EXIT_ERREUR_ENTREE
+    out.print(rapport_lot(lot, Path(args.entree)))
+    if args.csv is not None:
+        args.csv.parent.mkdir(parents=True, exist_ok=True)
+        lot.vers_dataframe().to_csv(args.csv, index=False)
+        out.print(f"Lot écrit : [{theme.ACCENT}]{args.csv}[/]")
+    return EXIT_CONTROLE if a_des_erreurs(lot.constats) else EXIT_OK
 
 
 def _film(config: Path, err: Console, sans_cache: bool = False) -> tuple[Film | None, int]:
@@ -413,6 +446,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     err = Console(stderr=True, highlight=False)
     if args.commande == "check":
         return _check(args.config, args.coherence, args.sans_cache, out, err)
+    if args.commande == "lot":
+        return _lot(args, out, err)
     if args.commande == "rendre":
         return _rendre(args, out, err)
     if args.commande == "image":

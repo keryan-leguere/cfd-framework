@@ -21,6 +21,8 @@ Blender optionnel (bpy : EEVEE ou Cycles), CI.
 
 ```bash
 cd tools/cfd-trajcast
+pip install -e .                # noyau : lecture et analyse de lots de trajectoires (sans rendu)
+pip install -e ".[rendu]"       # [rendu] : vidéo, images, CAO (pyvista, vtk, trimesh, ffmpeg)
 pip install -e ".[step]"        # [step] : lecture des STEP (cascadio / OpenCASCADE)
 pip install -e ".[rocketpy]"    # [rocketpy] : simulations RocketPy (Python ≥ 3.10)
 pip install -e ".[blender]"     # [blender] : moteur Blender (bpy 5.x : Python 3.13)

@@ -34,8 +34,10 @@ def _versions_ok() -> dict[str, str | None]:
 
 def test_minimums_identiques_a_pyproject() -> None:
     texte = (RACINE / "pyproject.toml").read_text(encoding="utf-8")
-    bloc = texte.split("dependencies = [", 1)[1].split("]", 1)[0]
-    declares = dict(re.findall(r'"([A-Za-z0-9_-]+)>=([0-9.]+)"', bloc))
+    # Noyau (dependencies) et extra [rendu] : VTK, pyvista… sont dans le second.
+    blocs = [texte.split(f"{cle} = [", 1)[1].split("]", 1)[0]
+             for cle in ("dependencies", "\nrendu")]
+    declares = dict(re.findall(r'"([A-Za-z0-9_-]+)>=([0-9.]+)"', "".join(blocs)))
     for dist, minimum in diag.VERSIONS_MINIMALES.items():
         assert declares.get(dist) == minimum, dist
 

@@ -1,0 +1,18 @@
+# Lot de 24 tirs dispersés (conditions de vol seulement : ni position ni attitude).
+# Lecture et analyse : cfd-trajcast lot LOT.yaml ; cfd-trajcast analyser LOT.yaml
+lot:
+  fichiers: LOT/tir_*.csv
+  colonnes:
+    t: time
+    mach: Mach
+    altitude: Altitude
+    alpha: alpha
+    beta: beta
+    DL: dl
+    DM: dm
+    DN: dn
+  unites: {t: s, altitude: m, angle: deg}
+  autres:
+    PARA1: info
+    PARA2: info
+    PARA3: info

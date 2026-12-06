@@ -33,8 +33,6 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-import imageio_ffmpeg
-
 from cfd_trajcast.engine.rendu.pyvista_ import PREFIXE_SONDE, fenetre_choisie
 
 __all__ = [
@@ -331,10 +329,12 @@ def diagnostiquer() -> list[Sonde]:
     sondes = [Sonde("Python", True, f"{platform.python_version()} ({sys.executable})", "python")]
     sondes += sonder_versions()
     try:
+        import imageio_ffmpeg
+
         exe = imageio_ffmpeg.get_ffmpeg_exe()
         version = subprocess.run([exe, "-version"], capture_output=True, text=True, check=False)
         sondes.append(Sonde("ffmpeg", True, version.stdout.splitlines()[0][:80], "extra"))
-    except (RuntimeError, OSError, IndexError) as exc:
+    except (ImportError, RuntimeError, OSError, IndexError) as exc:
         sondes.append(Sonde("ffmpeg", False, str(exc), "extra"))
     for module, extra in (("cascadio", "[step] — lecture des STEP"), ("rocketpy", "[rocketpy]"),
                           ("bpy", "[blender] — moteur Blender (bpy 5.x : Python 3.13)")):

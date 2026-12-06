@@ -16,12 +16,23 @@ import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 
-import imageio_ffmpeg
 import numpy as np
 from numpy.typing import NDArray
 
 __all__ = ["Encodeur", "InfoVideo", "concatener", "ecrire_png", "lire_images", "sonder_video"]
+
+
+def _ffmpeg() -> ModuleType:
+    """``imageio_ffmpeg``, importé à l'usage : l'analyse de trajectoire s'installe sans lui."""
+    try:
+        import imageio_ffmpeg
+    except ImportError as exc:
+        raise ImportError("l'encodage vidéo demande l'extra [rendu] : "
+                          "pip install 'cfd-trajcast[rendu]'") from exc
+    module: ModuleType = imageio_ffmpeg
+    return module
 
 
 class Encodeur:
@@ -35,7 +46,7 @@ class Encodeur:
         self.chemin.parent.mkdir(parents=True, exist_ok=True)
         self.forme = (hauteur, largeur, 3)
         self.n_images = 0
-        self._flux = imageio_ffmpeg.write_frames(
+        self._flux = _ffmpeg().write_frames(
             str(self.chemin), (largeur, hauteur), fps=ips, codec="libx264",
             pix_fmt_in="rgb24", pix_fmt_out="yuv420p", quality=None, macro_block_size=1,
             output_params=["-crf", str(crf), "-preset", preset, "-movflags", "+faststart",
@@ -76,8 +87,8 @@ class InfoVideo:
 
 def sonder_video(chemin: str | Path) -> InfoVideo:
     """Dimensions, cadence, nombre d'images (décodées, pas estimées), codec."""
-    n, duree = imageio_ffmpeg.count_frames_and_secs(str(chemin))
-    sortie = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(chemin)],
+    n, duree = _ffmpeg().count_frames_and_secs(str(chemin))
+    sortie = subprocess.run([_ffmpeg().get_ffmpeg_exe(), "-hide_banner", "-i", str(chemin)],
                             capture_output=True, text=True, check=False).stderr
     m = re.search(r"Video: (\w+).*?, (\w+)(?:\([^)]*\))?, (\d+)x(\d+).*?, ([\d.]+) fps", sortie)
     if m is None:
@@ -88,7 +99,7 @@ def sonder_video(chemin: str | Path) -> InfoVideo:
 
 def lire_images(chemin: str | Path) -> Iterator[NDArray[np.uint8]]:
     """Les images décodées d'une vidéo, ``(hauteur, largeur, 3)`` RGB, une par une."""
-    lecteur = imageio_ffmpeg.read_frames(str(chemin), pix_fmt="rgb24")
+    lecteur = _ffmpeg().read_frames(str(chemin), pix_fmt="rgb24")
     meta = next(lecteur)
     largeur, hauteur = meta["size"]
     for octets in lecteur:
@@ -120,7 +131,7 @@ def concatener(troncons: list[Path], sortie: str | Path) -> Path:
     liste.write_text("".join("file '" + str(Path(p).resolve()).replace("'", "'\\''") + "'\n"
                              for p in troncons), encoding="utf-8")
     try:
-        r = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
+        r = subprocess.run([_ffmpeg().get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
                             "-f", "concat", "-safe", "0", "-i", str(liste), "-c", "copy",
                             "-movflags", "+faststart", str(sortie)],
                            capture_output=True, text=True, check=False)

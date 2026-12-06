@@ -49,7 +49,8 @@ CONFINEES = {
     "cascadio": {"data/maquette.py"},
     "trimesh": {"data/maquette.py"},
     "rocketpy": {"data/rocketpy_.py"},
-    "rich": {"report/theme.py", "report/console.py", "report/rendu.py", "cli/main.py"},
+    "rich": {"report/theme.py", "report/console.py", "report/rendu.py", "report/lot.py",
+             "cli/main.py"},
     "imageio_ffmpeg": {"engine/encodage.py", "engine/diagnostic.py"},
     "PIL": {"engine/encodage.py", "engine/montage.py", "engine/effets.py"},
 }
@@ -123,3 +124,37 @@ def test_docstring_et_annotations_reportees(chemin: Path) -> None:
     assert ast.get_docstring(arbre), chemin.name
     if len(arbre.body) > 1:
         assert "from __future__ import annotations" in contenu, chemin.name
+
+
+#: Bibliothèques de l'extra [rendu] : le noyau (lecture, analyse, CLI) doit s'en passer.
+RENDU = ("pyvista", "vtk", "vtkmodules", "trimesh", "imageio", "imageio_ffmpeg", "PIL")
+
+
+def test_noyau_importable_sans_extra_rendu() -> None:
+    """``pip install cfd-trajcast`` sans ``[rendu]`` : package, données et CLI s'importent.
+
+    C'est ce dont dépend cfd-doe. Les bibliothèques de rendu sont masquées
+    (``sys.modules[nom] = None`` fait échouer tout ``import nom``) dans un processus neuf.
+    """
+    import subprocess
+    import sys
+
+    code = "\n".join([
+        "import sys",
+        *(f"sys.modules[{nom!r}] = None" for nom in RENDU),
+        "import cfd_trajcast",
+        "import cfd_trajcast.data.trajectoire, cfd_trajcast.data.configuration",
+        "import cfd_trajcast.core.atmosphere, cfd_trajcast.cli.main",
+        "cfd_trajcast.Trajectoire",
+    ])
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+
+
+def test_exports_paresseux_coherents() -> None:
+    """``__all__`` (littéral, pour les outils) et la table des imports paresseux coïncident."""
+    import cfd_trajcast
+
+    assert sorted(cfd_trajcast.__all__) == sorted([*cfd_trajcast._EXPORTS, "__version__"])
+    for nom in cfd_trajcast._EXPORTS:
+        assert getattr(cfd_trajcast, nom) is not None

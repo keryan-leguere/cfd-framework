@@ -12,21 +12,26 @@ requires-python = ">=3.9"
 license = { text = "MIT" }
 readme = "README.md"
 classifiers = ["Operating System :: POSIX :: Linux"]
+# Noyau = lecture et analyse de trajectoires (lots CSV, conditions de vol, figures) :
+# c'est ce qu'importe cfd-doe. Tout ce qui sert à la vidéo est dans l'extra [rendu].
 dependencies = [
     "numpy>=1.21",
     "pandas>=1.4",
     "pyyaml>=6.0",
     "rich>=13.0",
+    "matplotlib>=3.5",
+]
+
+[project.optional-dependencies]
+# Rendu 3D, CAO, montage et encodage MP4 : rendre, image, ensemble --video, gui…
+rendu = [
     "trimesh>=4.0",
     "pyvista>=0.44",
     "vtk>=9.3",
-    "matplotlib>=3.5",
     "pillow>=9.1",
     "imageio>=2.20",
     "imageio-ffmpeg>=0.5",
 ]
-
-[project.optional-dependencies]
 # STEP via OpenCASCADE (roues pip). Séparé : STL/GLB fonctionnent sans.
 step = ["cascadio>=0.1"]
 rocketpy = ["rocketpy>=1.2; python_version >= '3.10'"]   # RocketPy exige Python ≥ 3.10
@@ -34,9 +39,10 @@ rocketpy = ["rocketpy>=1.2; python_version >= '3.10'"]   # RocketPy exige Python
 blender = ["bpy>=5.0; python_version == '3.13'"]
 # Interface interactive (cfd-trajcast gui) : Qt 5 en roue (Qt embarqué), vue VTK dans Qt.
 # Demande aussi cfd-plot, qui n'est pas sur PyPI : pip install tools/cfd-plot du dépôt.
-gui = ["PyQt5>=5.15", "pyvistaqt>=0.11"]
-tout = ["cascadio>=0.1", "rocketpy>=1.2; python_version >= '3.10'"]
+gui = ["cfd-trajcast[rendu]", "PyQt5>=5.15", "pyvistaqt>=0.11"]
+tout = ["cfd-trajcast[rendu]", "cascadio>=0.1", "rocketpy>=1.2; python_version >= '3.10'"]
 dev = [
+    "cfd-trajcast[rendu]",
     "pytest>=8.0",
     "pytest-cov",
     "ruff",
@@ -55,7 +61,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 cfd_trajcast = ["01_EXEMPLE/*.yaml", "01_EXEMPLE/*.csv", "01_EXEMPLE/*.py", "01_EXEMPLE/*.md",
                 "01_EXEMPLE/*.sh", "01_EXEMPLE/*.png", "01_EXEMPLE/MAQUETTE/*",
-                "01_EXEMPLE/SCENARIOS/*", "01_EXEMPLE/ROCKETPY/*"]
+                "01_EXEMPLE/SCENARIOS/*", "01_EXEMPLE/ROCKETPY/*", "01_EXEMPLE/LOT/*"]
 
 [tool.ruff]
 target-version = "py39"
