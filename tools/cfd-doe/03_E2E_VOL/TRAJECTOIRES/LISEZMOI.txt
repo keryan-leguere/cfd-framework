@@ -1,3 +1,4 @@
 Déposez ici vos CSV : un fichier par scénario, plusieurs tirs par fichier mis bout à bout
 (le temps repart à chaque tir). Les noms de colonnes se déclarent dans ../LOT.yaml.
+NPR n'y figure pas : ses bornes se déclarent dans ../CAS_*/VOL.yaml (parametres).
 Dossier vide : executer_e2e.py y écrit un lot de démonstration (3 scénarios × 8 tirs).

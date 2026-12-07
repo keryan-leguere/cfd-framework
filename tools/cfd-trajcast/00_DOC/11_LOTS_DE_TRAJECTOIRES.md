@@ -104,4 +104,11 @@ Figures (SVG et PDF par défaut, titres absents car la légende proposée est im
 (si des braquages sont fournis), `06_temps_impulsion`, `07_acp`, `08_scenarios` (au moins deux
 scénarios).
 
+`02_mach_altitude` et `03_incidence_mach` ne colorent **pas** par q̄ : leur fond classe les
+cellules (40 × 40) par impulsion q̄·dt décroissante et les cumule — le plus petit ensemble qui
+porte 50 % de l'impulsion du lot, puis 90 %, 99 %, et le dernier 1 % (`classes_impulsion`,
+seuils `NIVEAUX_IMPULSION`). Le classement est relatif au lot, donc lisible même si q̄ est fort
+partout ; des iso-q̄ en tirets (kPa) donnent l'échelle absolue. Les seuils sont ceux des niveaux
+de fidélité de `cfd-doe vol`.
+
 Lecture et interprétation de chaque figure : `tools/cfd-doe/03_E2E_VOL/LIRE_LES_RESULTATS.md` §2.

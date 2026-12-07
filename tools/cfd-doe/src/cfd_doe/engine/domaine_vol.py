@@ -58,6 +58,7 @@ from cfd_doe.engine.lot_replie import (
     LotReplie,
     chemin_relatif,
     niveaux_axe,
+    pas_de_grille,
     replier_lot,
 )
 from cfd_doe.engine.repliement import calcule, dans_sous_domaine, replier_tableaux
@@ -196,7 +197,12 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
     def ligne(methode: str, n: int, note: str = "") -> LigneComparaison:
         return LigneComparaison(methode, n * croise, n * croise / pave, note)
 
-    lignes = [LigneComparaison("pavé global (grille complète)", pave, 1.0, "toute la grille")]
+    lignes = []
+    if repli is not None:
+        naif = _pave_cartesien(repli, vol)
+        if naif is not None:
+            lignes.append(ligne(PAVE_CARTESIEN, naif[0], naif[1]))
+    lignes.append(LigneComparaison(PAVE_GRILLE, pave, 1.0, "toute la grille"))
     if repli is not None:
         n_sd = _noeuds_sous_domaines(repli)
         if n_sd is not None:
@@ -324,6 +330,35 @@ def construire_domaine(vol: Vol, lot: LotVol, *, avec_validation: bool = True) -
         marges=tuple(choix_marges),
         scenarios=tuple(scenarios),
     )
+
+
+#: Libellés des deux premières lignes de la comparaison (la synthèse de l'E2E les cherche).
+PAVE_CARTESIEN = "pavé cartésien, sans symétrie"
+PAVE_GRILLE = "pavé global (grille complète)"
+
+_SYMBOLES_CART = {"alpha": "α", "beta": "β", "DM": "δm", "DN": "δn", "DL": "δl"}
+
+
+def _pave_cartesien(r: LotReplie, vol: Vol) -> tuple[int, str] | None:
+    """Le factoriel complet « naïf » : (α, β, δm, δn, δl) sur les plages du lot, sans symétrie.
+
+    C'est le point de départ d'un plan qui ignore tout : chaque variable active de l'étude sur
+    toute sa plage (tirée du lot et symétrisée, ou donnée par l'étude), au pas de la grille
+    (pas de αt pour α et β en polaire, de δmB pour δm…), croisée avec le Mach et les axes lus.
+    ``None`` si une variable n'a pas de pas (niveaux donnés en liste).
+    """
+    n = 1
+    morceaux = []
+    for v in r.etude.trajectoire.actives:
+        plage = r.etude.plages.get(v)
+        pas = pas_de_grille(vol, v)
+        if plage is None or pas is None:
+            return None
+        k = round((plage.haut - plage.bas) / pas) + 1
+        n *= k
+        morceaux.append(f"{_SYMBOLES_CART.get(v, v)} {k}")
+    autres = int(np.prod(r.grille.forme_noeuds[: 1 + len(r.observes)], dtype=np.int64))
+    return n * autres, "niveaux : " + " × ".join(morceaux) + ", × Mach et paramètres"
 
 
 def _cles_lignes(
@@ -740,10 +775,14 @@ def _yaml_remplissage(d: DomaineVol, dossier: Path) -> str:
         "parametres": parametres,
         "niveaux": {v: list(c.niveaux[v]) for v in c.libres},
         "masque": "masque.csv",
-        "plans": dict(d.vol.plans) or _plans_defaut(d),
+        # Les plans de VOL.yaml s'ajoutent aux factoriels par niveau, qui restent la référence
+        # (le compte « tout calculer ») de la comparaison.
+        "plans": {**_plans_defaut(d), **dict(d.vol.plans)},
         "sortie": {"dossier": "DOE"},
     }
-    if not d.vol.plans and d.vol.fidelite:
+    if d.vol.retenu is not None:
+        donnees["retenu"] = d.vol.retenu
+    elif d.vol.fidelite:
         # Le DOE écrit couvre tout le masque : le niveau le plus large. Les niveaux plus
         # étroits sont des sous-ensembles à calculer en plus haute fidélité
         # (cfd-doe remplir --retenu <niveau>).

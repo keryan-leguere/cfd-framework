@@ -1,7 +1,8 @@
+# Cas 1 — fusée cruciforme (4 ailettes identiques) : repère polaire (αt, φa), groupe d'ordre 8.
 # Partie 1 : trajectoire et symétries de l'engin. Les plages des angles et des braquages
 # ne sont pas écrites ici : cfd-doe vol les tire du lot (arrondies au pas de la grille).
 etude:
-  nom: E2E_VOL
+  nom: E2E_POLAIRE_CRUCIFORME
 trajectoire: 6DOF
 geometrie: cruciforme
 repere: polaire

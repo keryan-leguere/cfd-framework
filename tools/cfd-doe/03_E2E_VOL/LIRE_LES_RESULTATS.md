@@ -5,6 +5,17 @@ Ce document accompagne `executer_e2e.py`. Il explique, sortie par sortie, **ce q
 citées entre parenthèses sont celles du lot de démonstration (24 tirs en 3 scénarios) ; les
 vôtres seront différentes, la lecture reste la même.
 
+Le lot est lu et analysé une fois (étapes 1 et 2). Les étapes 3 à 5 sont ensuite jouées pour
+**deux engins** sur le même lot, chacun dans `SORTIE/<CAS>/` :
+
+| cas | engin | repère | groupe de symétrie |
+|---|---|---|---|
+| `CAS_POLAIRE` | fusée cruciforme, 4 ailettes identiques | polaire (αt, φa) | ordre 8 |
+| `CAS_CARTESIEN` | un seul plan de symétrie, **vertical** (miroir gauche-droite, comme un avion) | cartésien (α, β) | ordre 2 |
+
+La comparaison des deux montre ce que valent les symétries : à lot identique, le cas cartésien
+garde plus de nœuds, puisqu'un seul miroir ne replie que β, δn et δl.
+
 La question de fond est toujours la même : **quels points de vol la table aérodynamique doit-elle
 contenir pour que le simulateur ne sorte jamais de sa table — et à quel coût CFD ?**
 
@@ -24,11 +35,31 @@ contenir pour que le simulateur ne sorte jamais de sa table — et à quel coût
 | **grille** | les niveaux de la future table (Mach, αt, φa, δmB, δnB, δl) |
 | **cellule** | un pavé de la grille entre deux niveaux consécutifs de chaque axe. Le simulateur **interpole** dans la cellule qui contient l'instant, à partir de ses sommets |
 | **nœud** | un point de la grille = un calcul CFD (multiplié par les niveaux des paramètres croisés) |
-| **paramètre croisé** | une variable qui ne vient pas de la trajectoire (ici **NPR**) : chaque nœud est calculé à **chacun** de ses niveaux |
+| **paramètre croisé** | une variable qui ne vient pas de la trajectoire (ici **NPR**) : on n'en connaît que les bornes, et chaque nœud est calculé à **chacun** de ses niveaux (voir ci-dessous) |
 | **replier** | ramener un point sur son représentant par les symétries de l'engin (partie 1) : un seul calcul sert à tous les points symétriques |
 | **masque** | l'ensemble des nœuds, repliés, à calculer. C'est ce que la partie 2 lit |
 | **couvert** | un instant est couvert si **tous** les sommets de sa cellule sont dans le domaine : le simulateur l'interpole sans extrapoler |
 | **tirs non vus** | des tirs retirés du lot avant de construire le domaine, puis rejoués dessus. C'est la seule mesure honnête de ce que deviendra un tir futur |
+
+### NPR : un paramètre qu'on ne lit pas dans les trajectoires
+
+Les CSV ne contiennent **pas** de colonne NPR. On ne connaît que son intervalle, déclaré dans
+`VOL.yaml` :
+
+```yaml
+parametres:
+  NPR: {de: 1, a: 9, n: 5}     # 5 niveaux réguliers : 1, 3, 5, 7, 9
+```
+
+**Hypothèse** : à chaque point de vol, toute valeur de NPR entre le minimum et le maximum est
+également possible (loi uniforme). Rien ne permet donc de retirer un niveau à un point de vol :
+chaque nœud du masque est calculé à **chacun** des niveaux, et chaque niveau pèse autant dans
+les poids. Concrètement, tous les comptes de nœuds sont multipliés par 5, et la couverture,
+les marges et les scénarios ne dépendent pas de NPR.
+
+Si un jour la trajectoire fournit NPR (ou une loi plus fine), il redevient un axe lu dans le
+lot (`autres: {NPR: axe}` dans `LOT.yaml`) et le domaine se resserre sur les NPR réellement
+rencontrés.
 
 ---
 
@@ -73,15 +104,43 @@ Chaque tir en gris, la médiane en noir, la bande 5–95 % en bleu, les événem
 
 ### `02_mach_altitude` — l'enveloppe de vol
 
-Le nuage Mach–altitude, coloré par q̄ (échelle log). Les zones jaunes (fort q̄) sont celles où
-l'aérodynamique compte vraiment ; ailleurs, la précision de la table importe peu. C'est la
-figure à mettre en tête d'un livrable pour situer le domaine de vol.
+Les trajectoires en gris fin dans le plan Mach–altitude, sur un **fond en quatre classes
+d'impulsion**, et des **iso-q̄** en tirets (en kPa).
+
+**Le critère du fond.** Le plan est découpé en cellules (40 × 40). Chaque cellule reçoit
+l'impulsion q̄·dt de tous les instants qui y tombent, puis les cellules sont **classées de la
+plus lourde à la plus légère** et cumulées :
+
+| couleur | contenu |
+|---|---|
+| bleu foncé | le plus petit ensemble de cellules qui porte **50 %** de l'impulsion totale du lot |
+| bleu moyen | les cellules suivantes, jusqu'à **90 %** |
+| bleu clair | jusqu'à **99 %** |
+| gris très clair | le **dernier 1 %** |
+
+Ce n'est donc **pas** une échelle de q̄ : c'est un classement **relatif au lot**. Les deux
+questions de la lecture ont leur réponse :
+
+- *Sur quel critère ?* Sur la part de l'impulsion cumulée, la grandeur qui dit combien une
+  erreur de coefficient à cet endroit déplace la trajectoire (∫ ΔC·q̄·dt). Une cellule peut
+  avoir un q̄ fort et peser peu (le lot ne fait qu'y passer), ou un q̄ modéré et peser lourd (il
+  y reste longtemps).
+- *Et si q̄ est fort partout ?* Le classement reste lisible : il y a toujours une moitié de
+  l'impulsion concentrée quelque part. Pour savoir si ce « peu important » est **absolument**
+  faible, lisez les **iso-q̄** : une zone claire traversée par l'iso 50 kPa n'est pas
+  négligeable dans l'absolu, elle l'est seulement face au reste du lot.
+
+Ce sont les mêmes seuils que les niveaux de fidélité de l'étape 3 (« fin » = 99 % de
+l'impulsion) : le bleu de cette figure annonce donc où sera le niveau fin. C'est la figure à
+mettre en tête d'un livrable pour situer le domaine de vol.
 
 ### `03_incidence_mach` — où sont les fortes incidences ?
 
-αt contre Mach, un panneau par phase, couleur = q̄. **Le constat typique** : les grands αt
-arrivent à **faible q̄** (départ lent, ou très haute altitude) ; à fort q̄, l'incidence reste
-petite. Pour une table, cela veut dire que la précision est nécessaire aux petits angles et
+αt contre Mach, un panneau par phase, sur le même fond de classes d'impulsion (calculé sur
+tout le lot, pour que les couleurs se comparent d'un panneau à l'autre ; le titre de chaque
+panneau donne sa part du temps et de l'impulsion). **Le constat typique** : les grands αt
+tombent dans le gris (dernier 1 % de l'impulsion : départ lent, ou très haute altitude) ; là où
+l'impulsion se concentre, l'incidence reste petite. Pour une table, cela veut dire que la précision est nécessaire aux petits angles et
 qu'un maillage grossier peut suffire aux grands.
 
 ### `04_plan_alpha_beta` — le plan (α, β)
@@ -126,8 +185,9 @@ de l'étape 3 chiffre cet écart.
 
 ---
 
-## 3. `03_DOMAINE_VOL` — le domaine à calculer
+## 3. `<CAS>/03_DOMAINE_VOL` — le domaine à calculer
 
+Les valeurs citées ici sont celles de `CAS_POLAIRE` ; `CAS_CARTESIEN` se lit de la même façon.
 `console.txt` en est le résumé, et `revue.xlsx` la version à faire relire (une feuille par
 tableau). Les CSV portent les mêmes chiffres.
 
@@ -150,7 +210,8 @@ fines. L'échelle est logarithmique : **chaque graduation est un facteur 10**.
 
 | ligne | ce qu'elle compte | ce qu'elle apprend |
 |---|---|---|
-| pavé global | toute la grille | la référence (100 %) |
+| pavé cartésien, sans symétrie | α, β, δm, δn, δl sur toutes les plages du lot, au pas de la grille, × Mach × NPR | le factoriel « naïf » qu'on lancerait sans rien savoir : **le point de départ de la cascade** (§6) |
+| pavé global | toute la grille de travail | la référence des pourcentages (100 %). En polaire elle est plus petite que le pavé cartésien (φa sur un secteur seulement) ; en cartésien les deux sont égales |
 | sous-domaines de la partie 1 | le pavé réduit par les symétries | le gain des symétries seules (÷ 2 ici, et non ÷ 8 : une grande partie des nœuds se trouve sur des plans de symétrie, qu'il faut calculer) |
 | pavés par bande de Mach | un pavé englobant par bande | ce que donnerait une approche classique « plages par Mach » |
 | cellules visitées | les sommets des cellules où le lot passe | le cœur de la méthode : **0,2 %** du pavé |
@@ -297,7 +358,7 @@ l'essai).
 
 ---
 
-## 4. `04_PARTIE1` — les sous-domaines de l'étude
+## 4. `<CAS>/04_PARTIE1` — les sous-domaines de l'étude
 
 La partie 1 rejouée sur les plages tirées du lot (`ETUDE_LOT.yaml`). Les deux figures montrent
 quelle part de l'espace (α, β) et des braquages est **calculée** (en bleu) et quelle part est
@@ -309,36 +370,110 @@ découpage → sous-domaines.
 
 ---
 
-## 5. `05_PARTIE2` — le plan de calculs
+## 5. `<CAS>/05_PARTIE2` — toutes les méthodes de remplissage dans le masque
 
-- **`doe.csv`** (séparé par des tabulations) : **un calcul par ligne**, tout le masque. On y
-  trouve l'identifiant, le rôle, le sous-domaine, Mach, NPR, les variables du repère de calcul
-  (αt, φa, δmB, δnB, δl) **et** leur traduction dans le repère du code (alpha, beta, DM, DN).
-  C'est le fichier à transmettre au lancement CFD.
-- **`NIVEAU_FIN/doe.csv`** : le sous-ensemble à calculer en **haute fidélité** (inclus dans le
-  précédent). Une organisation possible : tout `doe.csv` en maillage léger, puis
-  `NIVEAU_FIN/doe.csv` en maillage fin, ce dernier servant aussi à **mesurer l'écart de
-  fidélité** là où il compte.
-- `console.txt` donne la répartition **par Mach** et **par sous-domaine**. Un Mach à 0 calcul
-  dans le niveau fin est normal s'il ne porte presque pas d'impulsion (ici Mach 0,1 et 0,3,
-  le départ).
-- Figures :
-  - `plan_<nom>` : les points du plan dans chaque plan de projection des variables. Le fond
-    montre les sous-domaines de la partie 1, **pas le masque** ; les points, eux, sont bien
-    ceux du masque ;
-  - `comparaison_plans`, `comparaison_calculs` : les plans côte à côte.
+Calculer tout le masque (74 150 nœuds en polaire, 32 610 rien que pour le niveau fin) n'est
+pas un plan réaliste. La partie 2 **remplit** donc le masque avec chacune des méthodes de
+cfd-doe, toutes déclarées dans `VOL.yaml` (`plans:`), et les compare. Chaque méthode ne place
+ses points **que dans le masque** :
 
-Après les calculs, la table se complète par symétrie avec `01_EXEMPLE/completer_table.py`
-(`cfd-doe exemple`). Les nœuds hors du masque restent vides, et c'est voulu : aucun instant du
-lot n'en a besoin.
+- les plans structurés (étoile, décomposition, composite, Box-Behnken, grille creuse) sont
+  construits, à chaque Mach, dans la boîte des nœuds du masque à ce Mach ; un point qui n'y
+  tombe pas sur un nœud admis est ramené au nœud du masque le plus proche (« *n point(s)
+  ramené(s)* » dans les avertissements) ;
+- les plans tirés (LHS, Halton, Sobol) tirent dans les cellules du masque ;
+- le krigeage, l'adaptatif et le multi-fidélité choisissent leurs points parmi des candidats
+  tirés, eux aussi, dans les cellules du masque.
+
+Les points tirés ne tombent donc **pas** sur les nœuds de la grille : un métamodèle n'en a pas
+besoin, il prédit ensuite la table nœud par nœud. NPR y est tiré **continûment** entre ses
+bornes (`NPR = 1,04`, `2,71`…), ce qui est exactement l'hypothèse uniforme ; les plans
+factoriels et structurés, eux, restent sur ses niveaux.
+
+### Tableau « Comparaison des plans » (`plans.csv`, figure `comparaison_plans`)
+
+Une ligne par plan :
+
+| colonne | sens |
+|---|---|
+| calcul | les calculs qui construisent la table |
+| contrôle | calculs d'une décomposition où plusieurs effets sont actifs à la fois : on y compare le calcul à la somme reconstruite, donc on **mesure** l'erreur d'additivité |
+| test | calculs mis de côté pour mesurer l'erreur d'un métamodèle (optimiste : ils évitent les bords) |
+| précision | **exacte** (chaque nœud est un calcul), **si additive** (exacte tant que les effets s'ajoutent, vérifié aux contrôles), **approchée** (prédiction d'un métamodèle, vérifiée aux tests) |
+| par Mach | le nombre de calculs au Mach le moins et le plus chargé |
+| avertissements | ce qui fragilise le plan : points ramenés, polynôme sous-déterminé à certains Mach, sous-domaines non échantillonnés… |
+
+**Comment choisir.** Le factoriel du masque est la seule méthode sans hypothèse : c'est la
+référence, pas une option. Ensuite :
+
+- **étoile / décomposition d'ordre 1** : les moins chères, mais elles supposent que les effets
+  (angles, braquages) s'ajoutent. À garder si les contrôles d'ordre 1 le confirment ;
+- **composite, Box-Behnken** : un polynôme de degré 2 par Mach. À écarter quand l'avertissement
+  dit que beaucoup de points ont été ramenés ou que le polynôme est sous-déterminé : le masque
+  est trop étroit pour leur forme ;
+- **grille creuse** : un bon compromis quand les interactions sont d'ordre faible ;
+- **LHS, Halton, Sobol** : métamodèle sur des points bien répartis, sans hypothèse de forme ;
+- **krigeage** (retenu ici) : place chaque point là où la variance est la plus grande, compte
+  tenu de **toutes les images par symétrie** des points déjà placés ; il couvre le masque avec
+  le moins de calculs pour une précision donnée ;
+- **adaptatif** : le premier lot seulement ; les suivants dépendent des résultats CFD ;
+- **multi-fidélité** : beaucoup de calculs bon marché (basse fidélité) et quelques calculs
+  fins (haute fidélité) ; la colonne BF/HF de `plans.csv` donne la répartition.
+
+Le nombre de points des plans tirés suit une **règle du pouce** (`regle:` dans `VOL.yaml`,
+points par dimension et par Mach) : il ne grandit pas avec le volume du masque, c'est à vous de
+l'ajuster.
+
+### Fichiers
+
+- **`doe.csv`** (séparé par des tabulations) : le plan **retenu** (`retenu:` dans `VOL.yaml`),
+  un calcul par ligne : identifiant, rôle (calcul / contrôle / test), sous-domaine, Mach, NPR,
+  variables du repère de calcul et, en polaire, leur traduction dans le repère du code (alpha,
+  beta, DM, DN). C'est le fichier à transmettre au lancement CFD.
+- **`doe_<plan>.csv`** : chacun des autres plans, au même format, pour changer d'avis sans
+  relancer la chaîne.
+- `console.txt` : le tableau de comparaison et, en mode `-v`, la démarche de chaque plan.
+- Figures : `plan_<nom>` (les points du plan dans chaque plan de projection ; le fond montre
+  les sous-domaines de la partie 1, **pas le masque**, mais les points sont bien dans le
+  masque), `comparaison_plans`, `comparaison_calculs`.
+
+Après les calculs, la table se reconstruit à partir des résultats (`cfd-doe` :
+`engine/reconstruction.py`), puis se complète par symétrie avec `01_EXEMPLE/completer_table.py`.
+Les nœuds hors du masque restent vides, et c'est voulu : aucun instant du lot n'en a besoin.
 
 ---
 
-## 6. `06_SYNTHESE/SYNTHESE.md`
+## 6. `06_SYNTHESE` — la cascade, de 165 millions à quelques centaines de calculs
 
-Les chiffres clés des étapes 2, 3 et 5, relus dans les CSV, et la liste des figures avec une
-légende d'une ligne. C'est le point de départ d'un livrable : chaque chiffre y renvoie à la
-figure qui le montre.
+- **`SYNTHESE.md`** : les chiffres clés relus dans les CSV des étapes 2, 3 et 5, pour les deux
+  cas, et la liste des figures avec une légende d'une ligne. C'est le point de départ d'un
+  livrable : chaque chiffre renvoie à la figure qui le montre.
+- **`CASCADE.xlsx`** : le tableau prêt pour le rapport.
+  - Feuille **Comparaison des cas** : une ligne par étape, et pour chaque cas les calculs et le
+    facteur de réduction depuis le pavé global. C'est le tableau à coller dans le rapport.
+  - Une feuille **Cascade <cas>** : pour chaque étape, l'**hypothèse** qui justifie la
+    réduction, les calculs et leur répartition (calcul, contrôle, test), la variation par
+    rapport à l'étape précédente, le facteur et la part du pavé global, la précision de la
+    table et le coût en équivalents configuration complète. Puis, à part, les variantes de
+    comparaison (pavés par bande, cœurs à 99 % et 99,9 % de l'impulsion).
+  - Feuille **Notes** : les définitions et les fichiers d'où chaque chiffre est relu.
+- **`FIGURES/cascade`** : la même cascade en barres, échelle logarithmique.
+
+La cascade se lit de haut en bas :
+
+| n° | étape | hypothèse |
+|---|---|---|
+| 1 | pavé global, factoriel complet | aucune |
+| 2 | symétries de l'engin (partie 1) | les coefficients d'un point symétrique se déduisent par changement de signe |
+| 3 | domaine de vol | seules les cellules où passe le lot sont utiles |
+| 4 | marge | un tir futur peut sortir d'une cellule (la ligne **augmente**) |
+| 5 | masque | sommets repliés par les symétries : le factoriel « tout calculer » du domaine de vol |
+| 6 | niveau fin | le cœur du domaine, pour la haute fidélité |
+| 7.x | chaque méthode de remplissage | celle de la méthode (colonne Hypothèse, et précision) |
+
+Les étapes 1 à 6 sont **exactes** : aucune ne dégrade la table pour le lot. Seule l'étape 7
+introduit une hypothèse sur la forme des coefficients ; c'est là que le choix se discute, et
+que les contrôles et tests prendront leur sens une fois les calculs faits.
 
 ---
 
@@ -356,10 +491,13 @@ Un scénario a-t-il beaucoup de nœuds en propre ?  (07_scenarios)
  └─ oui → une mission proche de lui risque de sortir de la table : l'enrichir
 La marge retenue est-elle au coude ?  (04_marges)
  └─ non → changer `marge:` dans VOL.yaml
-Le coût est-il acceptable ?  (tableau Coût, 01_noeuds)
- ├─ trop cher → pas de grille plus grossier, niveau « fin » plus étroit, ou un plan
- │              non factoriel (lhs, krigeage) dans REMPLISSAGE_VOL.yaml
- └─ oui → lancer 05_PARTIE2/doe.csv
+Quelle méthode de remplissage ?  (05_PARTIE2/plans.csv, CASCADE.xlsx)
+ ├─ effets additifs plausibles → étoile / décomposition, contrôles à vérifier après calcul
+ ├─ avertissements « ramenés » ou « sous-déterminé » → écarter ce plan structuré
+ └─ sinon → krigeage ou LHS ; ajuster `regle:` (points par dimension) dans VOL.yaml
+Le coût est-il acceptable ?  (CASCADE.xlsx)
+ ├─ trop cher → pas de grille plus grossier, niveau « fin » plus étroit, autre `retenu:`
+ └─ oui → lancer <CAS>/05_PARTIE2/doe.csv
 ```
 
 ---
@@ -369,10 +507,13 @@ Le coût est-il acceptable ?  (tableau Coût, 01_noeuds)
 - **Elle ne dit rien de la précision de l'interpolation entre les nœuds** : un nœud tous les
   2,5° est un choix de grille, à justifier par ailleurs (convergence de la table, sensibilité
   du simulateur).
-- **NPR est croisé, pas tiré de la trajectoire** : chaque point de vol est calculé à chacun des
-  niveaux déclarés dans `VOL.yaml` (`parametres:`). Si le NPR réel d'un point de vol est connu,
-  restreindre ces niveaux par Mach serait une économie supplémentaire, que la chaîne ne fait
-  pas.
+- **NPR est croisé, pas tiré de la trajectoire** : on n'en connaît que les bornes, et chaque
+  point de vol est calculé à chacun des niveaux (hypothèse uniforme, §0). Si le NPR réel d'un
+  point de vol était connu, restreindre ces niveaux serait une économie supplémentaire, que la
+  chaîne ne fait pas.
+- **Les métamodèles ne sont pas encore validés** : leur précision ne se mesure qu'aux points de
+  contrôle et de test, **après** les calculs. La cascade compte des calculs, elle ne garantit
+  pas la précision de la table reconstruite.
 - **La couverture de tirs non vus suppose que les tirs futurs ressemblent au lot.** Une
   mission hors des scénarios fournis n'est garantie par rien. Le tableau par scénario donne
   seulement une idée de la sensibilité.

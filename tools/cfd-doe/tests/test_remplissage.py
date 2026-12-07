@@ -654,7 +654,33 @@ def test_tous_les_csv(exemple: Path) -> None:
         "plan.tsv",
         "plan_a.tsv",
         "plan_b.tsv",
+        "plans.csv",
     ]
+
+
+def test_comparaison_des_plans_csv(exemple: Path) -> None:
+    """plans.csv : une ligne par plan, comptes par rôle, retenu marqué."""
+    donnees = yaml.safe_load((exemple / "REMPLISSAGE_FUSEE.yaml").read_text(encoding="utf-8"))
+    donnees["plans"] = {
+        "a": "etoile",
+        "b": {"type": "lhs", "points_par_mach": 5, "test": 0.2},
+        "mf": {"type": "multi_fidelite", "points_par_mach": 6},
+    }
+    donnees["retenu"] = "b"
+    donnees["sortie"] = {"dossier": "D", "figures": False}
+    (exemple / "R.yaml").write_text(yaml.safe_dump(donnees, allow_unicode=True), encoding="utf-8")
+    assert main(["remplir", "R.yaml"]) == 0
+    with (exemple / "D" / "plans.csv").open(encoding="utf-8") as f:
+        lignes = list(csv.DictReader(f, delimiter="\t"))
+    assert [ligne["plan"] for ligne in lignes] == ["a", "b", "mf"]
+    assert [ligne["retenu"] for ligne in lignes] == ["", "oui", ""]
+    for ligne in lignes:
+        total = int(ligne["calcul"]) + int(ligne["controle"]) + int(ligne["test"])
+        assert int(ligne["total"]) == total
+    assert int(lignes[1]["test"]) > 0
+    mf = lignes[2]
+    assert int(mf["basse_fidelite"]) + int(mf["haute_fidelite"]) == int(mf["total"])
+    assert lignes[0]["basse_fidelite"] == ""
 
 
 @pytest.mark.skipif(not CFD_PLOT, reason="cfd-plot non installé")

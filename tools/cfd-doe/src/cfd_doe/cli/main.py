@@ -50,7 +50,7 @@ from cfd_doe.data.vol import charger_vol
 from cfd_doe.engine.domaine_vol import construire_domaine, ecrire_domaine
 from cfd_doe.engine.precision import mesurer
 from cfd_doe.engine.reduction import reduire, vers_dict
-from cfd_doe.engine.remplissage import ecrire_csv, remplir
+from cfd_doe.engine.remplissage import ecrire_comparaison, ecrire_csv, remplir
 from cfd_doe.paths import EXEMPLE_DIR
 from cfd_doe.report import theme
 from cfd_doe.report.console import panneau_erreur, rapport_reduction
@@ -207,7 +207,10 @@ def cmd_remplir(args: argparse.Namespace, sortie: _Sortie) -> int:
         chemin = dossier / remplissage.sortie.csv
         n = ecrire_csv(resultat.retenu, resultat.contexte, chemin)
         ecrits.append((chemin, f"{n} calculs, plan « {resultat.retenu.nom} », tabulations"))
-        if remplissage.sortie.tous_les_csv:
+        chemin = dossier / "plans.csv"
+        n = ecrire_comparaison(resultat, chemin)
+        ecrits.append((chemin, f"comparaison des {n} plans, tabulations"))
+        if remplissage.sortie.tous_les_csv or args.tous_les_csv:
             base = Path(remplissage.sortie.csv)
             for plan in resultat.plans:
                 chemin = dossier / f"{base.stem}_{plan.nom}{base.suffix}"
@@ -383,6 +386,11 @@ def build_parser() -> argparse.ArgumentParser:
     remplir_.add_argument("--sortie", metavar="DOSSIER", help="dossier de sortie (prime)")
     remplir_.add_argument("--sans-figures", action="store_true", help="ne pas tracer les figures")
     remplir_.add_argument("--sans-csv", action="store_true", help="ne pas écrire le fichier DOE")
+    remplir_.add_argument(
+        "--tous-les-csv",
+        action="store_true",
+        help="écrire aussi doe_<plan>.csv pour chaque plan (comme sortie.tous_les_csv)",
+    )
     remplir_.add_argument(
         "--precision",
         action="store_true",

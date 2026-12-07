@@ -1,0 +1,14 @@
+# Cas 2 — engin à un seul plan de symétrie, vertical (avion, planeur, corps à dérive) :
+# repère cartésien (α, β, δm, δn, δl), sans passage en polaire.
+#
+# Le miroir V change le signe de β, δn et δl (et de CY, Cl, Cn) : le domaine est divisé par 2
+# seulement. α et δm ne sont pas symétriques : ils gardent toute leur plage.
+#
+# Les plages des angles et des braquages ne sont pas écrites ici : cfd-doe vol les tire du lot
+# (arrondies au pas de la grille).
+etude:
+  nom: E2E_CARTESIEN_MIROIR_V
+trajectoire: 6DOF
+geometrie: plan_vertical
+repere: cartesien
+limite_braquage: carre

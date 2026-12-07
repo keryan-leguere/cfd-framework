@@ -163,3 +163,18 @@ def test_cli_sans_figures(tmp_path: Path) -> None:
     assert main(["analyser", str(EXEMPLE_DIR / "LOT.yaml"), "--sortie", str(sortie), "--sans-figures"]) == EXIT_OK
     assert not (sortie / "FIGURES").exists()
     assert (sortie / "tranches_alphat.csv").is_file()
+
+
+def test_classes_impulsion() -> None:
+    """Le plus petit ensemble de cellules qui porte 50 %, puis 90, 99 % ; le reste ; les vides."""
+    from cfd_trajcast.engine.figures_lot import classes_impulsion
+
+    x = np.array([0.5, 1.5, 2.5, 3.5])
+    y = np.full(4, 0.5)
+    poids = np.array([9.0, 50.0, 1.0, 40.0])
+    classes = classes_impulsion(x, y, poids, np.arange(6.0), np.array([0.0, 1.0]))
+    assert classes[:, 0].tolist() == [2, 0, 3, 1, -1]
+    # Une seule cellule chargée porte tout : classe 0, les autres vides.
+    seule = classes_impulsion(np.array([0.5]), np.array([0.5]), np.array([1.0]),
+                              np.arange(3.0), np.array([0.0, 1.0]))
+    assert seule[:, 0].tolist() == [0, -1]

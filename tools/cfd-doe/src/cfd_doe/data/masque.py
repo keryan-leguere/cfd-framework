@@ -18,6 +18,7 @@ l'interpolera sans sortir du masque.
 from __future__ import annotations
 
 import csv
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import product
@@ -102,19 +103,21 @@ class Masque:
         choix: list[tuple[float, ...]] = []
         for c in self.colonnes:
             x = float(valeurs[c])
-            grille = sorted(niveaux.get(c, ()))
+            grille = niveaux.get(c, ())
             if not grille:
                 choix.append((x,))
                 continue
-            proche = min(grille, key=lambda n: abs(n - x))
+            if any(b < a for a, b in zip(grille, grille[1:])):
+                grille = sorted(grille)
+            # le niveau le plus proche : l'un des deux qui encadrent x
+            i = bisect_left(grille, x)
+            proche = min(grille[max(0, i - 1) : i + 1], key=lambda n: abs(n - x))
             if abs(proche - x) <= TOLERANCE_NIVEAU * max(1.0, abs(x)):
                 choix.append((proche,))
                 continue
             if x < grille[0] or x > grille[-1]:
                 return None
-            haut = next(n for n in grille if n > x)
-            bas = max(n for n in grille if n < x)
-            choix.append((bas, haut))
+            choix.append((grille[i - 1], grille[i]))
         return [dict(zip(self.colonnes, sommet)) for sommet in product(*choix)]
 
     def admet(self, valeurs: Mapping[str, float], niveaux: Mapping[str, Sequence[float]]) -> bool:

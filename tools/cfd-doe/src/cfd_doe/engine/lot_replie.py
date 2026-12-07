@@ -100,7 +100,7 @@ class LotReplie:
 _HOMOLOGUES = {"DM": "DMB", "DN": "DNB", "alpha": "alphat", "beta": "alphat"}
 
 
-def _pas(vol: Vol, nom: str) -> float | None:
+def pas_de_grille(vol: Vol, nom: str) -> float | None:
     """Le pas de grille de ``nom``, ou de son homologue polaire (δm → δmB…).
 
     Sans lui, une plage tirée du lot en repère engin (δm, δn) serait arrondie au degré, et la
@@ -133,7 +133,7 @@ def _completer_plages(etude: Etude, vol: Vol, lot: LotVol) -> tuple[Etude, dict[
             # le disque des braquages a pour rayon la plage de δm (et de δn) : il doit
             # contenir tout le lot, pas seulement ses extrêmes axe par axe
             m = float(np.max(np.hypot(lot["DM"], lot["DN"]))) if lot.n_instants else 0.0
-        pas = _pas(vol, v) or 1.0
+        pas = pas_de_grille(vol, v) or 1.0
         m = max(pas, math.ceil(m / pas - 1e-9) * pas)
         if v in ("alpha", "beta"):
             m = min(m, ANGLE_MAX - 1.0)

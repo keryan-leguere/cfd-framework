@@ -1,0 +1,87 @@
+# Cas 1 — fusée cruciforme (4 ailettes) : repère polaire (αt, φa), groupe d'ordre 8.
+# Partie 3 : du lot de trajectoires au domaine à calculer (cfd-doe vol).
+nom: E2E — fusée cruciforme, repère polaire
+lot: ../LOT.yaml
+etude: ETUDE.yaml
+
+# Grille de la future table aérodynamique : les nœuds à calculer en sont des sommets.
+grille:
+  mach: [0.1, 0.3, 0.5, 0.7, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.5, 2.0, 2.5, 3.0,
+         3.5, 4.0, 4.7]
+  alphat: {pas: 2.5}
+  phia: {pas: 15}
+  DMB: {pas: 2.5}
+  DNB: {pas: 2.5}
+  DL: {pas: 2.5}
+
+# Paramètres croisés : ils ne sont PAS dans les CSV de trajectoire, on n'en connaît que les
+# bornes. Hypothèse : à chaque point de vol, toute valeur entre le min et le max est également
+# possible (loi uniforme) ; chaque nœud est donc calculé à chaque niveau, avec le même poids.
+parametres:
+  NPR: {de: 1, a: 9, n: 5}           # 1, 3, 5, 7, 9
+
+# Poids d'un instant : impulsion q̄·dt (ce qu'une erreur de coefficient injecte dans le vol).
+poids: impulsion
+hdr: [0.99, 0.999]
+# Deux niveaux de fidélité : « fin » = 99 % de l'impulsion, « grossier » = tout le lot.
+fidelite: {fin: 0.99, grossier: tout}
+# Marge (en cellules) autour des cellules visitées.
+marge: {alphat: 1, phia: 1}
+# Bandes de Mach : description « pavé par bande », pour comparaison seulement.
+bandes: {axe: mach, bornes: [0.1, 0.8, 1.2, 2.0, 3.0, 4.7]}
+# Couverture de tirs non vus : 25 % des tirs tenus à l'écart, 5 tirages.
+validation: {tenus_a_l_ecart: 0.25, tirages: 5, graine: 0}
+
+# Partie 2 : toutes les méthodes de remplissage, construites dans le masque et comparées.
+# Les factoriels « fin » et « grossier » (un par niveau de fidélité) sont ajoutés d'office :
+# ils sont la référence « tout calculer ». Le plan retenu part dans doe.csv ; les autres
+# dans doe_<plan>.csv. Méthodes et hypothèses : ../../00_DOC/02_REMPLISSAGE.md.
+plans:
+  ordre_1:                           # base + un incrément par effet (additivité)
+    type: decomposition
+    ordre: 1
+    controle: {fraction: 0.15}
+  ordre_2:                           # + incréments croisés deux à deux
+    type: decomposition
+    ordre: 2
+    controle: {fraction: 0.10}
+  etoile:                            # un facteur à la fois : dégrossissage, pas une base
+    type: etoile
+  composite:                         # polynôme de degré 2, pavé du masque à chaque Mach
+    type: composite_centre
+    test: 0.15
+  box_behnken:
+    type: box_behnken
+    test: 0.15
+  creuse:                            # grille creuse de Smolyak
+    type: grille_creuse
+    niveau: 2
+    test: 0.15
+  lhs:                               # métamodèle (krigeage) sur un hypercube latin
+    type: lhs
+    regle: 30
+    test: 0.15
+    graine: 1
+  halton:
+    type: halton
+    regle: 30
+    test: 0.15
+  sobol:
+    type: sobol
+    regle: 30
+    test: 0.15
+  krigeage:                          # chaque point là où la variance a priori est maximale
+    type: krigeage
+    regle: 20
+    portee: 0.3
+    test: 0.15
+  adaptatif:                         # lot initial ; les suivants dépendent des résultats
+    type: adaptatif
+    test: 0.15
+  multi_fidelite:                    # Euler (BF) + RANS (HF) emboîtés
+    type: multi_fidelite
+    regle: 30
+    regle_hf: 8
+    test: 0.15
+# Le plan écrit dans doe.csv : à choisir sur la comparaison (05_PARTIE2/plans.csv).
+retenu: krigeage

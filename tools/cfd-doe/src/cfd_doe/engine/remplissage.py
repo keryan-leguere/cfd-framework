@@ -176,13 +176,16 @@ class Contexte:
 
     @property
     def grille_colonnes(self) -> dict[str, tuple[float, ...]]:
-        """Niveaux de chaque colonne d'un point : Mach, paramètres, variables."""
-        grille: dict[str, tuple[float, ...]] = dict(self.niveaux)
-        if self.machs:
-            grille["mach"] = tuple(self.machs)
-        for p in self.parametres:
-            grille[p.nom] = p.niveaux
-        return grille
+        """Niveaux de chaque colonne d'un point : Mach, paramètres, variables (triés)."""
+        cache: dict[str, tuple[float, ...]] | None = self.__dict__.get("_grille_colonnes")
+        if cache is None:
+            cache = {v: tuple(sorted(n)) for v, n in self.niveaux.items()}
+            if self.machs:
+                cache["mach"] = tuple(sorted(self.machs))
+            for p in self.parametres:
+                cache[p.nom] = tuple(sorted(p.niveaux))
+            object.__setattr__(self, "_grille_colonnes", cache)
+        return cache
 
     def admis(self, valeurs: Mapping[str, float]) -> bool:
         """Le point est-il dans le masque (toujours vrai sans masque) ?
@@ -193,10 +196,21 @@ class Contexte:
         """
         if self.masque is None:
             return True
+        # Les plans sur grille et leurs contrôles interrogent souvent les mêmes nœuds.
+        memo: dict[tuple[float, ...], bool] = self.__dict__.setdefault("_admis", {})
+        try:
+            cle = tuple(round(float(valeurs[c]), 9) + 0.0 for c in self.colonnes)
+        except KeyError:
+            cle = None
+        if cle is not None and cle in memo:
+            return memo[cle]
         sommets = self.masque.sommets(valeurs, self.grille_colonnes)
-        if sommets is None:
-            return False
-        return all(self._sommet_admis(sommet, valeurs, 1) for sommet in sommets)
+        ok = sommets is not None and all(
+            self._sommet_admis(sommet, valeurs, 1) for sommet in sommets
+        )
+        if cle is not None:
+            memo[cle] = ok
+        return ok
 
     def _sommet_admis(
         self, sommet: Mapping[str, float], valeurs: Mapping[str, float], profondeur: int
@@ -1006,22 +1020,45 @@ def _controle_croise(
     cible = max(int(demande.get("minimum", 5)), math.ceil(fraction * ch.par_condition()))
     rng = np.random.default_rng(int(demande.get("graine", 0)))
 
-    candidats: list[tuple[dict[str, float], dict[str, float]]] = []
     noms_params = [p.nom for p in c.parametres]
-    for noeud in product(*(niveaux[v] for v in c.libres)):
-        angles = dict(zip(c.libres, noeud))
-        if c.placer({**c.reference, **angles}) is None:
-            continue
-        for combinaison in product(*(p.niveaux for p in c.parametres)):
-            params = dict(zip(noms_params, combinaison))
-            actifs = sum(
-                abs(params[e] - parametres[e].nominal) > 1e-9
-                if e in parametres
-                else abs(angles[e] - c.reference[e]) > 1e-9
-                for e in effets
-            )
-            if actifs >= 2:
-                candidats.append((angles, params))
+
+    def croise(angles: Mapping[str, float], params: Mapping[str, float]) -> bool:
+        actifs = sum(
+            abs(params[e] - parametres[e].nominal) > 1e-9
+            if e in parametres
+            else abs(angles[e] - c.reference[e]) > 1e-9
+            for e in effets
+        )
+        return actifs >= 2
+
+    Candidat = tuple[dict[str, float], dict[str, float]]
+    candidats: list[Candidat] = []
+    # Avec un masque (partie 3), les candidats sont ses nœuds, Mach par Mach : tirer dans toute
+    # la grille puis rejeter presque tout coûterait un parcours de la grille à chaque Mach.
+    par_mach: dict[float | None, list[Candidat]] | None = None
+    if c.masque is not None and set(c.libres) <= set(c.masque.colonnes):
+        par_mach = {}
+        for n in c.masque.noeuds():
+            angles = {v: n[v] for v in c.libres}
+            params = {nom: n.get(nom, parametres[nom].nominal) for nom in noms_params}
+            if not all(
+                any(abs(params[nom] - x) <= 1e-9 for x in niveaux.get(nom, (params[nom],)))
+                for nom in noms_params
+            ) or not all(any(abs(angles[v] - x) <= 1e-9 for x in niveaux[v]) for v in c.libres):
+                continue  # nœud hors des niveaux de ce plan
+            if croise(angles, params):
+                m = n.get("mach")
+                par_mach.setdefault(None if m is None else round(m, 9), []).append((angles, params))
+        candidats = [x for liste in par_mach.values() for x in liste]
+    else:
+        for noeud in product(*(niveaux[v] for v in c.libres)):
+            angles = dict(zip(c.libres, noeud))
+            if c.placer({**c.reference, **angles}) is None:
+                continue
+            for combinaison in product(*(p.niveaux for p in c.parametres)):
+                params = dict(zip(noms_params, combinaison))
+                if croise(angles, params):
+                    candidats.append((angles, params))
     if not candidats:
         ch.avertissements.append("contrôle : aucun nœud où deux effets sont actifs ensemble")
         return 0
@@ -1034,10 +1071,14 @@ def _controle_croise(
     total = 0
     for mach in ch.conditions():
         ajoutes = 0
-        for i in rng.permutation(len(candidats)):
+        if par_mach is None:
+            ici = candidats
+        else:
+            ici = par_mach.get(None if mach is None else round(mach, 9), par_mach.get(None, []))
+        for i in rng.permutation(len(ici)):
             if ajoutes >= cible:
                 break
-            angles, params = candidats[int(i)]
+            angles, params = ici[int(i)]
             if ch.contient({**c.reference, **angles}, params, mach):
                 continue
             ajoutes += ch.ajouter(
@@ -1076,11 +1117,24 @@ def _hors_contraintes(c: Contexte, angles: Mapping[str, float]) -> bool:
 
 
 def _structure(
-    ch: _Chantier, bruts: Sequence[tuple[float, ...]], table: str, detail: str
+    ch: _Chantier,
+    bruts: Sequence[tuple[float, ...]],
+    table: str,
+    detail: str,
+    termes: int | None = None,
 ) -> list[str]:
-    """Place un plan défini sur [-1, 1]^k ; renvoie les facteurs."""
+    """Place un plan défini sur [-1, 1]^k ; renvoie les facteurs.
+
+    Avec un masque (partie 3), voir :func:`_structure_masque` : le pavé du plan est, à chaque
+    Mach, celui des nœuds du masque, et un point hors du masque est ramené sur le nœud le plus
+    proche. ``termes`` : nombre de coefficients du modèle, pour signaler un Mach où le plan
+    n'a plus assez de points distincts.
+    """
     c = ch.c
     facteurs, continus, discrets = _facteurs(c)
+    if c.masque is not None:
+        _structure_masque(ch, bruts, table, detail, facteurs, termes)
+        return facteurs
     plages = {**c.boite, **{p.nom: p.plage for p in continus}}
     # Un plan structuré vit dans un pavé : celui des braquages est inscrit dans le disque.
     for disque in {k for sd in c.sous_domaines for k in sd.contraintes if isinstance(k, Disque)}:
@@ -1112,6 +1166,100 @@ def _structure(
             "est incomplet, le modèle y extrapole"
         )
     return facteurs
+
+
+def _structure_masque(
+    ch: _Chantier,
+    bruts: Sequence[tuple[float, ...]],
+    table: str,
+    detail: str,
+    facteurs: Sequence[str],
+    termes: int | None,
+) -> None:
+    """Le plan structuré dans le masque, Mach par Mach.
+
+    Le masque d'un lot de trajectoires est un tube étroit : posé sur le pavé de tout le
+    sous-domaine, un plan composite y perd presque tous ses points. Ici, à chaque Mach, le pavé
+    du plan est celui des nœuds du masque à ce Mach (variables et paramètres continus), et
+    chaque point qui n'est pas admis (hors du masque, ou hors du disque des braquages) est
+    **ramené sur le nœud du masque le plus proche**, en coordonnées normées par ce pavé. Le
+    plan garde ainsi son nombre de points et sa forme générale, pas son orthogonalité : le
+    polynôme s'ajuste en moindres carrés, et un Mach où il reste moins de points distincts que
+    de coefficients est signalé.
+    """
+    c = ch.c
+    assert c.masque is not None
+    _, continus, discrets = _facteurs(c)
+    nominal = {p.nom: p.nominal for p in c.parametres}
+    plages_params = {p.nom: p.plage for p in continus}
+    colonnes = c.masque.colonnes
+    noeuds = c.masque.noeuds()
+    nom = ch.bloc(table, detail=detail)
+    machs: list[float | None] = list(c.machs) or [None]
+    ramenes = places = 0
+    pauvres: list[str] = []
+    for mach in machs:
+        ici = [
+            n for n in noeuds if mach is None or "mach" not in n or abs(n["mach"] - mach) <= 1e-9
+        ]
+        if not ici:
+            continue
+        coords = np.array(
+            [[n.get(f, c.reference.get(f, nominal.get(f, 0.0))) for f in facteurs] for n in ici],
+            dtype=float,
+        )
+        bas, haut = coords.min(axis=0), coords.max(axis=0)
+        for j, f in enumerate(facteurs):
+            if f not in colonnes:  # facteur que le masque ne contraint pas : toute sa plage
+                plage = plages_params.get(f, c.boite.get(f))
+                if plage is not None:
+                    bas[j], haut[j] = plage.bas, plage.haut
+        echelle = np.where(haut > bas, haut - bas, 1.0)
+        avant = len(ch.points)
+        for u in bruts:
+            x = (bas + haut) / 2 + np.asarray(u, dtype=float) * (haut - bas) / 2
+            valeurs = dict(zip(facteurs, x.tolist()))
+            if not _admis_structure(c, valeurs, mach):
+                k = int(np.argmin((((coords - x) / echelle) ** 2).sum(axis=1)))
+                valeurs = dict(zip(facteurs, coords[k].tolist()))
+                ramenes += 1
+            places += 1
+            angles = {**c.reference, **{f: v for f, v in valeurs.items() if f in c.boite}}
+            params = {f: v for f, v in valeurs.items() if f not in c.boite}
+            for combinaison in _combinaisons_discretes(discrets):
+                ch.ajouter(
+                    angles,
+                    {**params, **combinaison},
+                    table=nom,
+                    replier=True,
+                    machs=None if mach is None else [mach],
+                )
+        distincts = len(ch.points) - avant
+        if termes is not None and distincts < termes * max(
+            1, len(_combinaisons_discretes(discrets))
+        ):
+            pauvres.append(f"{'—' if mach is None else f'{mach:g}'} ({distincts})")
+    ch.avertissements.append(
+        "masque : pavé du plan = pavé des nœuds du masque, à chaque Mach ; "
+        f"{ramenes} point(s) sur {places} ramené(s) sur le nœud du masque le plus proche "
+        "(le plan perd son orthogonalité : ajustement en moindres carrés)"
+    )
+    if pauvres:
+        ch.avertissements.append(
+            f"moins de points distincts que les {termes} coefficients du modèle à Mach "
+            f"{', '.join(pauvres)} : le polynôme y est sous-déterminé"
+        )
+
+
+def _admis_structure(c: Contexte, valeurs: Mapping[str, float], mach: float | None) -> bool:
+    """Le point du plan, une fois replié, est-il admis par le masque (et dans les contraintes) ?"""
+    angles = {v: float(valeurs.get(v, c.reference[v])) for v in c.variables}
+    ramene = c.replier(angles)
+    if ramene is None:
+        return False
+    params = {p.nom: float(valeurs.get(p.nom, p.nominal)) for p in c.parametres}
+    point = {**params, **ramene[0], **({} if mach is None else {"mach": mach})}
+    return c.admis(point)
 
 
 def _test(
@@ -1162,7 +1310,13 @@ def _composite_centre(ch: _Chantier) -> PlanDOE:
     if fraction not in (0, 1):
         raise ErreurRemplissage(f"plan {ch.spec.nom} : fraction 0 (complet) ou 1 (demi)")
     bruts = generateurs.composite_centre(k, fraction)
-    _structure(ch, bruts, "composite centré", f"{len(bruts)} points bruts sur {k} facteurs")
+    _structure(
+        ch,
+        bruts,
+        "composite centré",
+        f"{len(bruts)} points bruts sur {k} facteurs",
+        (k + 1) * (k + 2) // 2,
+    )
     n_test = _test(ch, facteurs)
     return ch.clore(
         "Composite centré" + (" ½" if fraction else ""),
@@ -1180,7 +1334,13 @@ def _box_behnken(ch: _Chantier) -> PlanDOE:
     if k < 3:
         raise ErreurRemplissage(f"plan {ch.spec.nom} : il faut au moins 3 facteurs continus")
     bruts = generateurs.box_behnken(k)
-    _structure(ch, bruts, "Box-Behnken", f"{len(bruts)} points bruts sur {k} facteurs")
+    _structure(
+        ch,
+        bruts,
+        "Box-Behnken",
+        f"{len(bruts)} points bruts sur {k} facteurs",
+        (k + 1) * (k + 2) // 2,
+    )
     n_test = _test(ch, facteurs)
     return ch.clore(
         "Box-Behnken",
@@ -1273,9 +1433,25 @@ def _cellules_masque(
     base = {p.nom: p.niveaux[0] for p in c.parametres}
     if mach is not None:
         base["mach"] = mach
-    niveaux = [tuple(c.niveaux[v]) for v in libres]
+    niveaux = [tuple(sorted(c.niveaux[v])) for v in libres]
+    # Le coin bas d'une cellule retenue est un nœud du masque : on part des nœuds du masque à
+    # ce Mach (paramètres et variables fixées compris) plutôt que de parcourir toute la grille.
+    rang = [{round(x, 9) + 0.0: i for i, x in enumerate(n)} for n in niveaux]
+    contraintes = {**base, **fixes}
+    coins: set[tuple[int, ...]] = set()
+    for noeud in m.noeuds():
+        if any(col in noeud and abs(noeud[col] - val) > 1e-9 for col, val in contraintes.items()):
+            continue
+        indices = []
+        for k, v in enumerate(libres):
+            i = rang[k].get(round(noeud.get(v, c.reference[v]), 9) + 0.0)
+            if i is None or i >= len(niveaux[k]) - 1:
+                break
+            indices.append(i)
+        else:
+            coins.add(tuple(indices))
     cellules: list[tuple[tuple[float, float], ...]] = []
-    for bas in product(*(range(len(n) - 1) for n in niveaux)):
+    for bas in sorted(coins):
         sommets = product(*((niveaux[k][i], niveaux[k][i + 1]) for k, i in enumerate(bas)))
         if all(
             m.contient({**base, **fixes, **dict(zip(libres, s))}, defaut=c.reference)
@@ -1824,3 +2000,58 @@ def ecrire_csv(plan: PlanDOE, contexte: Contexte, chemin: Path) -> int:
                 )
             ecrivain.writerow([ligne[col] for col in colonnes])
     return len(points)
+
+
+#: Colonnes de ``plans.csv`` (:func:`ecrire_comparaison`).
+COLONNES_COMPARAISON = (
+    "plan",
+    "retenu",
+    "type",
+    "methode",
+    "precision",
+    "hypothese",
+    "calcul",
+    "controle",
+    "test",
+    "total",
+    "basse_fidelite",
+    "haute_fidelite",
+    "par_mach_min",
+    "par_mach_max",
+    "avertissements",
+)
+
+
+def ecrire_comparaison(resultat: Resultat, chemin: Path) -> int:
+    """Écrit la comparaison des plans (``plans.csv``, tabulations) ; renvoie le nombre de plans.
+
+    Une ligne par plan, dans l'ordre du fichier : nombre de calculs par rôle et par fidélité,
+    étendue par Mach, précision attendue, hypothèse et avertissements. C'est ce qu'un tableau
+    de rapport reprend (la synthèse de ``03_E2E_VOL`` le lit).
+    """
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    with chemin.open("w", encoding="utf-8", newline="") as fichier:
+        ecrivain = csv.writer(fichier, delimiter="\t", lineterminator="\n")
+        ecrivain.writerow(COLONNES_COMPARAISON)
+        for plan in resultat.plans:
+            par_mach = list(plan.par_mach().values())
+            ecrivain.writerow(
+                [
+                    plan.nom,
+                    "oui" if plan is resultat.retenu else "",
+                    plan.spec.type,
+                    plan.titre,
+                    plan.niveau_precision.court,
+                    plan.hypothese,
+                    plan.compter(ROLE_CALCUL),
+                    plan.compter(ROLE_CONTROLE),
+                    plan.compter(ROLE_TEST),
+                    len(plan.points),
+                    plan.compter(fidelite="BF") if plan.fidelites else "",
+                    plan.compter(fidelite="HF") if plan.fidelites else "",
+                    min(par_mach) if par_mach else "",
+                    max(par_mach) if par_mach else "",
+                    " | ".join(plan.avertissements),
+                ]
+            )
+    return len(resultat.plans)

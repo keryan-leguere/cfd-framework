@@ -12,8 +12,10 @@
       DM: {pas: 2.5, de: -20, a: 20} # bornes imposées
       altitude: [0, 5000, 10000, 20000]   # grandeur du lot : lue à chaque instant
     parametres:                      # axes croisés : NE viennent PAS de la trajectoire,
-      NPR: [1, 10, 100, 1000, 3000]  # chaque point de vol est calculé à chaque niveau
+      NPR: {de: 1, a: 9, n: 5}       # chaque point de vol est calculé à chaque niveau
+      # NPR: [1, 3, 5, 7, 9]         # … ou les niveaux ; {de, a, pas} aussi
     plans: {masque: {type: factoriel}}   # plans de la partie 2 (REMPLISSAGE_VOL.yaml généré)
+    retenu: masque                   # le plan écrit dans doe.csv (défaut : le niveau le plus large)
     poids: impulsion                 # temps | impulsion (q̄·dt) | uniforme : pondère les HDR
     hdr: [0.99, 0.999]               # parts du poids comparées dans le rapport
     marge: {alpha: 1, beta: 1}       # cellules ajoutées de part et d'autre, par axe
@@ -29,10 +31,16 @@
     sortie: {dossier: DOMAINE_VOL}
 
 Les chemins sont relatifs au fichier. Clés inconnues refusées.
+
+**Paramètres croisés.** Seules leurs bornes sont connues (pas de colonne dans le lot) : on fait
+l'hypothèse que chaque point de vol peut les rencontrer toutes, avec la même chance, du min au
+max (loi uniforme). Rien ne les réduit donc : chaque nœud du masque est calculé à chacun de
+leurs niveaux, et leur poids est le même à chaque niveau.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,7 +49,7 @@ from typing import Any
 import yaml
 
 from cfd_doe.data.etude import ErreurEtude
-from cfd_doe.data.format import formater_nombre
+from cfd_doe.data.format import DECIMALES_NOEUD, formater_nombre
 
 __all__ = ["POIDS", "AxeGrille", "ErreurVol", "Validation", "Vol", "charger_vol", "vol_depuis_dict"]
 
@@ -55,6 +63,7 @@ _CLES = {
     "grille",
     "parametres",
     "plans",
+    "retenu",
     "poids",
     "hdr",
     "fidelite",
@@ -123,6 +132,8 @@ class Vol:
     parametres: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
     #: Plans de la partie 2, recopiés tels quels dans le REMPLISSAGE_VOL.yaml généré.
     plans: Mapping[str, Any] = field(default_factory=dict)
+    #: Plan écrit dans ``doe.csv`` (``None`` : le niveau de fidélité le plus large).
+    retenu: str | None = None
     #: Niveaux de fidélité, du plus étroit au plus large : (nom, part du poids ; ``None`` = tout).
     fidelite: tuple[tuple[str, float | None], ...] = ()
 
@@ -281,18 +292,16 @@ def vol_depuis_dict(d: Mapping[str, Any], base: Path, source: str = "") -> Vol:
         raise ErreurVol(f"etude : fichier introuvable : {base / str(etude)}")
     bruts = d.get("parametres") or {}
     if not isinstance(bruts, Mapping):
-        raise ErreurVol("parametres : {nom: [niveaux]}")
+        raise ErreurVol("parametres : {nom: [niveaux]} ou {nom: {de, a, n | pas}}")
     parametres: dict[str, tuple[float, ...]] = {}
-    for nom, niveaux in bruts.items():
+    for nom, spec in bruts.items():
         ou = f"parametres.{nom}"
         if str(nom) in axes:
             raise ErreurVol(
                 f"{ou} : déjà un axe de la grille ; un paramètre croisé ne se lit pas "
                 "sur la trajectoire, il n'y figure pas"
             )
-        if not isinstance(niveaux, list) or not niveaux:
-            raise ErreurVol(f"{ou} : une liste de niveaux")
-        valeurs = tuple(sorted(_nombre(v, ou) for v in niveaux))
+        valeurs = _niveaux_parametre(spec, ou)
         if len(set(valeurs)) != len(valeurs):
             raise ErreurVol(f"{ou} : niveau en double")
         parametres[str(nom)] = valeurs
@@ -301,6 +310,11 @@ def vol_depuis_dict(d: Mapping[str, Any], base: Path, source: str = "") -> Vol:
         raise ErreurVol("plans : {nom: {type: …}} (format du fichier de remplissage)")
     if plans and etude is None:
         raise ErreurVol("plans : demande une etude (la partie 2 remplit ses sous-domaines)")
+    retenu = d.get("retenu")
+    # Les plans écrits : les factoriels par niveau de fidélité (ou « masque »), puis ceux d'ici.
+    connus = [*(nom for nom, _ in fidelite), *([] if fidelite else ["masque"]), *map(str, plans)]
+    if retenu is not None and str(retenu) not in connus:
+        raise ErreurVol(f"retenu : {retenu!r} n'est pas un des plans ({', '.join(connus)})")
     return Vol(
         lot=lot,
         grille=grille,
@@ -319,7 +333,41 @@ def vol_depuis_dict(d: Mapping[str, Any], base: Path, source: str = "") -> Vol:
         source=source,
         parametres=parametres,
         plans=dict(plans),
+        retenu=None if retenu is None else str(retenu),
     )
+
+
+def _niveaux_parametre(spec: Any, ou: str) -> tuple[float, ...]:
+    """Niveaux d'un paramètre croisé : une liste, ``{de, a, n}`` ou ``{de, a, pas}`` (bornes comprises)."""
+    if isinstance(spec, list):
+        if not spec:
+            raise ErreurVol(f"{ou} : une liste de niveaux non vide")
+        return tuple(sorted(_nombre(v, ou) for v in spec))
+    if not isinstance(spec, Mapping):
+        raise ErreurVol(f"{ou} : une liste de niveaux, ou {{de, a, n}}, ou {{de, a, pas}}")
+    inconnues = set(spec) - {"de", "a", "n", "pas"}
+    if inconnues:
+        raise ErreurVol(f"{ou} : clé(s) inconnue(s) {', '.join(sorted(map(str, inconnues)))}")
+    if "de" not in spec or "a" not in spec:
+        raise ErreurVol(f"{ou} : de et a (les bornes) sont obligatoires")
+    de, a = _nombre(spec["de"], f"{ou}.de"), _nombre(spec["a"], f"{ou}.a")
+    if a <= de:
+        raise ErreurVol(f"{ou} : a doit dépasser de")
+    if ("n" in spec) == ("pas" in spec):
+        raise ErreurVol(f"{ou} : soit n (nombre de niveaux), soit pas")
+    if "n" in spec:
+        n = _entier(spec["n"], f"{ou}.n", 2)
+        return tuple(round(de + (a - de) * k / (n - 1), DECIMALES_NOEUD) + 0.0 for k in range(n))
+    pas = _nombre(spec["pas"], f"{ou}.pas")
+    if pas <= 0:
+        raise ErreurVol(f"{ou}.pas : un pas positif")
+    n = math.floor((a - de) / pas + 1e-9)
+    niveaux = [round(de + k * pas, DECIMALES_NOEUD) + 0.0 for k in range(n + 1)]
+    if abs(niveaux[-1] - a) > 1e-9 * max(1.0, abs(a)):
+        raise ErreurVol(
+            f"{ou} : (a − de) doit être un multiple du pas, pour garder les deux bornes"
+        )
+    return tuple(niveaux)
 
 
 def charger_vol(chemin: str | Path) -> Vol:

@@ -18,8 +18,7 @@ lot:
     DM: dm
     DN: dn
   unites: {t: s, altitude: m, angle: deg}
-  autres:
-    NPR: info            # ne vient pas de la trajectoire : croisé dans VOL.yaml (parametres)
+  autres:                # colonnes libres : figures et tableaux seulement (info)
     PARA1: info
     PARA2: info
     PARA3: info
@@ -27,3 +26,5 @@ lot:
     seuils:
       - {nom: Fin de propulsion, maximum: mach}
   phases: [propulsé, balistique]
+# NPR n'est pas dans les CSV : on n'en connaît que les bornes, déclarées dans VOL.yaml
+# (parametres), où il est croisé avec chaque point de vol.
