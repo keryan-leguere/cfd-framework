@@ -240,7 +240,7 @@ POINT: dict[str, Any] = {"mach": 0.9, "alpha": 8.0, "beta": 3.0, "xg": 1.05, "yg
                          "ipropu": 1, "dm": 5.0, "dn": 0.0}
 NOMS = ("cx", "cy", "cz", "cl", "cm", "cn")
 SONDES = (*(f"valid_tab_{n}" for n in ("cx", "cz", "cm", "cy", "cl", "cn", "dcxp", "dcmg", "dczr", "dcxb")),
-          *(f"valid_dsp_{n}" for n in ("cx", "cz", "cm", "cy", "cl", "cn", "dcxp", "dcmg")))
+          *(f"valid_dsp_{n}{s}" for n in ("cx", "cz", "cm", "cy", "cl", "cn", "dcxp", "dcmg") for s in ("_nom", "")))
 
 
 def _construire(dossier: Path, nom: str, fflags: str) -> None:
@@ -558,7 +558,7 @@ def test_sondes_facultatives(bibliotheques: dict[str, Any]) -> None:
 @avec_compilateur
 def test_calcul_aero_elementaire_vide(modele: Any) -> None:
     sortie = modele.calcul_aero_elementaire(_plan().iloc[:0])
-    assert len(sortie) == 0 and list(sortie.columns)[-25:] == [*NOMS, "ierr", *SONDES]
+    assert len(sortie) == 0 and list(sortie.columns)[-(7 + len(SONDES)):] == [*NOMS, "ierr", *SONDES]
 
 
 # -- surcouche : paramètres standard ------------------------------------------
@@ -1949,8 +1949,10 @@ def test_n_tirage(modele: Any) -> None:
     assert res[list(modele.arguments_dispersion)].drop_duplicates().shape[0] == 30
     again = modele.calcul_aero_elementaire(df, n_tirage=30, graine=5)
     assert again[list(modele.arguments_dispersion)].equals(res[list(modele.arguments_dispersion)])
-    for coeff, (arg_b, arg_f) in modele.correspondance().items():  # B + F·table, au bit près
-        attendu = (res[arg_b] if arg_b else 0.0) + res[arg_f] * res[f"valid_tab_{coeff.lower()}"]
+    for coeff, (arg_b, arg_f) in modele.correspondance().items():  # B + F·nominale, au bit près
+        nominale = res[f"valid_dsp_{coeff.lower()}_nom"]
+        assert np.array_equal(nominale, res[f"valid_tab_{coeff.lower()}"], equal_nan=True), coeff  # ici : la table
+        attendu = (res[arg_b] if arg_b else 0.0) + res[arg_f] * nominale
         assert np.array_equal(res[f"valid_dsp_{coeff.lower()}"], attendu, equal_nan=True), coeff
     # calcul_aero : la même chose en paramètres standard
     std = pd.DataFrame([{"mach": 0.9, "alpha": a, "beta": 3.0, "xg_mm": 1050.0, "yg_mm": 0.0, "zg_mm": 0.0,
@@ -1996,10 +1998,16 @@ def test_vers_cfd_dispersion(modele: Any) -> None:
     assert not set(modele.arguments_dispersion) & set(plat.columns)  # renommés, pas dupliqués
     assert {"CX_Biais", "CX_FE", "CY_Biais", "CY_FE", "tirage", "CX", "CX_nominal"} <= set(plat.columns)
     assert (plat["CY_Biais"] == 0.0).all() and plat["CX_FE"].equals(sortie["fcx"])
-    assert plat["CX"].equals(sortie["valid_dsp_cx"]) and plat["CX_nominal"].equals(sortie["valid_tab_cx"])
+    assert plat["CX"].equals(sortie["valid_dsp_cx"]) and plat["CX_nominal"].equals(sortie["valid_dsp_cx_nom"])
     verdicts = cd.valider_lot(plat, modele.lois(), unique_par=("tirage",))
     assert verdicts["valide"].all(), verdicts.loc[~verdicts["valide"], ["coefficient", "composante", "motif"]]
     assert "CX" not in modele.vers_cfd_dispersion(sortie, sondes=False)
+    assert modele.vers_cfd_dispersion(sortie, sondes=True).equals(plat)
+    # sondes d'un autre nom (un autre code) : None les saute, True refuse en les nommant
+    autre = sortie.rename(columns={"valid_dsp_cy_nom": "valid_nom_cy"})
+    assert "CY" not in modele.vers_cfd_dispersion(autre) and "CX" in modele.vers_cfd_dispersion(autre)
+    with pytest.raises(mf.ErreurModele, match=r"valid_dsp_cy_nom .*SONDE_NOMINALE.*valid_nom_cy"):
+        modele.vers_cfd_dispersion(autre, sondes=True)
     with pytest.raises(mf.ErreurModele, match="absente"):
         modele.vers_cfd_dispersion(sortie.drop(columns="tirage"))
 
@@ -2134,9 +2142,9 @@ print(json.dumps(sortie))
 @pytest.mark.parametrize(("faute", "avant", "apres", "en_echec"), [
     # AERDSP branché de travers : le facteur de CL appliqué à CY
     ("branchement", "      CY = SFCY * CY", "      CY = SFCL * CY", {"C2", "C3", "C4", "C5"}),
-    # dispersion appliquée avant la sonde de table : la table « lue » devient la valeur dispersée
-    ("ordre", "      VALID_TAB_CX = CX\n      CX = SBCX + SFCX * CX",
-     "      CX = SBCX + SFCX * CX\n      VALID_TAB_CX = CX", {"C2", "C3", "C4", "C6"}),
+    # dispersion appliquée avant la sonde nominale : la « nominale » devient la valeur dispersée
+    ("ordre", "      VALID_DSP_CX_NOM = CX\n      CX = SBCX + SFCX * CX",
+     "      CX = SBCX + SFCX * CX\n      VALID_DSP_CX_NOM = CX", {"C2", "C3", "C4", "C6"}),
 ])
 def test_dispersion_faute_fortran_detectee(tmp_path: Path, faute: str, avant: str, apres: str,
                                            en_echec: set[str]) -> None:
@@ -2147,6 +2155,94 @@ def test_dispersion_faute_fortran_detectee(tmp_path: Path, faute: str, avant: st
     assert res.returncode == 2, res.stdout + res.stderr
     controles = json.loads((tmp_path / "F" / "resume.json").read_text())["controles"]
     assert {c["nom"].split()[0] for c in controles if not c["conforme"]} == en_echec
+
+
+@avec_compilateur
+def test_dczr_par_dependance(modele: Any) -> None:
+    """DCZR déclarée par ce que le code calcule (alpha_rad = alpha / DEG) : alpha retrouvé, la table au bit près."""
+    from cfd_validation import relire_tables
+    from cfd_validation.engine.bornes_tables import verifier_bornes
+    from cfd_validation.engine.interpolation_tables import verifier_interpolation
+
+    for dossier in (VALIDATION, PRODUCTION):
+        tm = _charger_tables(dossier, f"tables_dependance_{dossier.name}")
+        t = tm.declarer_dczr_dependance(modele)
+        assert t.tolerance.exacte  # aucune tolérance déclarée, quand l'inverse en demandait une
+        lecture = relire_tables([t], modele.calcul_aero_elementaire, tm.DEFAUTS, combinaisons={"beta": [-5.0, 5.0]})
+        assert lecture.conforme and (lecture.tables[0].resultats["ulp"] == 0).all()
+        assert len(lecture.tables[0].resultats) == 49 * 3
+        for verifier in (verifier_bornes, verifier_interpolation):
+            assert verifier([t], modele.calcul_aero_elementaire, tm.DEFAUTS).conforme
+
+
+@avec_compilateur
+def test_dcmg_par_dependance_bute_sur_la_coupure(modele: Any) -> None:
+    """En (alphaT, phiA), phiA = −180° n'est l'image d'aucun (alpha, beta) : refusé et nommé, pas jugé faux."""
+    import dataclasses
+
+    from cfd_validation import Dependance, ErreurTable, relire_tables
+
+    deg = 57.295779513082321
+
+    def angles(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        return df["alpha"].to_numpy() / deg, df["beta"].to_numpy() / deg
+
+    def alphat(df: pd.DataFrame) -> np.ndarray:
+        a, b = angles(df)
+        return np.arccos(np.clip(np.cos(a) * np.cos(b), -1.0, 1.0)) * deg
+
+    def phia(df: pd.DataFrame) -> np.ndarray:
+        a, b = angles(df)
+        return np.arctan2(np.sin(b), np.sin(a) * np.cos(b)) * deg
+
+    tm = _charger_tables(VALIDATION, "tables_dcmg_dependance")
+    bornes = {"alpha": (-45.0, 45.0), "beta": (-45.0, 45.0)}
+    dcmg = next(t for t in tm.declarer_tables(modele) if t.nom == "DCMG")
+    par_dependance = dataclasses.replace(dcmg, vers_entrees=None, dependances={
+        "alphat": Dependance(("alpha", "beta"), relation=alphat, bornes=bornes),
+        "phia": Dependance(("alpha", "beta"), relation=phia, bornes=bornes)})
+    with pytest.raises(ErreurTable, match=r"1050/5250 point\(s\) sans solution .*phia=-180"):
+        relire_tables([par_dependance], modele.calcul_aero_elementaire, tm.DEFAUTS)
+
+
+@avec_compilateur
+@avec_dispersion
+def test_dispersion_calcul_entre_table_et_dispersion(tmp_path: Path) -> None:
+    """Un calcul entre la table et la dispersion (CY ×1,5) : la nominale est la référence, le test reste conforme."""
+    copie = _construire_fautif(tmp_path, "entre", "      VALID_TAB_CY = CY\n      VALID_DSP_CY_NOM = CY\n",
+                               "      VALID_TAB_CY = CY\n      CY = 1.5D0 * CY\n      VALID_DSP_CY_NOM = CY\n")
+    res = subprocess.run([sys.executable, str(copie / "VALIDATION" / "05_DISPERSION" / "05_dispersion.py"),
+                          "--sortie", str(tmp_path / "F"), "--sans-figures", "--tirages", "200"],
+                         capture_output=True, text=True, env={**os.environ, "MPLBACKEND": "Agg"})
+    assert res.returncode == 0, res.stdout + res.stderr
+    c4 = pd.read_csv(tmp_path / "F" / "RESULTATS" / "C4_reponse.csv")
+    assert (c4["identiques"] == c4["n"]).all()  # dispersée = B + F·nominale, au bit près, CY compris
+
+
+@avec_compilateur
+@avec_dispersion
+def test_dispersion_sondes_absentes_nommees(bibliotheques: dict[str, Any]) -> None:
+    """Des sondes que le code n'a pas (noms d'un autre code) : une erreur qui les nomme, pas un KeyError."""
+    script = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(VALIDATION)!r})
+import controle_dispersion
+import dispersion_modele as cfg
+from tables_modele import charger_modele
+
+cfg.SONDES["CY"] = ("valid_dsp_cy_nominale", "valid_dsp_cy")
+modele = charger_modele("aerolib_t0", {str(bibliotheques["dossier"])!r})
+try:
+    controle_dispersion.executer(modele, sortie=Path({str(bibliotheques["dossier"] / "x05")!r}), identifiant="X",
+                                 scenario="s", metadonnees={{}}, n_tirages=20, figures=False, polaires=False)
+except ValueError as e:
+    print("ERREUR", e)
+"""
+    res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert "ERREUR sondes de dispersion absentes" in res.stdout and "CY : valid_dsp_cy_nominale" in res.stdout
+    assert "valid_dsp_cy_nom," in res.stdout  # la liste des sondes que le code rend
 
 
 # -- Le générique ne sait rien des dispersions ; le modèle s'en passe ---------------------
@@ -2219,3 +2315,28 @@ def test_exemples_sans_sonde_de_dispersion(tmp_path: Path) -> None:
     if importlib.util.find_spec("cfd_dispersion") and importlib.util.find_spec("cfd_plot"):
         res = lancer("exemple_dispersion.py", "-n", "5", "--sortie", str(tmp_path / "F"), "--jobs", "1")
         assert res.returncode == 0 and "pas de sonde après dispersion" in res.stdout, res.stdout + res.stderr
+
+
+# -- OUTILS/inspecter_modele.py : la page d'inspection, sur le code compilé ------------
+
+
+@avec_compilateur
+def test_inspection_du_modele(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
+    """Les dix tables lues dans le COMMON, les huit lois rattachées, une page autonome."""
+    sortie = tmp_path / "inspection.html"
+    code = _outil("inspecter_modele").main(["--module", "aerolib_t0", "--dossier", str(bibliotheques["dossier"]),
+                                            "--sortie", str(sortie), "--sans-resultats", "--date", "2026-12-07"])
+    assert code == 0
+    texte = sortie.read_text(encoding="utf-8")
+    d = json.loads(re.search(r'<script type="application/json" id="donnees">(.*?)</script>', texte, re.S).group(1))
+    tables = {t["nom"]: t for t in d["tables"]}
+    assert len(tables) == 10 and tables["DCMG"]["n_noeuds"] == 5250
+    tcx = ma.ModeleAero(bibliotheques["t0"]).lire("aertab.tcx")
+    assert tables["CX"]["valeurs"] == np.asarray(tcx, dtype=float).ravel(order="F").tolist()
+    assert tables["DCXB"]["conditions"] == "mach > 0.8" and tables["DCXB"]["axes"][1]["absolu"]
+    assert tables["DCMG"]["axes"][1]["consignes"] == ["inatteignable", "extrapole"]
+    assert {c["nom"]: c["table"] for c in d["lois"]["coefficients"]} == {n: n for n in (
+        "CX", "CZ", "CM", "CN", "CY", "CL", "DCXP", "DCMG")}
+    assert tables["CX"]["axes"][1]["libelle_html"] == "α"
+    # les tables livrées sont saines : au plus le nœud de DCXB documenté dans core/singularites
+    assert sum(len(t["singularites"]) for t in tables.values()) <= 1

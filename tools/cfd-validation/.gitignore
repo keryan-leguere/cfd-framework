@@ -17,3 +17,5 @@ build/
 build-*/
 # Ancienne destination par défaut de « cfd-validation exemple »
 01_EXEMPLE_VALIDATION/
+# Copie faite par « cfd-validation exemple » lancé ici (destination par défaut : .)
+/MODELE_AERO/

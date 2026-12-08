@@ -78,7 +78,7 @@ def main() -> None:
 
     print("\n== n_tirage : biais et facteurs tirés hors du modèle (lois_dispersion.yaml), c' = B + F·c")
     tirages = modele.calcul_aero_elementaire(point, n_tirage=3, graine=1)   # 3 tirages × 1 point = 3 lignes
-    colonnes = ["tirage", "bcx", "fcx", "fcy", "valid_tab_cx", "valid_dsp_cx", "cx", "cy"]
+    colonnes = ["tirage", "bcx", "fcx", "fcy", "valid_dsp_cx_nom", "valid_dsp_cx", "cx", "cy"]
     print(tirages[presentes(tirages, colonnes)].to_string(index=False))
     print("  sans n_tirage : un tirage neutre (tirage = 0) ; au format de cfd-dispersion : "
           "modele.vers_cfd_dispersion(sortie) — voir exemple_dispersion.py")

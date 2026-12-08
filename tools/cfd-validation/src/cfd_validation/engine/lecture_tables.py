@@ -168,6 +168,7 @@ class BilanTable(Combinable):
             "axes": {a: g.tolist() for a, g in t.axes.items()},
             "sonde": t.sonde,
             "inversion": t.vers_entrees is not None,
+            "axes_calcules": {a: d.decrire(a) for a, d in t.dependances.items()},
             "entrees_pilotees": list(self.entrees_pilotees),
             "fixes": {k: _json(v) for k, v in t.fixes.items()},
             "conditions": t.decrire_conditions,
@@ -275,7 +276,8 @@ def _json(v: Any) -> Any:
 
 
 def _plan(
-    table: TableReference, defauts: Mapping[str, Any], combinaisons: Mapping[str, tuple[Any, ...]]
+    table: TableReference, defauts: Mapping[str, Any], combinaisons: Mapping[str, tuple[Any, ...]],
+    evaluer: Evaluateur | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, tuple[str, ...], list[dict[str, Any]], tuple[str, ...], bool]:
     """``(cles, entrees, pilotees, combinaisons, ignorees, defauts_hors_produit)`` ; ``cles`` = nœud, combinaison, axes."""
     entrees_modele = list(defauts)
@@ -285,7 +287,7 @@ def _plan(
     # Valeur absolue : chaque nœud joué de chaque côté ; axes_df porte les valeurs signées.
     noeuds, axes_df = deplier_absolus(table, noeuds)
     n = len(axes_df)
-    pilote, pilotees = piloter(table, defauts, axes_df)
+    pilote, pilotees = piloter(table, defauts, axes_df, evaluer)
 
     base = {**defauts, **table.fixes}
     liste, ignorees, hors_produit = produit_combinaisons(table, combinaisons, pilotees, base)
@@ -307,7 +309,7 @@ def _relire(
     defauts: Mapping[str, Any],
     combinaisons: Mapping[str, tuple[Any, ...]],
 ) -> BilanTable:
-    cles, entrees, pilotees, liste, ignorees, hors_produit = _plan(table, defauts, combinaisons)
+    cles, entrees, pilotees, liste, ignorees, hors_produit = _plan(table, defauts, combinaisons, evaluer)
     sortie = evaluer(entrees.copy())
     if not isinstance(sortie, pd.DataFrame):
         raise ErreurTable(f"table {table.nom} : l'évaluateur doit rendre un DataFrame, reçu {type(sortie).__name__}")

@@ -47,6 +47,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 cfd_validation = [
+    # Page d'inspection : gabarit, style et scripts, inlinés dans un seul HTML
+    "report/inspection_web/*.html", "report/inspection_web/*.css", "report/inspection_web/js/*.js",
     # Projet Fortran d'exemple : sources, doc, encapsulation — jamais le module compilé (*.so)
     "01_EXEMPLE/MODELE_AERO/*.md", "01_EXEMPLE/MODELE_AERO/CMakeLists.txt",
     "01_EXEMPLE/MODELE_AERO/CMakePresets.json", "01_EXEMPLE/MODELE_AERO/gitignore.exemple",
@@ -79,6 +81,8 @@ allowed-confusables = ["–", "−", "×", "’", " ", " ", "α", "β", "Δ", "�
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["SIM300"]
 "src/cfd_validation/__init__.py" = ["I001", "RUF022"]
+# la table mathtext → Unicode : des lettres grecques, voulues
+"src/cfd_validation/report/inspection.py" = ["RUF001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["cfd_validation"]

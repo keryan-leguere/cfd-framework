@@ -12,11 +12,17 @@ C1    lois tirées                     les (B, F) du lot suivent les lois (``loi
 C2    lois appliquées                 les (B, F) que le code applique *vraiment*,
                                       identifiés sur ses sondes, suivent les lois (``lois_dispersion.yaml``)
 C3    identification = tirage         ces (B, F) identifiés sont ceux qu'on a tirés
-C4    réponse, appel par appel        ``valid_dsp = B + F · valid_tab`` (au bit près)
-C5    loi de la grandeur délivrée     à chaque point de vol, ``valid_dsp`` suit la loi
-                                      combinée de B + F · nominal (exacte, OpenTURNS)
+C4    réponse, appel par appel        ``dispersée = B + F · nominale`` (au bit près)
+C5    loi de la grandeur délivrée     à chaque point de vol, la dispersée suit la loi
+                                      combinée de B + F · nominale (exacte, OpenTURNS)
 C6    tirage neutre, nominal stable   le tirage neutre ne change aucune sortie ; la
-                                      valeur lue dans la table ne dépend pas du tirage
+                                      nominale ne dépend pas du tirage
+
+Les deux sondes de chaque coefficient (``dispersion_modele.SONDES``) encadrent la
+dispersion : la **nominale**, juste avant (``valid_dsp_<c>_nom``), et la
+**dispersée**, juste après (``valid_dsp_<c>``). La nominale n'est pas forcément la
+valeur lue dans la table — un calcul peut s'intercaler — et c'est elle, pas la
+table, qui sert de référence.
 ====  ==============================  ===============================================
 
 C1 juge le tirage, C4 le code, C2/C3/C5 la chaîne entière. Ce que chaque faute
@@ -25,7 +31,7 @@ fait tomber, vérifié par les tests de cfd-validation :
 - ``ET`` (demi-étendue) pris pour un écart-type au tirage : C1, C2 et C5 ;
 - B appliqué après F, ``F·(B + c)`` : C2, C3 et C4 ;
 - un argument d'AERDSP branché sur le mauvais coefficient : C2 à C5 ;
-- la dispersion appliquée avant la sonde de table : C2, C3, C4 et C6.
+- la dispersion appliquée avant la sonde nominale : C2, C3, C4 et C6.
 
 En plus, sans verdict : les **polaires dispersées** (``polaires_dispersion.py``),
 les polaires du test 03 de chaque table dispersée avec le faisceau des tirages
@@ -140,30 +146,30 @@ def _controle_verdicts(code: str, nom: str, description: str, verdicts: pd.DataF
 
 
 def _identifier(appels: pd.DataFrame) -> pd.DataFrame:
-    """(B, F) effectivement appliqués, tirage par tirage : moindres carrés de dsp = B + F·tab sur les points de vol."""
+    """(B, F) effectivement appliqués, tirage par tirage : moindres carrés de dsp = B + F·nom sur les points de vol."""
     lignes = []
     for numero in sorted(int(n) for n in appels["tirage"].unique()):
         groupe = appels[appels["tirage"] == numero]
         ligne: dict[str, Any] = {"tirage": numero}
         for coeff, (arg_b, _) in cfg.DISPERSION.items():
-            tab_col, dsp_col = cfg.SONDES[coeff]
-            tab = groupe[tab_col].to_numpy(dtype=float)
+            nom_col, dsp_col = cfg.SONDES[coeff]
+            nom = groupe[nom_col].to_numpy(dtype=float)
             dsp = groupe[dsp_col].to_numpy(dtype=float)
-            if arg_b is None:  # facteur seul : dsp = F · tab
-                f = float(tab @ dsp / (tab @ tab))
+            if arg_b is None:  # facteur seul : dsp = F · nom
+                f = float(nom @ dsp / (nom @ nom))
                 b = 0.0
             else:
-                a = np.column_stack([np.ones_like(tab), tab])
+                a = np.column_stack([np.ones_like(nom), nom])
                 b, f = (float(v) for v in np.linalg.lstsq(a, dsp, rcond=None)[0])
             ligne[f"{coeff}_Biais"] = b
             ligne[f"{coeff}_FE"] = f
-            ligne[f"{coeff}_residu"] = float(np.max(np.abs(dsp - (b + f * tab))))
+            ligne[f"{coeff}_residu"] = float(np.max(np.abs(dsp - (b + f * nom))))
         lignes.append(ligne)
     return pd.DataFrame(lignes)
 
 
 def _conditionnement(neutre: pd.DataFrame) -> list[str]:
-    """Ce qui empêche d'identifier (B, F) : une sonde non atteinte, nulle, ou constante sur les points."""
+    """Ce qui empêche d'identifier (B, F) : une sonde nominale non atteinte, nulle, ou constante sur les points."""
     problemes = []
     for coeff, (arg_b, _) in cfg.DISPERSION.items():
         tab = neutre[cfg.SONDES[coeff][0]].to_numpy(dtype=float)
@@ -171,12 +177,25 @@ def _conditionnement(neutre: pd.DataFrame) -> list[str]:
             problemes.append(f"{coeff} : sonde {cfg.SONDES[coeff][0]} non atteinte en "
                              f"{', '.join(neutre.loc[np.isnan(tab), 'pdv'])}")
         elif not np.any(tab != 0.0):
-            problemes.append(f"{coeff} : valeur lue nulle à tous les points de vol")
+            problemes.append(f"{coeff} : valeur nominale nulle à tous les points de vol")
         elif arg_b is not None and np.ptp(tab) == 0.0:
-            problemes.append(f"{coeff} : même valeur lue à tous les points de vol (B et F inséparables)")
+            problemes.append(f"{coeff} : même valeur nominale à tous les points de vol (B et F inséparables)")
     if len(neutre) < 2:
         problemes.append("au moins deux points de vol sont nécessaires")
     return problemes
+
+
+def _verifier_sondes(sortie: pd.DataFrame) -> None:
+    """Toutes les sondes de ``dispersion_modele.SONDES`` dans la sortie du code, sinon une erreur qui les nomme."""
+    absentes = {c: [n for n in paire if n not in sortie.columns] for c, paire in cfg.SONDES.items()}
+    absentes = {c: noms for c, noms in absentes.items() if noms}
+    if absentes:
+        presentes = sorted(c for c in sortie.columns if c.startswith("valid_"))
+        detail = "; ".join(f"{c} : {', '.join(noms)}" for c, noms in absentes.items())
+        raise ValueError(
+            f"sondes de dispersion absentes de la sortie du code — {detail}.\n"
+            f"  Attendues : dispersion_modele.SONDES (nominale juste avant la dispersion, puis dispersée).\n"
+            f"  Sondes que le code rend : {', '.join(presentes) or 'aucune'}")
 
 
 def executer(
@@ -190,7 +209,7 @@ def executer(
     graine: int = cfg.GRAINE,
     methode: str = cfg.METHODE,
     figures: bool = True,
-    jobs: int = 1,
+    jobs: int = -1,
     polaires: bool = True,
     n_polaires: int = cfg.N_POLAIRES,
     lois_de_tirage: Mapping[str, Mapping[str, float]] | None = None,
@@ -245,6 +264,7 @@ def executer(
     # sans n_tirage : les valeurs par défaut du modèle ; neutre : le tirage neutre de cfd-dispersion,
     # posé explicitement dans les arguments ; appels : chaque point × chaque tirage du lot
     sans = modele.calcul_aero_elementaire(pdv)
+    _verifier_sondes(sans)
     colonnes_neutres = modele.colonnes_du_tirage(cd.tirage_neutre(lois, convention_=cfg.CONVENTION))
     neutre = modele.calcul_aero_elementaire(pdv.assign(**colonnes_neutres, tirage=0))
     plan = pd.concat([pdv.assign(**modele.colonnes_du_tirage(t), tirage=t.numero) for t in lot], ignore_index=True)
@@ -290,10 +310,10 @@ def executer(
     rtol, atol = float(cfg.REPONSE["rtol"]), float(cfg.REPONSE["atol"])
     lignes4 = []
     for coeff, (arg_b, _) in cfg.DISPERSION.items():
-        tab_col, dsp_col = cfg.SONDES[coeff]
+        nom_col, dsp_col = cfg.SONDES[coeff]
         b = np.array([par_numero[n][coeff]["Biais"] for n in appels["tirage"]]) if arg_b else 0.0
         f = np.array([par_numero[n][coeff]["FE"] for n in appels["tirage"]])
-        attendu = b + f * appels[tab_col].to_numpy(dtype=float)
+        attendu = b + f * appels[nom_col].to_numpy(dtype=float)
         code_ = appels[dsp_col].to_numpy(dtype=float)
         ok = np.abs(code_ - attendu) <= atol + rtol * np.abs(attendu)
         ulp = _ulp(code_, attendu)
@@ -302,7 +322,7 @@ def executer(
                         "echecs": int(np.count_nonzero(~ok))})
     d4 = pd.DataFrame(lignes4)
     c4 = Controle("C4", "réponse au tirage",
-                  f"valid_dsp = B + F·valid_tab à chaque appel (rtol {rtol:g}, atol {atol:g})",
+                  f"dispersée = B + F·nominale à chaque appel (rtol {rtol:g}, atol {atol:g})",
                   int(d4["n"].sum()), int(d4["echecs"].sum()), d4)
 
     # -- C5 : loi de la grandeur délivrée --------------------------------------
@@ -312,8 +332,8 @@ def executer(
     for _, point in neutre.iterrows():
         sous = appels[appels["pdv"] == point["pdv"]]
         for coeff, loi in lois.items():
-            tab_col, dsp_col = cfg.SONDES[coeff]
-            nominal = float(point[tab_col])
+            nom_col, dsp_col = cfg.SONDES[coeff]
+            nominal = float(point[nom_col])
             b0, b1 = loi.biais.support()
             f0, f1 = loi.fe.support()
             extremes = [f0 * nominal, f1 * nominal]
@@ -324,20 +344,20 @@ def executer(
             lignes5.append({"pdv": point["pdv"], "nominal": nominal, "exacte": bool(combinee.exacte), **v.vers_dict()})
     v5 = pd.DataFrame(lignes5)
     c5 = _controle_verdicts("C5", "loi délivrée",
-                            "à chaque point de vol, valid_dsp suit la loi combinée de B + F·nominal", v5)
+                            "à chaque point de vol, la dispersée suit la loi combinée de B + F·nominale", v5)
 
     # -- C6 : neutre et nominal --------------------------------------------------
     sorties = list(modele.colonnes_sortie)
     lignes6 = [{"verification": f"tirage neutre = sans tirage : {s}", "n": len(pdv),
                 "echecs": int(np.count_nonzero(~_egal(neutre[s], sans[s])))} for s in sorties]
     for coeff in lois:
-        tab_col = cfg.SONDES[coeff][0]
-        attendu = appels["pdv"].map(dict(zip(neutre["pdv"], neutre[tab_col])))
-        lignes6.append({"verification": f"{tab_col} indépendant du tirage", "n": len(appels),
-                        "echecs": int(np.count_nonzero(~_egal(appels[tab_col], attendu)))})
+        nom_col = cfg.SONDES[coeff][0]
+        attendu = appels["pdv"].map(dict(zip(neutre["pdv"], neutre[nom_col])))
+        lignes6.append({"verification": f"{nom_col} indépendant du tirage", "n": len(appels),
+                        "echecs": int(np.count_nonzero(~_egal(appels[nom_col], attendu)))})
     d6 = pd.DataFrame(lignes6)
     c6 = Controle("C6", "neutre, nominal stable",
-                  "le tirage neutre ne change aucune sortie ; la table lue ne dépend pas du tirage",
+                  "le tirage neutre ne change aucune sortie ; la nominale ne dépend pas du tirage",
                   int(d6["n"].sum()), int(d6["echecs"].sum()), d6)
 
     controles = [c1, c2, c3, c4, c5, c6]
@@ -369,9 +389,9 @@ def executer(
                     "ok" if r1["valide"] else f"[red]✗ {r1['motif']}[/]",
                     "ok" if r2["valide"] else f"[red]✗ {r2['motif']}[/]")
     console.print(t12)
-    console.print("  σ appliqué : sur les (B, F) identifiés par moindres carrés de valid_dsp = B + F·valid_tab "
+    console.print("  σ appliqué : sur les (B, F) identifiés par moindres carrés de dispersée = B + F·nominale "
                   f"aux {len(pdv)} points de vol, tirage par tirage")
-    t4 = Table(title="C4 — réponse : valid_dsp contre B + F·valid_tab", title_justify="left")
+    t4 = Table(title="C4 — réponse : dispersée contre B + F·nominale", title_justify="left")
     for col in ("coeff", "appels", "identiques", "ULP max", "écart max", "échecs"):
         t4.add_column(col, justify="right")
     for _, r in d4.iterrows():
@@ -420,7 +440,7 @@ def executer(
         faisceaux.to_csv(res / "polaires_faisceaux.csv", index=False)
 
     if figures:
-        _figures(sortie / "FIGURES", lois, v1, v2, v5, modele.vers_cfd_dispersion(appels), neutre, jobs)
+        _figures(sortie / "FIGURES", lois, v1, v2, v5, _tableau_plat(modele, appels), neutre, jobs)
         if dispersees:
             polaires_dispersion.tracer(dispersees, lois, sortie / "FIGURES" / "POLAIRES", n_jobs=jobs)
 
@@ -471,6 +491,17 @@ def _rendre_faisceaux(console: Any, faisceaux: pd.DataFrame, n_tirages: int) -> 
                   "  de tirages, d'où des écarts de quelques % sans portée. Figures : FIGURES/POLAIRES/.")
 
 
+def _tableau_plat(modele: Any, appels: pd.DataFrame) -> pd.DataFrame:
+    """La forme de cfd-dispersion : arguments de AERDSP renommés ``<c>_Biais`` / ``<c>_FE``
+    (``ModeleAero.vers_cfd_dispersion``), ``<c>`` = la dispersée et ``<c>_nominal`` = la nominale,
+    lues dans **les sondes de** ``dispersion_modele.SONDES`` — celles que les contrôles ont jugées."""
+    plat: pd.DataFrame = modele.vers_cfd_dispersion(appels, sondes=False)
+    for coeff, (nom_col, dsp_col) in cfg.SONDES.items():
+        plat[coeff] = appels[dsp_col]
+        plat[f"{coeff}_nominal"] = appels[nom_col]
+    return plat
+
+
 def _figures(dossier: Path, lois: Any, v1: pd.DataFrame, v2: pd.DataFrame, v5: pd.DataFrame,
              plat: pd.DataFrame, neutre: pd.DataFrame, jobs: int) -> None:
     """Synthèses des verdicts, histogrammes par point de vol, quelques tirages."""
@@ -491,7 +522,7 @@ def _figures(dossier: Path, lois: Any, v1: pd.DataFrame, v2: pd.DataFrame, v5: p
         cd.enregistrer(fig, dossier / nom, formats=("svg",))
         plt.close(fig)
 
-    # Le tableau plat de cfd-dispersion (ModeleAero.vers_cfd_dispersion) : <c>_Biais, <c>_FE
+    # Le tableau plat de cfd-dispersion (_tableau_plat) : <c>_Biais, <c>_FE
     # (les arguments de AERDSP renommés), <c> = valeur dispersée sondée, <c>_nominal = valeur
     # lue dans la table ; les seules colonnes utiles aux figures.
     plat = plat[["pdv", "tirage", *(f"{c}{s}" for c in lois for s in ("_Biais", "_FE", "", "_nominal"))]]

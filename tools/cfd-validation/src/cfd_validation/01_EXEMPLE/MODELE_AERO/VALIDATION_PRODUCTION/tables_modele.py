@@ -50,6 +50,18 @@ Deux tables à lecture **indirecte**, les cas pratiques de construction
   signée** : ``beta = radians(±beta_deg)``. Plusieurs angles : un axe ``*_deg``
   par angle, tous dans ``absolus``, une seule fonction ``vers_entrees`` qui les
   convertit tous.
+- **DCZR par dépendance** (``declarer_dczr_dependance``, exemple hors de
+  ``declarer_tables``) : la même DCZR, sans écrire d'inverse. On déclare ce
+  que le code **calcule** — ``alpha_rad = ALPHA / DEG``, la relation directe
+  (``alpha_rad_calcule``) — et de quelle entrée l'axe dépend ; ``alpha`` est
+  retrouvé par résolution numérique (``Dependance``). La bissection descend
+  jusqu'aux flottants voisins : là où l'inverse ratait le nœud d'1 ULP, la
+  résolution trouve l'angle qui y retombe exactement, et la table se juge **au
+  bit près**, sans tolérance à justifier. C'est la voie quand l'inverse est
+  pénible (des ``if``, plusieurs entrées) ; pas quand l'axe a des points
+  singuliers — DCMG en (alphaT, phiA) : phiA = −180° n'est l'image d'aucun
+  (alpha, beta) par ``atan2``, et sur alphaT = 0 l'azimut n'est pas défini —
+  où ``vers_entrees`` reste la bonne déclaration.
 
 Une table lue **sous condition** : DCXB n'est lue que pour Mach > 0.8 (le
 ``IF (MACH .GT. MDCXB)`` d'AERCAL). Sa déclaration le dit,
@@ -76,7 +88,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from cfd_validation import Polaires, TableReference
+from cfd_validation import Dependance, Polaires, TableReference
 
 ICI = Path(__file__).resolve().parent
 PYTHON = ICI.parent / "PYTHON"  # MODELE_AERO/PYTHON : l'encapsulation f2py
@@ -93,10 +105,12 @@ __all__ = [
     "PYTHON",
     "ErreurModele",
     "ModeleAero",
+    "alpha_rad_calcule",
     "analyseur",
     "beta_degres_vers_radians",
     "charger_modele",
     "declarer_dcxb_radians",
+    "declarer_dczr_dependance",
     "declarer_tables",
     "lire_combinaisons",
     "metadonnees",
@@ -171,6 +185,42 @@ def beta_degres_vers_radians(df: pd.DataFrame) -> dict[str, np.ndarray]:
     Plusieurs angles : ``{"alpha": np.radians(df["alpha_deg"]), "beta": …, "dm": …}``.
     """
     return {"beta": np.radians(df["beta_deg"].to_numpy())}
+
+
+#: ``DEG`` d'AERCAL (``PARAMETER (DEG = 57.295779513082321D0)``), recopié pour calculer comme lui.
+DEG = 57.295779513082321
+
+
+def alpha_rad_calcule(df: pd.DataFrame) -> np.ndarray:
+    """Ce que AERCAL calcule avant de lire DCZR : ``ARAD = ALPHA / DEG`` — la relation **directe**."""
+    return np.asarray(df["alpha"].to_numpy(dtype=float) / DEG)
+
+
+def declarer_dczr_dependance(modele: ModeleAero) -> TableReference:
+    """Exemple : DCZR déclarée par sa **dépendance** (``alpha_rad = f(alpha)``) plutôt que par l'inverse.
+
+    Hors de ``declarer_tables`` (qui garde ``vers_entrees=radians_vers_degres``) ;
+    s'emploie comme toute table :
+
+        valider_lecture_tables([declarer_dczr_dependance(modele)], modele.calcul_aero_elementaire, DEFAUTS)
+
+    ``alpha`` est retrouvé pour chaque point (nœud, face hors bornes, point de
+    maille) par balayage puis bissection dans ``[-45, 45]`` degrés — plus large
+    que les BORNES du modèle : c'est le domaine de recherche, pas de validité, et
+    les faces hors bornes en ont besoin. Aucune tolérance déclarée : la
+    résolution retombe sur le nœud au bit près
+    (``tests/test_modele_aero.py::test_dczr_par_dependance``).
+    """
+    lire = modele.lire
+    return TableReference(
+        "DCZR", lire("aertab.tdczr"), {"mach": lire("aertab.tmach"), "alpha_rad": lire("aertab.talfr")},
+        sonde="valid_tab_dczr",
+        dependances={"alpha_rad": Dependance(entrees=("alpha",), relation=alpha_rad_calcule,
+                                             bornes={"alpha": (-45.0, 45.0)},
+                                             description="alpha_rad = alpha / DEG (AERCAL)")},
+        bornes={"mach": "sature", "alpha_rad": "extrapole"},
+        description="incrément de CZ de la voilure, tabulé en alpha en radians — entrées par résolution",
+    )
 
 
 def declarer_dcxb_radians(modele: ModeleAero) -> TableReference:

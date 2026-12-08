@@ -48,7 +48,8 @@ def biais_dans_le_facteur(modele: ModeleAero) -> Callable[[pd.DataFrame], pd.Dat
 
     def alterer(appels: pd.DataFrame) -> pd.DataFrame:
         appels = appels.copy()
-        appels["valid_dsp_cz"] = appels["fcz"] * (appels["bcz"] + appels["valid_tab_cz"])
+        nominale, dispersee = cfg.SONDES["CZ"]
+        appels[dispersee] = appels["fcz"] * (appels["bcz"] + appels[nominale])
         return appels
 
     return alterer
@@ -68,7 +69,7 @@ def main() -> int:
                    help=f"tirages par faisceau des polaires dispersées (défaut {cfg.N_POLAIRES})")
     p.add_argument("--sans-polaires", action="store_true",
                    help="ni polaires dispersées ni leurs chiffres (~30 s de moins) ; --sans-figures les omet aussi")
-    p.add_argument("--jobs", type=int, default=1, help="processus pour les figures (défaut 1)")
+    p.add_argument("--jobs", type=int, default=-1, help="processus pour les figures (défaut -1 : tous)")
     args = p.parse_args()
     if args.polaires < 1:
         print("erreur : --polaires doit valoir au moins 1", file=sys.stderr)

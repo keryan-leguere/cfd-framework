@@ -60,9 +60,10 @@ DOMAINE_INIT: dict[str, tuple[Any, Any]] = {
     "fdcxp":  ( 0.80, 1.20),
     "fdcmg":  ( 0.80, 1.20),
 }
-#: AERDSP : coefficient → (biais | None, facteur, sonde lue dans la table, sonde après dispersion).
+#: AERDSP : coefficient → (biais | None, facteur, sonde nominale juste avant dispersion, sonde dispersée),
+#: les sondes nommées par ModeleAero (SONDE_NOMINALE, SONDE_DISPERSEE).
 DISPERSIONS: dict[str, tuple[str | None, str, str, str]] = {
-    c: (b, f, f"valid_tab_{c.lower()}", f"valid_dsp_{c.lower()}") for c, (b, f) in ModeleAero.correspondance().items()
+    c: (b, f, *ModeleAero.sondes_dispersion()[c]) for c, (b, f) in ModeleAero.correspondance().items()
 }
 
 # -- les formules ----------------------------------------------------------------------
@@ -104,11 +105,11 @@ def _cn(d: pd.DataFrame) -> Any:
 
 
 def _dispersee(coeff: str) -> Any:
-    """La valeur dispersée attendue, B + F · table (facteur seul : F · table), dans l'ordre de AERCAL."""
-    biais, facteur, tab, _ = DISPERSIONS[coeff]
+    """La valeur dispersée attendue, B + F · nominale (facteur seul : F · nominale), dans l'ordre de AERCAL."""
+    biais, facteur, nominale, _ = DISPERSIONS[coeff]
 
     def attendu(d: pd.DataFrame) -> Any:
-        produit = d[facteur] * d[tab]
+        produit = d[facteur] * d[nominale]
         return produit if biais is None else d[biais] + produit
 
     return attendu
@@ -119,12 +120,12 @@ def declarer_formules() -> list[Formule]:
     reconstruction, transport, dispersion = "reconstruction", "transport des moments", "dispersion (AERDSP)"
     formules = [
         Formule(f"{coeff} dispersé", dsp, famille=dispersion,
-                expression=(f"{coeff}' = {f.upper()}·{coeff}_tab" if b is None
-                            else f"{coeff}' = {b.upper()} + {f.upper()}·{coeff}_tab"),
+                expression=(f"{coeff}' = {f.upper()}·{coeff}_nom" if b is None
+                            else f"{coeff}' = {b.upper()} + {f.upper()}·{coeff}_nom"),
                 attendu=_dispersee(coeff),
-                description=f"Convention linéaire de cfd-dispersion, appliquée à la valeur lue dans la table "
-                            f"juste après sa sonde ({tab} → {dsp})" + (" ; facteur seul." if b is None else "."))
-        for coeff, (b, f, tab, dsp) in DISPERSIONS.items()
+                description=f"Convention linéaire de cfd-dispersion, appliquée à la valeur nominale juste "
+                            f"avant la dispersion ({nom} → {dsp})" + (" ; facteur seul." if b is None else "."))
+        for coeff, (b, f, nom, dsp) in DISPERSIONS.items()
     ]
     return [
         *formules,

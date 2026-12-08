@@ -41,7 +41,7 @@ def tracer_polaires_tables(
     cote_a_cote: bool = True,
     courbes_max: int = COURBES_MAX,
     formats: Sequence[str] = FORMATS_TABLES,
-    n_jobs: int = 1,
+    n_jobs: int = -1,
 ) -> list[Path]:
     """Appelle le code le long de chaque axe et trace les polaires sous ``sortie/<TABLE>/``.
 
@@ -51,7 +51,7 @@ def tracer_polaires_tables(
     ``superposer`` : ajoute la figure de toutes les conditions d'un axe
     (``fold`` « overlay » de ``batch_plot``) ; ``cote_a_cote`` : la même famille,
     une case par condition sur une planche (``fold`` « subplot ») ; ``n_jobs`` :
-    processus de tracé.
+    processus de tracé (-1, le défaut : tous les processeurs ; 1 : séquentiel).
     """
     calculees = calculer_polaires(tables, evaluer, defauts, polaires, ecart=ecart, courbes_max=courbes_max)
     return tracer_polaires(calculees, sortie, libelles=libelles, superposer=superposer,

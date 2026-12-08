@@ -474,17 +474,24 @@ Le Fortran ne la remet pas à zéro ; c'est l'appelant qui le fait avant chaque
 appel (`ModeleF2py` la met à NaN), pour qu'une sonde non atteinte ne garde
 pas la valeur de l'appel précédent.
 
-**Sondes de dispersion.** `COMMON /PRBDSP/` tient la même valeur **après**
-dispersion, `VALID_DSP_<TABLE> = B + F · VALID_TAB_<TABLE>`, pour les huit
-valeurs dispersées (pas `DCZR` ni `DCXB`, qui ne le sont pas) :
+**Sondes de dispersion.** `COMMON /PRBDSP/` encadre la dispersion de chacune
+des huit valeurs dispersées (pas `DCZR` ni `DCXB`, qui ne le sont pas) :
+`VALID_DSP_<TABLE>_NOM`, la valeur **nominale** juste avant, puis
+`VALID_DSP_<TABLE> = B + F · nominale`, la valeur **dispersée** :
 
 ```fortran
       VALID_TAB_CX = CX
+      VALID_DSP_CX_NOM = CX
       CX = SBCX + SFCX * CX
       VALID_DSP_CX = CX
 ```
 
-C'est ce que lit le test 05 (`VALIDATION/05_DISPERSION/`) : à chaque appel,
-`VALID_DSP` doit valoir `B + F · VALID_TAB` au bit près, et les (B, F) qu'on en
-identifie doivent suivre les lois tirées. Le test 04 reconstruit les
-coefficients à partir des `VALID_DSP_*`.
+Ici la nominale est la valeur lue. Dans un autre code, un calcul peut
+s'intercaler entre la table et la dispersion (une correction, un facteur
+d'échelle) : c'est pourquoi la nominale a sa propre sonde, posée **juste
+avant** la dispersion, et c'est elle que prend le test 05
+(`VALIDATION/05_DISPERSION/`). À chaque appel, `VALID_DSP` doit valoir
+`B + F · VALID_DSP_NOM` au bit près, et les (B, F) qu'on en identifie doivent
+suivre les lois tirées. Le test 04 reconstruit les coefficients à partir des
+`VALID_DSP_*`. Les noms se règlent dans `ModeleAero` (`SONDE_NOMINALE =
+"valid_dsp_{c}_nom"`, `SONDE_DISPERSEE = "valid_dsp_{c}"`).

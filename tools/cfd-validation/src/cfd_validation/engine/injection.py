@@ -9,7 +9,10 @@ ligne de ``axes_df``, une colonne par axe de la table), dans cet ordre :
 1. les ``defauts`` — leurs clés sont la liste des entrées du modèle ;
 2. les ``fixes`` de la table ;
 3. les colonnes de la table : directement quand une colonne porte le nom d'une
-   entrée, sinon par ``vers_entrees`` (la relation inverse de celle du code).
+   entrée, sinon par ``vers_entrees`` (la relation inverse de celle du code) ;
+4. les axes **calculés** (``TableReference.dependances``) : les entrées libres
+   retrouvées par résolution numérique (``engine/dependances.py``), les autres
+   entrées du point restant celles des étapes 1 à 3.
 
 Les axes en **valeur absolue** (``TableReference.absolus``) se **déplient**
 avant l'injection (``deplier_absolus``) : chaque point est répété pour chaque
@@ -35,6 +38,7 @@ import pandas as pd
 
 from cfd_validation.core.conditions import masque_conditions
 from cfd_validation.data.tables import ErreurTable, TableReference
+from cfd_validation.engine.dependances import resoudre_dependances
 
 __all__ = [
     "COLONNE_MIROIR",
@@ -107,12 +111,18 @@ def _colonne(valeurs: Any, n: int, quoi: str) -> np.ndarray:
 
 def verifier_defauts(table: TableReference, defauts: Mapping[str, Any]) -> None:
     """Colonnes sans entrée ni inversion, entrées fixées inconnues : refusées et nommées."""
-    non_entrees = [a for a in table.noms_axes if a not in defauts]
+    non_entrees = [a for a in table.noms_axes if a not in defauts and a not in table.dependances]
     if non_entrees and table.vers_entrees is None:
         raise ErreurTable(
             f"table {table.nom} : {', '.join(non_entrees)} n'est pas une entrée du modèle "
-            f"({', '.join(defauts)}) — déclarer vers_entrees pour reconstruire les entrées"
+            f"({', '.join(defauts)}) — déclarer vers_entrees pour reconstruire les entrées, ou une "
+            "Dependance (l'axe calculé par le modèle, les entrées retrouvées par résolution)"
         )
+    for axe, dep in table.dependances.items():
+        hors = [e for e in dep.entrees if e not in defauts]
+        if hors:
+            raise ErreurTable(f"table {table.nom} : la dépendance de {axe} cite {', '.join(hors)}, pas des "
+                              f"entrées du modèle ({', '.join(defauts)})")
     inconnues = sorted(set(table.fixes) - set(defauts))
     if inconnues:
         raise ErreurTable(f"table {table.nom} : fixes inconnues du vecteur de défauts : {', '.join(inconnues)}")
@@ -140,16 +150,21 @@ def _verifier_conditions(table: TableReference, base: Mapping[str, Any], pilotee
 
 
 def piloter(
-    table: TableReference, defauts: Mapping[str, Any], axes_df: pd.DataFrame
+    table: TableReference,
+    defauts: Mapping[str, Any],
+    axes_df: pd.DataFrame,
+    evaluer: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
 ) -> tuple[dict[str, np.ndarray], tuple[str, ...]]:
     """``({entrée: valeurs}, entrées pilotées)`` pour les points de ``axes_df``.
 
     Seules les entrées pilotées par la table figurent dans le dictionnaire ; les
-    autres prennent leur valeur fixée ou par défaut.
+    autres prennent leur valeur fixée ou par défaut. ``evaluer`` ne sert qu'aux
+    dépendances lues par une sonde du code.
     """
     verifier_defauts(table, defauts)
     n = len(axes_df)
-    pilote: dict[str, np.ndarray] = {a: axes_df[a].to_numpy() for a in table.noms_axes if a in defauts}
+    pilote: dict[str, np.ndarray] = {a: axes_df[a].to_numpy() for a in table.noms_axes
+                                     if a in defauts and a not in table.dependances}
     if table.vers_entrees is not None:
         rendu = table.vers_entrees(axes_df.copy())
         if not isinstance(rendu, (Mapping, pd.DataFrame)):
@@ -163,6 +178,7 @@ def piloter(
             )
         for k in cles:
             pilote[str(k)] = _colonne(rendu[k], n, f"table {table.nom}, vers_entrees[{k}]")
+    pilote.update(resoudre_dependances(table, defauts, axes_df, pilote, evaluer))
     pilotees = tuple(k for k in defauts if k in pilote)
     conflit = sorted(set(pilotees) & set(table.fixes))
     if conflit:
@@ -190,7 +206,7 @@ def appeler(
     axes_df: pd.DataFrame,
 ) -> Appel:
     """Injecte les points de ``axes_df`` (une colonne par axe), un seul appel, et lit la sonde."""
-    pilote, pilotees = piloter(table, defauts, axes_df)
+    pilote, pilotees = piloter(table, defauts, axes_df, evaluer)
     base = {**defauts, **table.fixes}
     n = len(axes_df)
     entrees = pd.DataFrame({k: (pilote[k] if k in pilote else np.full(n, base[k])) for k in defauts})
@@ -276,7 +292,7 @@ def appeler_combine(
     combinaisons: Mapping[str, tuple[Any, ...]],
 ) -> AppelCombine:
     """Comme ``appeler``, chaque point rejoué pour chaque combinaison ; toujours un seul appel."""
-    pilote, pilotees = piloter(table, defauts, axes_df)
+    pilote, pilotees = piloter(table, defauts, axes_df, evaluer)
     base = {**defauts, **table.fixes}
     liste, ignorees, hors_produit = produit_combinaisons(table, combinaisons, pilotees, base)
     n = len(axes_df)

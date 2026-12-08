@@ -73,7 +73,7 @@ def valider_interpolation_tables(
     superposer: bool = True,
     cote_a_cote: bool = True,
     courbes_max: int = COURBES_MAX,
-    n_jobs: int = 1,
+    n_jobs: int = -1,
     identifiant: str = IDENTIFIANT_DEFAUT,
     description: str | None = None,
     metadonnees: Mapping[str, Any] | None = None,

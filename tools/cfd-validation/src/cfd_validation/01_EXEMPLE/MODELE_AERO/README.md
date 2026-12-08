@@ -54,6 +54,7 @@ MODELE_AERO/
 │   ├── generer_yaml_calcul_aero.py  écrit PYTHON/exemple_pdv.yaml (paramètres de calcul_aero)
 │   ├── generer_libelles.py  bloc LIBELLES de VALIDATION/tables_modele.py, à coller
 │   ├── domaines_validite.py  domaines de validité des tables, dans les arguments du calcul (figures)
+│   ├── inspecter_modele.py   page HTML autonome : tables, lois, résultats de la dernière validation
 │   ├── squelettes.py      ce que partagent les générateurs (classe, YAML, alignement)
 │   └── nettoyer.cmake       efface les sorties (cibles nettoyer, nettoyer_tout)
 ├── CMakeLists.txt         les commandes de base en un point d'entrée (facultatif)
@@ -132,13 +133,28 @@ Un `build/` configuré avant ce changement garde en cache `FC=gfortran` et
 `FFLAGS=-O2` : le reconfigurer avec `cmake -B build -DFC= -DFFLAGS=` (ou effacer
 `build/`).
 
-Autres cibles : `exemple`, `domaines` (ci-dessous), `pdv` (points de vol d'un YAML → CSV, `-DPDV_YAML=…`), `lecture`, `bornes`, `interpolation`, `formules`, `integration` (un test
+Autres cibles : `exemple`, `domaines` (ci-dessous), `inspection` (ci-dessous), `pdv` (points de vol d'un YAML → CSV, `-DPDV_YAML=…`), `lecture`, `bornes`, `interpolation`, `formules`, `integration` (un test
 seul), `verifier_tables`, `tables`. Réglages : `-DPYTHON=…` (défaut
 `$CFD_VALIDATION_PYTHON`, sinon le venv actif, sinon `python3`), `-DFC=…`,
 `-DFFLAGS=…`, `-DMODELE_NOM=…`, `-DVALIDATION_JOBS=4`,
 `-DVALIDATION_OPTIONS="--sans-figures"`. Avec CMake ≥ 3.21, les presets
 raccourcissent : `cmake --preset defaut`, `cmake --build --preset validation` ;
 le preset `o3` construit `aerolib_o3` (`-O3 -ffast-math`) dans `build-o3/`.
+
+## Inspection
+
+```bash
+python OUTILS/inspecter_modele.py      # → SORTIE/INSPECTION/inspection.html (cible CMake « inspection »)
+```
+
+Une page HTML d'un seul fichier, à ouvrir dans un navigateur, sans réseau. On y
+voit les dix tables de `VALIDATION/tables_modele.py` en coupes et en grille, les
+lois de `PYTHON/lois_dispersion.yaml` et leur bande autour de chaque table. Si
+`RUN_VALIDATION.sh` est déjà passé, la page reprend aussi ses résultats : les
+verdicts, et pour les tests 01 à 03 le détail par table, marqué ≠ quand la
+table a changé depuis. `--resultats DOSSIER…` relit d'autres sorties,
+`--sans-resultats` n'en relit aucune. Détails : `00_DOC/07_INSPECTION.md` du
+paquet.
 
 ## Domaines de validité
 

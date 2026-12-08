@@ -9,8 +9,18 @@ c' = B + F · c          CX, CZ, CM, CN : biais et facteur
 c' = F · c              CY, CL, ΔCX propulsion, ΔCm gouvernes : facteur seul
 ```
 
-La valeur lue est sondée **avant** (`valid_tab_*`, COMMON /PROBE/) et
-**après** (`valid_dsp_*`, COMMON /PRBDSP/). Le test répond à deux questions :
+Deux sondes encadrent la dispersion de chaque coefficient (COMMON /PRBDSP/) :
+la **nominale**, juste avant (`valid_dsp_<c>_nom`), puis la **dispersée**
+(`valid_dsp_<c>`). La nominale n'est pas forcément la valeur lue dans la table
+(`valid_tab_*`) : un calcul peut s'intercaler entre la lecture et la
+dispersion, et c'est la nominale qui sert de référence. Ici les deux sont
+égales ; un code où elles diffèrent reste conforme
+(`test_modele_aero.py::test_dispersion_calcul_entre_table_et_dispersion`).
+Les noms viennent de `ModeleAero.SONDE_NOMINALE` / `SONDE_DISPERSEE` ; une
+sonde que le code ne rend pas est refusée en tête du test, nommée, avec la
+liste des sondes présentes (code 1).
+
+Le test répond à deux questions :
 les lois de construction sont-elles les bonnes, et l'appel au modèle y
 répond-il ?
 
@@ -18,7 +28,7 @@ répond-il ?
 python 05_dispersion.py                    # 500 tirages × 4 points de vol = 2 000 appels
 python 05_dispersion.py --tirages 2000     # un plus gros lot
 python 05_dispersion.py --graine 7         # un autre lot, même verdict attendu
-python 05_dispersion.py --jobs 4           # figures sur 4 processus (~100 s, polaires comprises)
+python 05_dispersion.py --jobs 1           # figures sur 1 processus (défaut : tous)
 python 05_dispersion.py --polaires 100     # faisceaux de 100 tirages sur les polaires
 python 05_dispersion.py --sans-polaires    # ni polaires ni leurs chiffres (~30 s de moins)
 python 05_dispersion.py --sans-figures     # ~2 s, sans les polaires
@@ -37,7 +47,8 @@ lois du modèle (`ModeleAero.lire_lois()`). On y déclare :
 
 | nom | rôle |
 |---|---|
-| `SONDES` | coefficient → (sonde de la table, sonde après dispersion), lues après le calcul |
+| `SONDES` | coefficient → (sonde nominale juste avant la dispersion, sonde dispersée), lues après le calcul ; par défaut `ModeleAero.sondes_dispersion()` |
+| `TABLES` | coefficient → table déclarée que sa loi disperse (ses polaires reçoivent le faisceau) |
 | `POINTS_DE_VOL` | où appeler : chaque coefficient y doit être lu, non nul, et changer d'un point à l'autre |
 | `N_POLAIRES` | tirages par faisceau des polaires dispersées (`--polaires`) |
 | `N_TIRAGES`, `GRAINE`, `METHODE` | le lot (Monte-Carlo : le test de forme suppose un échantillon i.i.d.) |
@@ -54,11 +65,11 @@ avant tout calcul, avec la raison (code 1).
 | | contrôle | ce qu'il juge |
 |---|---|---|
 | C1 | lois tirées | les (B, F) du lot suivent les lois du modèle : support, moyenne, écart-type, forme (Kolmogorov–Smirnov), Šidák sur les 16 composantes |
-| C2 | lois appliquées | les (B, F) que le code applique **vraiment**, identifiés par moindres carrés de `valid_dsp = B + F·valid_tab` sur les points de vol, tirage par tirage, suivent les lois du modèle |
+| C2 | lois appliquées | les (B, F) que le code applique **vraiment**, identifiés par moindres carrés de `dispersée = B + F·nominale` sur les points de vol, tirage par tirage, suivent les lois du modèle |
 | C3 | identifiés = tirés | ces (B, F) identifiés sont ceux qu'on a passés (écart relatif ≤ 1e-9) |
-| C4 | réponse au tirage | à chaque appel, `valid_dsp = B + F·valid_tab`, au bit près |
-| C5 | loi délivrée | à chaque point de vol, l'échantillon de `valid_dsp` suit la loi **combinée** de B + F·nominal (exacte, OpenTURNS), Šidák sur points × coefficients |
-| C6 | neutre, nominal stable | le tirage neutre ne change aucune sortie (sondes comprises) ; la valeur lue dans la table ne dépend pas du tirage |
+| C4 | réponse au tirage | à chaque appel, `dispersée = B + F·nominale`, au bit près |
+| C5 | loi délivrée | à chaque point de vol, l'échantillon de la dispersée suit la loi **combinée** de B + F·nominale (exacte, OpenTURNS), Šidák sur points × coefficients |
+| C6 | neutre, nominal stable | le tirage neutre ne change aucune sortie (sondes comprises) ; la nominale ne dépend pas du tirage |
 
 C1 juge le tirage, C4 le code, C2, C3 et C5 la chaîne entière. Ce que chaque
 faute fait tomber, vérifié par les tests du paquet :
@@ -68,7 +79,8 @@ faute fait tomber, vérifié par les tests du paquet :
 | `ET` pris pour un écart-type au tirage (`--defaut lois`) | ✗ | ✗ | | | ✗ | |
 | B appliqué après F, `F·(B + c)` (`--defaut modele`) | | ✗ | ✗ | ✗ | | |
 | argument d'AERDSP branché sur un autre coefficient (Fortran) | | ✗ | ✗ | ✗ | ✗ | |
-| dispersion appliquée avant la sonde de table (Fortran) | | ✗ | ✗ | ✗ | | ✗ |
+| dispersion appliquée avant la sonde nominale (Fortran) | | ✗ | ✗ | ✗ | | ✗ |
+| un calcul entre la table et la nominale (Fortran, CY × 1,5) | | | | | | |
 
 ## Polaires dispersées (qualitatif, sans verdict)
 

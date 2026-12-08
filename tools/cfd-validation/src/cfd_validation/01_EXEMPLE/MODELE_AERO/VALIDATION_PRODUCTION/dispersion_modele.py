@@ -5,17 +5,20 @@ Le test 05 (``05_DISPERSION/05_dispersion.py``) vérifie deux choses :
 1. **les lois de construction** — les biais et facteurs d'échelle tirés suivent
    bien les lois du modèle (``PYTHON/lois_dispersion.yaml``), et ceux que le code
    applique *réellement*, identifiés sur ses sondes, aussi ;
-2. **la réponse du modèle** — à chaque appel, la valeur dispersée sondée après
-   AERDSP vaut ``B + F · valeur lue dans la table`` (convention ``lineaire``),
-   au bit près, et la grandeur délivrée suit la loi combinée qu'on en attend.
+2. **la réponse du modèle** — à chaque appel, la valeur dispersée vaut
+   ``B + F · nominale`` (convention ``lineaire``), au bit près, et la grandeur
+   délivrée suit la loi combinée qu'on en attend. La **nominale** est la valeur
+   sondée juste avant la dispersion (``valid_dsp_<c>_nom``), pas forcément la
+   valeur lue dans la table : un calcul peut s'intercaler entre les deux.
 
 Rien ici ne recopie une loi : elles sont **reprises du modèle** (le YAML que lit
 ``ModeleAero``, avec la convention et les arguments de AERDSP). On déclare
 seulement où regarder (les sondes, après calcul), où appeler (les points de
 vol) et combien tirer.
 
-Pour un autre code : réécrire ``SONDES``, ``POINTS_DE_VOL`` et, si sa
-convention diffère, ``REPONSE`` ; garder les noms.
+Pour un autre code : réécrire ``SONDES`` (ou ``SONDE_NOMINALE`` /
+``SONDE_DISPERSEE`` de la classe du modèle), ``TABLES``, ``POINTS_DE_VOL`` et,
+si sa convention diffère, ``REPONSE`` ; garder les noms.
 """
 
 from __future__ import annotations
@@ -45,9 +48,17 @@ CONVENTION: str = _LOIS.convention
 #: Coefficient → arguments de AERDSP (biais | None, facteur), ceux des lois.
 DISPERSION: dict[str, tuple[str | None, str]] = _LOIS.correspondance
 
-#: Coefficient → (sonde de la valeur lue dans la table, sonde de la même après dispersion).
-#: Lues **après** le calcul (COMMON /PROBE/ et /PRBDSP/, SOURCES/aero_probe.inc).
-SONDES: dict[str, tuple[str, str]] = {c: (f"valid_tab_{c.lower()}", f"valid_dsp_{c.lower()}") for c in DISPERSION}
+#: Coefficient → (sonde de la valeur nominale juste avant la dispersion, sonde de la valeur
+#: dispersée), lues **après** le calcul (COMMON /PRBDSP/, SOURCES/aero_probe.inc). Les noms
+#: viennent de la classe du modèle (``ModeleAero.SONDE_NOMINALE`` = "valid_dsp_{c}_nom",
+#: ``SONDE_DISPERSEE`` = "valid_dsp_{c}") ; une sonde absente de la sortie est refusée en
+#: tête du test, nommée, avec la liste des sondes que le code rend.
+SONDES: dict[str, tuple[str, str]] = ModeleAero.sondes_dispersion()
+
+#: Coefficient → table déclarée dans ``tables_modele.declarer_tables`` que sa loi disperse :
+#: ses polaires (test 03) reçoivent le faisceau des tirages. Un coefficient absent : pas de
+#: polaire dispersée (sa valeur ne vient pas d'une table, ou d'une table non déclarée).
+TABLES: dict[str, str] = {c: c for c in DISPERSION}
 
 #: Points de vol, en arguments de AERCAL (les arguments d'init : leurs valeurs par défaut).
 #: Choisis pour que **chaque** coefficient dispersé y soit lu et non nul, avec des

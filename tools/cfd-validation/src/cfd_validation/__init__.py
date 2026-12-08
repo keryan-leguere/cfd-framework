@@ -43,6 +43,12 @@ respecte-t-il ses symétries ? ::
     from cfd_validation import Formule, Symetrie, tirer_points, valider_formules
     res = valider_formules(formules, evaluer=modele.calcul_aero_elementaire,
                            points=pd.DataFrame(tirer_points(bornes, 2000)), symetries=[...])
+
+Hors contrôle, l'**inspection** : une page HTML autonome pour regarder les
+tables déclarées, leurs lois de dispersion et ce que les contrôles en ont dit ::
+
+    from cfd_validation import ecrire_inspection
+    ecrire_inspection(tables, "inspection.html", lois="lois_dispersion.yaml", verifications=[...])
 """
 
 from __future__ import annotations
@@ -57,7 +63,7 @@ from cfd_validation.data.specification import (
 )
 from cfd_validation.engine.integration import ResultatIntegration, comparer
 from cfd_validation.bornes_tables import valider_bornes_tables
-from cfd_validation.data.tables import ErreurTable, TableReference
+from cfd_validation.data.tables import Dependance, ErreurTable, TableReference
 from cfd_validation.engine.bornes_tables import BilanBornes, ResultatBornesTables, verifier_bornes
 from cfd_validation.engine.lecture_tables import BilanTable, ResultatLectureTables, relire_tables
 from cfd_validation.data.polaires import COURBES_MAX, Polaires
@@ -71,6 +77,8 @@ from cfd_validation.core.tirage import tirer_points
 from cfd_validation.data.formules import ErreurFormule, Formule, Symetrie
 from cfd_validation.engine.formules import BilanControle, ResultatFormules, verifier_formules
 from cfd_validation.formules import valider_formules
+from cfd_validation.inspection import ecrire_inspection
+from cfd_validation.data.lois import ErreurLois, LoisDispersion, lire_lois
 from cfd_validation.integration import valider_integration
 from cfd_validation.interpolation_tables import valider_interpolation_tables
 from cfd_validation.lecture_tables import valider_lecture_tables
@@ -84,11 +92,14 @@ __all__ = [
     "BilanInterpolation",
     "BilanTable",
     "ErreurFormule",
+    "ErreurLois",
     "ErreurLecture",
     "ErreurSpecification",
+    "Dependance",
     "ErreurTable",
     "Formule",
     "ResultatBornesTables",
+    "LoisDispersion",
     "ResultatFormules",
     "Polaires",
     "ResultatIntegration",
@@ -100,6 +111,8 @@ __all__ = [
     "Tolerance",
     "comparer",
     "construire_specification",
+    "ecrire_inspection",
+    "lire_lois",
     "lire_table",
     "relire_tables",
     "tirer_points",
