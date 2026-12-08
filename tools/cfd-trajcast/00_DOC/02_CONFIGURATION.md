@@ -80,7 +80,7 @@ Sections de premier niveau : `etude`, `trajectoire`, `maquette`, `video`, `vues`
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `resolution` | `1080p` | `540p`, `720p`, `1080p`, `1440p`, `4K` ou `[largeur, hauteur]` (paires) |
-| `ips` | 30 | images par seconde |
+| `ips` | 30 | images par seconde ; `--ips` de la ligne de commande prime (sur `--apercu` aussi, qui sinon la plafonne à 15) |
 | `vitesse` | 1 | secondes de vol par seconde de vidéo |
 | `duree` | `auto` | durée de la vidéo (s) ; exclut `vitesse` et `ralentis` |
 | `de` | début du vol | début montré : s de vol ou nom d'événement |
@@ -99,7 +99,7 @@ les longueurs et les champs qui le prévoient.
 | `poursuite` | `distance`, `cadrage`, `azimut`, `elevation`, `lissage`, `champ` |
 | `sol` | `position` (obligatoire, ENU), `champ`, `cadrage`, `champ_min`, `champ_max` |
 | `embarquee` | `position_corps` (FRD), `visee`, `champ` |
-| `ensemble` | `azimut`, `elevation`, `cadrage`, `echelle_fusee`, `part_fusee`, `champ`, `repere` |
+| `ensemble` | `azimut`, `elevation`, `cadrage`, `echelle_fusee`, `part_fusee`, `champ`, `repere`, `resolution` |
 | `orbite` | `distance`, `cadrage`, `azimut`, `elevation`, `vitesse_angulaire`, `champ` |
 | `images_cles` | `cles` (liste de `{t, azimut, elevation, distance, champ}`), `cadrage`, `lissage` |
 
@@ -107,6 +107,17 @@ les longueurs et les champs qui le prévoient.
 origine verticale au point de départ (Bas = 0 au départ, Nord et Est inchangés). Les
 axes restent Nord, Est, Bas (Bas positif vers le sol) ; l'axe s'intitule « Bas local ».
 Vaut pour la vidéo, le schéma SVG et la figure de `cfd-trajcast ensemble`.
+
+`resolution` (vue `ensemble`) : format de la vue d'ensemble **seule** (`cfd-trajcast
+ensemble --video`, `VueEnsemble.rendre` / `.animer`). `auto` (défaut) : la hauteur de
+`video.resolution`, et la largeur que demande le vol — boîte graduée, graduations, titres
+d'axes et étiquettes d'événements compris, plus la bande de télémétrie (la moitié de la
+hauteur) ; un vol presque vertical donne une image étroite au lieu d'un 16:9 aux trois
+quarts vide. Un vol plus large que le cadre garde la largeur de `video.resolution` et
+prend la hauteur qui va avec (la moitié au moins). `video` : `video.resolution` telle
+quelle, télémétrie en bande à droite. Ou un nom (`720p`, `4K`…) ou `[largeur, hauteur]`
+(paires). L'argument `resolution=` des méthodes prime sur la clé. Sans effet sur
+`cfd-trajcast rendre`, où la vue d'ensemble occupe la case de la disposition.
 
 ## 6. `disposition` et `sequence`
 

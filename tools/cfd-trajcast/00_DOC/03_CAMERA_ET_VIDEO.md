@@ -15,7 +15,8 @@ images clés, orbite, ralentis).
 cfd-trajcast rendre CONFIG.yaml                 # CONFIG.mp4 à côté du YAML
 cfd-trajcast rendre CONFIG.yaml --apercu        # 540p, 15 ips, encodage rapide
 cfd-trajcast rendre CONFIG.yaml --de 0 --a 10   # seulement 0 → 10 s de vol
-cfd-trajcast rendre CONFIG.yaml -j 4            # 4 processus (défaut : automatique ; -j 1 : en série)
+cfd-trajcast rendre CONFIG.yaml -j 4            # 4 processus (défaut -1 : tous les cœurs ; -j 1 : en série)
+cfd-trajcast rendre CONFIG.yaml --ips 60        # cadence imposée (sinon video.ips ; prime sur --apercu)
 cfd-trajcast image CONFIG.yaml --t 12.5         # une image, pour régler la caméra
 cfd-trajcast diagnostic                         # ce que la machine sait faire
 ```

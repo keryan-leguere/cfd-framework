@@ -69,6 +69,9 @@ def test_colonne_absente(traj: Trajectoire) -> None:
     (-3.14159, "°", None, "−3,14" + NBSP + "°"),
     (0.0042, "", 4, "0,0042"),
     (float("nan"), "°", 1, "—" + NBSP + "°"),
+    (-0.2, "°", 0, "0" + NBSP + "°"),          # zéro arrondi : sans signe
+    (-0.004, "", None, "0,00"),
+    (-0.6, "", 0, "−1"),
 ])
 def test_formater(v: float, u: str, d: int | None, texte: str) -> None:
     assert formater(v, u, d) == texte

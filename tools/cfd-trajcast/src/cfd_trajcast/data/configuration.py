@@ -731,11 +731,24 @@ def _triplet(valeur: Any, ou: str) -> tuple[float, float, float]:
     return (x, y, z)
 
 
+def _resolution_ensemble(brute: Any, ou: str) -> tuple[int, int] | str:
+    """``video``, un nom de :data:`RESOLUTIONS` ou ``[largeur, hauteur]`` (``auto`` est filtré avant)."""
+    if brute == "video":
+        return "video"
+    if isinstance(brute, str) and brute in RESOLUTIONS:
+        return RESOLUTIONS[brute]
+    if isinstance(brute, list) and len(brute) == 2 and all(isinstance(v, int) and not isinstance(v, bool)
+                                                           for v in brute):
+        return (int(brute[0]), int(brute[1]))
+    raise ErreurConfiguration(f"{ou} {brute!r} : auto, video, {', '.join(RESOLUTIONS)} ou [largeur, hauteur]")
+
+
 _CLES_VUE = {
     "poursuite": {"mode", "distance", "cadrage", "azimut", "elevation", "lissage", "champ"},
     "sol": {"mode", "position", "champ", "cadrage", "champ_min", "champ_max"},
     "embarquee": {"mode", "position_corps", "visee", "champ"},
-    "ensemble": {"mode", "azimut", "elevation", "cadrage", "echelle_fusee", "part_fusee", "champ", "repere"},
+    "ensemble": {"mode", "azimut", "elevation", "cadrage", "echelle_fusee", "part_fusee", "champ", "repere",
+                 "resolution"},
     "orbite": {"mode", "distance", "cadrage", "azimut", "elevation", "vitesse_angulaire", "champ"},
     "images_cles": {"mode", "cles", "cadrage", "lissage"},
 }
@@ -779,8 +792,10 @@ def _vue(nom: str, v: Mapping[str, Any]) -> ParametresVue:
         if mode == "ensemble":
             champs_ensemble: dict[str, Any] = {
                 k: (str(x) if k == "repere" else _nombre(x, f"{ou}.{k}"))
-                for k, x in v.items() if k != "mode" and x != "auto"
+                for k, x in v.items() if k not in ("mode", "resolution") and x != "auto"
             }
+            if v.get("resolution", "auto") != "auto":
+                champs_ensemble["resolution"] = _resolution_ensemble(v["resolution"], f"{ou}.resolution")
             return ParametresEnsemble(**champs_ensemble)
         if mode == "embarquee":
             champs: dict[str, Any] = {}

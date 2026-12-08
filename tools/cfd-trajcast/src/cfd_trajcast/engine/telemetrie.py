@@ -142,13 +142,16 @@ def formater(valeur: float, unite: str = "", decimales: int | None = None) -> st
     else:
         if decimales is None:
             decimales = 0 if abs(valeur) >= 100 else 1 if abs(valeur) >= 10 else 2
-        texte = f"{valeur:,.{decimales}f}".replace(",", ESPACE_FINE).replace(".", ",").replace("-", "−")
+        texte = f"{valeur:,.{decimales}f}"
+        if texte.startswith("-") and not any(c in "123456789" for c in texte):
+            texte = texte[1:]  # « −0 », « −0,00 » : un zéro arrondi n'a pas de signe
+        texte = texte.replace(",", ESPACE_FINE).replace(".", ",").replace("-", "−")
     return f"{texte}{ESPACE_INSECABLE}{unite}" if unite else texte
 
 
 def _graduation(valeur: float, _position: object = None) -> str:
     """Graduation à la française, sans zéros inutiles."""
-    return f"{valeur:g}".replace(".", ",").replace("-", "−")
+    return f"{valeur + 0.0:g}".replace(".", ",").replace("-", "−")  # + 0.0 : −0 → 0
 
 
 def _alleger(s: Serie, n_max: int, t_debut: float, t_fin: float) -> Serie:

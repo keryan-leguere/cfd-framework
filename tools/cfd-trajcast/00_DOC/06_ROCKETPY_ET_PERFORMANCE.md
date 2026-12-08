@@ -94,12 +94,14 @@ d'axe, en gardant l'enveloppe min/max pour qu'un pic bref reste visible.
 ## 3. Rendu parallèle par tronçons
 
 ```bash
-cfd-trajcast rendre CONFIG.yaml            # automatique
+cfd-trajcast rendre CONFIG.yaml            # -j -1 : tous les cœurs (défaut)
+cfd-trajcast rendre CONFIG.yaml -j -2      # tous sauf un
+cfd-trajcast rendre CONFIG.yaml -j 0       # réglage prudent (ci-dessous)
 cfd-trajcast rendre CONFIG.yaml -j 1       # en série
 ```
 
 ```python
-film.rendre("vol.mp4", processus=4)        # None : automatique
+film.rendre("vol.mp4", processus=4)        # None = -1 : tous les cœurs
 ```
 
 Le **plan** est calculé une seule fois. Il contient les caméras lissées, la séquence et
@@ -116,9 +118,15 @@ Le résultat est le même qu'en série, aux arrondis de compression près. Le te
 d'images et écart moyen inférieur à 3/255. Le fichier est un peu plus gros, parce que
 chaque tronçon commence par une image clé.
 
-Nombre automatique : les cœurs moins deux, au plus 6, et au moins 30 images par
-processus. Un rendu court reste donc en série, car la préparation d'un processus coûte
-2 à 3 s (import de VTK, scène, terrain).
+Nombre de processus (`engine/parallele.resoudre_processus`, convention de joblib) :
+`-1` tous les cœurs — le défaut, en ligne de commande comme en Python —, `-k` tous sauf
+`k − 1`, `N` exactement N, `0` le réglage prudent d'avant : les cœurs moins deux, au plus 6
+(mesure ci-dessous). Dans tous les cas, pas plus de processus que de tronçons d'au moins
+30 images : un rendu court reste en série, car la préparation d'un processus coûte 2 à 3 s
+(import de VTK, scène, terrain). Les valeurs négatives et `0` sont aussi bornées par la
+mémoire disponible (un processus 4K ≈ 1,8 Go) ; un `N` explicite ne l'est pas. Les
+animations sans rendu 3D (`ensemble --sans-rendu`, `vent --video`) suivent la même
+convention et le même découpage (`parallele.par_troncons`).
 
 ### Débit mesuré (`02_CONTROLE/J5/MANIFESTE.txt`)
 
@@ -151,8 +159,9 @@ Leviers, par ordre d'effet :
 1. `codec.preset: veryfast` : environ 2,3 fois moins de calcul d'encodage, +20 % de
    débit ici. À CRF 18, la différence n'est pas visible à l'œil sur ces scènes, mais
    vérifiez-le sur les vôtres avant une projection.
-2. Plus de cœurs. Le découpage passe à l'échelle tant que le GPU suit : sur une station
-   de 16 cœurs ou plus, relever `-j` au-delà de 6.
+2. Plus de cœurs. Le découpage passe à l'échelle tant que le GPU suit. Sur ce portable,
+   8 processus font un peu moins bien que 6 (`-j 0`) ; sur une station, le défaut `-1`
+   les prend tous.
 3. `--apercu` pour régler les caméras : 540p, 15 ips, `veryfast`.
 
 La cible fixée pour J5 était de rendre une vidéo 1080p multi-vues en temps réel ou

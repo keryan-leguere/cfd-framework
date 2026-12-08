@@ -221,7 +221,14 @@ REPERES_ENSEMBLE = ("ned", "ned_local")
 class ParametresEnsemble:
     """Vue d'ensemble NED. ``azimut`` (° depuis le Nord vers l'Est) : d'où l'on regarde ;
     None = auto (de flanc, un peu en arrière de la route moyenne). ``echelle_fusee`` :
-    facteur d'agrandissement, None = auto (fusée ≈ ``part_fusee`` de l'étendue du vol)."""
+    facteur d'agrandissement, None = auto (fusée ≈ ``part_fusee`` de l'étendue du vol).
+
+    ``resolution`` ne sert qu'à la vidéo de la vue d'ensemble **seule** (``cfd-trajcast
+    ensemble --video``, :class:`~cfd_trajcast.engine.ensemble.VueEnsemble`) : None = auto
+    (la hauteur de ``video.resolution``, la largeur que demande le vol), ``"video"`` =
+    ``video.resolution`` telle quelle, ``(largeur, hauteur)`` = imposée. Dans un film à
+    plusieurs vues, la case de la disposition décide.
+    """
 
     azimut: float | None = None
     elevation: float = 20.0
@@ -232,8 +239,18 @@ class ParametresEnsemble:
     #: ``ned`` : NED classique (origine de la trajectoire) ; ``ned_local`` : le même, origine
     #: verticale au point de départ (Bas = 0 au départ, Nord et Est inchangés).
     repere: str = "ned"
+    resolution: tuple[int, int] | str | None = None
 
     def __post_init__(self) -> None:
+        if isinstance(self.resolution, str):
+            if self.resolution != "video":
+                raise ValueError("resolution : auto, video, ou [largeur, hauteur]")
+        elif self.resolution is not None:
+            if len(self.resolution) != 2:
+                raise ValueError("resolution : auto, video, ou [largeur, hauteur]")
+            largeur, hauteur = self.resolution
+            if largeur < 16 or hauteur < 16 or largeur % 2 or hauteur % 2:
+                raise ValueError(f"resolution {largeur}×{hauteur} : dimensions paires d'au moins 16 px")
         if self.repere not in REPERES_ENSEMBLE:
             raise ValueError(f"repere : {', '.join(REPERES_ENSEMBLE)}")
         if not -80 <= self.elevation <= 80:

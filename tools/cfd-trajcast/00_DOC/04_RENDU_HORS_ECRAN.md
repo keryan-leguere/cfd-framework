@@ -102,3 +102,8 @@ maintenant, dans l'ordre où il faut regarder :
 
 En dernière ligne, une **cause probable** (`cause_probable`) : pile Python, puis
 bibliothèques glvnd, puis fournisseurs EGL, puis droits sur les périphériques.
+
+Une bibliothèque trop ancienne se met à jour depuis sa roue seule, sans réseau
+(README, « Machine sans réseau ») :
+`python3 -m pip install --upgrade --no-index --find-links WHEELS_PY39 WHEELS_PY39/pyvista-<version>-py3-none-any.whl`,
+puis `python3 -m pip check` et `cfd-trajcast diagnostic`.

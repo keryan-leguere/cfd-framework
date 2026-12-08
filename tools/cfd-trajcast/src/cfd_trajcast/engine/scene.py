@@ -164,6 +164,8 @@ class Scene:
     couleur_fusee: str = "#d0d0d0"
     #: (nom, position ENU) des événements, marqués dans la vue d'ensemble.
     evenements: tuple[tuple[str, tuple[float, float, float]], ...] = ()
+    #: Instants de vol de ces événements, dans le même ordre.
+    instants_evenements: tuple[float, ...] = ()
     #: Attitude aux points de ``trace`` (point d'émission de la traînée).
     trace_attitudes: Tableau | None = None
     style: ConfigStyle = ConfigStyle()  # noqa: RUF009 (gelée)
@@ -271,12 +273,14 @@ def construire_scene(traj: Trajectoire, maquette: Maquette, style: ConfigStyle |
     n = max(POINTS_TRACE, int(60 * (traj.t[-1] - traj.t[0])))
     t = np.linspace(traj.t[0], traj.t[-1], n)
     trace, attitudes = traj.etat(t)
+    dans_le_vol = [e for e in traj.evenements if traj.t[0] <= e.t <= traj.t[-1]]
     evenements = tuple(
-        (e.nom, tuple(float(v) for v in traj.etat(np.array([e.t]))[0][0]))
-        for e in traj.evenements if traj.t[0] <= e.t <= traj.t[-1]
+        (e.nom, tuple(float(v) for v in traj.etat(np.array([e.t]))[0][0])) for e in dans_le_vol
     )
     return Scene(maquette=maquette, trace=trace, trace_t=t,
                  sol=grille_sol(traj.positions, altitude=style.sol_altitude),
-                 evenements=evenements, trace_attitudes=attitudes, style=style,  # type: ignore[arg-type]
+                 evenements=evenements,  # type: ignore[arg-type]
+                 instants_evenements=tuple(float(e.t) for e in dans_le_vol),
+                 trace_attitudes=attitudes, style=style,
                  fond=style.ciel_bas, couleur_fusee=style.fusee_couleur, propulsion=propulsion)
 

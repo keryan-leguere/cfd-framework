@@ -20,7 +20,6 @@ le même qu'en série, aux arrondis de compression près.
 from __future__ import annotations
 
 import atexit
-import math
 import os
 import shutil
 import tempfile
@@ -51,6 +50,14 @@ from cfd_trajcast.data.maquette import Maquette
 from cfd_trajcast.data.trajectoire import Trajectoire
 from cfd_trajcast.engine.encodage import Encodeur, concatener, ecrire_png
 from cfd_trajcast.engine.montage import Habillage, coller, couleur, encadrer, melanger, poser
+from cfd_trajcast.engine.parallele import (
+    PROCESSUS_MAX,
+    TRONCON_MIN,
+    decouper,
+    memoire_disponible,
+    processus_auto,
+    resoudre_processus,
+)
 from cfd_trajcast.engine.rendu import creer_moteur
 from cfd_trajcast.engine.scene import (
     Plan,
@@ -70,46 +77,6 @@ Progression = Callable[[int, int], None]
 
 #: Réglages de l'aperçu : petit, peu d'images, encodage rapide.
 APERCU = ConfigVideo(resolution=(960, 540), ips=15.0, crf=26, preset="veryfast")
-
-#: Images par tronçon au minimum : en deçà, préparer une scène coûte plus que la rendre.
-TRONCON_MIN = 30
-#: Au-delà, les processus se disputent le GPU et la mémoire sans rien gagner (mesuré au J5 :
-#: 8 cœurs, 6 processus valent 4, 8 font moins bien).
-PROCESSUS_MAX = 6
-
-
-#: Mémoire d'un processus de rendu : une part fixe (VTK, scène, textures) et une part par pixel
-#: d'image (tampons SSAA, composition en flottants, encodeur). Mesuré au J6 : un processus 4K
-#: dépasse 1,5 Go ; sur un GPU intégré, ses tampons sont aussi en mémoire centrale.
-MEMOIRE_FIXE = 500e6
-MEMOIRE_PAR_PIXEL = 160.0
-
-
-def memoire_disponible() -> float | None:
-    """Mémoire disponible (octets, ``MemAvailable`` de Linux), ``None`` si illisible."""
-    try:
-        with open("/proc/meminfo", encoding="ascii") as f:
-            for ligne in f:
-                if ligne.startswith("MemAvailable:"):
-                    return float(ligne.split()[1]) * 1024
-    except OSError:
-        pass
-    return None
-
-
-def processus_auto(n_images: int, taille: tuple[int, int] = (1920, 1080),
-                   memoire: float | None = None) -> int:
-    """Processus de rendu par défaut : les cœurs moins deux (pilote GPU, recollage), au plus
-    ``PROCESSUS_MAX``, au moins ``TRONCON_MIN`` images chacun, et **ce que la mémoire permet**
-    (80 % de la mémoire disponible ; un processus 4K coûte environ 1,8 Go)."""
-    coeurs = os.cpu_count() or 1
-    n = min(coeurs - 2, PROCESSUS_MAX, n_images // TRONCON_MIN)
-    memoire = memoire_disponible() if memoire is None else memoire
-    if memoire is not None:
-        par_processus = MEMOIRE_FIXE + MEMOIRE_PAR_PIXEL * taille[0] * taille[1]
-        n = min(n, int(0.8 * memoire // par_processus))
-    return max(1, n)
-
 
 @dataclass(frozen=True)
 class ResultatRendu:
@@ -266,9 +233,8 @@ def _rendre_troncon(debut: int, fin: int, chemin: str, crf: int, preset: str, th
 
 
 def _decouper(n: int, processus: int) -> list[tuple[int, int]]:
-    """Tronçons consécutifs : ~4 par processus (équilibrage), jamais moins de TRONCON_MIN images."""
-    taille = max(TRONCON_MIN, math.ceil(n / (4 * processus)))
-    return [(a, min(a + taille, n)) for a in range(0, n, taille)]
+    """Tronçons consécutifs (voir :func:`~cfd_trajcast.engine.parallele.decouper`)."""
+    return decouper(n, processus)
 
 
 class Film:
@@ -343,26 +309,38 @@ class Film:
         """Les grandeurs du panneau, ou None sans télémétrie."""
         return None if self.telemetrie is None else series(self.trajectoire, self.telemetrie)
 
-    def plan(self, *, de: float | None = None, a: float | None = None, apercu: bool = False) -> Plan:
-        """Le plan de tournage, sans rien rendre."""
+    def format_video(self, *, apercu: bool = False, ips: float | None = None) -> ConfigVideo:
+        """Le format réellement tourné : ``video``, réduit pour l'aperçu, cadence ``ips`` imposée
+        (elle prime sur celle de l'aperçu)."""
         video = video_apercu(self.video) if apercu else self.video
+        if ips is not None:
+            if not ips > 0:
+                raise ValueError(f"ips = {ips:g} : une cadence positive (images par seconde)")
+            video = replace(video, ips=float(ips))
+        return video
+
+    def plan(self, *, de: float | None = None, a: float | None = None, apercu: bool = False,
+             ips: float | None = None) -> Plan:
+        """Le plan de tournage, sans rien rendre."""
+        video = self.format_video(apercu=apercu, ips=ips)
         return planifier(self.trajectoire, self.maquette, video, self.vues, self.disposition,
                          self.sequence, fondu=self.montage.fondu,
                          de=self.de if de is None else de, a=self.a if a is None else a)
 
     def rendre(self, chemin: str | Path, *, de: float | None = None, a: float | None = None,
                apercu: bool = False, progression: Progression | None = None,
-               processus: int | None = None) -> ResultatRendu:
+               processus: int | None = None, ips: float | None = None) -> ResultatRendu:
         """Rend la vidéo du vol ``[de ; a]`` (défaut : ``video.de``/``video.a``, sinon tout le vol).
 
-        ``processus`` : nombre de processus de rendu (``None`` : :func:`processus_auto` ;
-        ``1`` : en série, dans ce processus).
+        ``processus`` : processus de rendu, convention de :mod:`~cfd_trajcast.engine.parallele`
+        (``None`` ou ``-1`` : tous les cœurs ; ``0`` : réglage prudent ; ``1`` : en série).
+        ``ips`` : cadence imposée (sinon ``video.ips``, 15 au plus en aperçu).
         """
         debut = time.perf_counter()
-        video = video_apercu(self.video) if apercu else self.video
-        plan = self.plan(de=de, a=a, apercu=apercu)
+        video = self.format_video(apercu=apercu, ips=ips)
+        plan = self.plan(de=de, a=a, apercu=apercu, ips=ips)
         n = len(plan)
-        nproc = processus_auto(n, (plan.largeur, plan.hauteur)) if processus is None else max(1, int(processus))
+        nproc = resoudre_processus(processus, n, (plan.largeur, plan.hauteur))
         troncons = _decouper(n, nproc) if nproc > 1 else [(0, n)]
         if len(troncons) < 2:
             nproc = 1

@@ -12,23 +12,26 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 from cfd_trajcast.core import rotations as rot
-from cfd_trajcast.core.camera import (
-    ENU_VERS_NED,
-    boite_ensemble,
-    cadre_ensemble,
-    echelle_ensemble,
-    ned_ensemble,
-    origine_ensemble,
-    titres_axes_ensemble,
+from cfd_trajcast.core.camera import ENU_VERS_NED, echelle_ensemble, ned_ensemble
+from cfd_trajcast.engine.decor_ensemble import (
+    construire_decor,
+    melange,
+    preparer_ensemble,
+    rasteriser,
+    reduire,
+    segments_boite,
+    surechantillonnage,
 )
 from cfd_trajcast.engine.effets import Ciel, composer_ciel, lueur
 from cfd_trajcast.engine.jets import coques_flamme, fumee, lumiere_jets, phase_active, scintillement
+from cfd_trajcast.engine.montage import Calque, poser
 from cfd_trajcast.engine.scene import THEMES_ENSEMBLE, Plan, Scene
 from cfd_trajcast.engine.textures import texture_damier, texture_terrain
 
@@ -63,6 +66,26 @@ def _pv() -> Any:
     return pv
 
 
+def _lignes(pv: Any, segments: NDArray[np.float64]) -> Any:
+    """Segments ``(n, 2, 3)`` → un PolyData de lignes."""
+    points = segments.reshape(-1, 3)
+    cellules = np.hstack([np.full((len(segments), 1), 2), np.arange(len(points)).reshape(-1, 2)]).ravel()
+    return pv.PolyData(points, lines=cellules)
+
+
+@dataclass(frozen=True, eq=False)
+class _VueEnsemble:
+    """Ce qu'il faut garder d'une vue d'ensemble prête à rendre."""
+
+    plotter: Any
+    fusee: Any
+    parcouru: Any
+    echelle: float
+    origine: NDArray[np.float64]
+    facteur: int
+    calque: Calque | None
+
+
 class MoteurPyVista:
     """Rend les vues d'un plan ; un ``Plotter`` hors écran par taille d'image demandée."""
 
@@ -73,7 +96,7 @@ class MoteurPyVista:
         #: Ciel peint en NumPy derrière un rendu transparent (étoiles) plutôt que par VTK.
         self._ciel_compose = scene.style.ciel_etoiles > 0
         self._plotters: dict[tuple[int, int], tuple[Any, Any, list[tuple[Any, NDArray[np.float64]]]]] = {}
-        self._ensembles: dict[tuple[str, tuple[int, int]], tuple[Any, Any, Any, float, NDArray[np.float64]]] = {}
+        self._ensembles: dict[tuple[str, tuple[int, int]], _VueEnsemble] = {}
         self._jets: dict[tuple[int, int], dict[str, Any] | None] = {}
 
     def _plotter(self, taille: tuple[int, int]) -> tuple[Any, Any, list[tuple[Any, NDArray[np.float64]]]]:
@@ -248,8 +271,12 @@ class MoteurPyVista:
             tube.set_active_scalars("rgba")
             mesh.copy_from(tube)
 
-    def _plotter_ensemble(self, nom: str, taille: tuple[int, int]) -> tuple[Any, Any, Any, float, NDArray[np.float64]]:
-        """Vue d'ensemble : scène en coordonnées NED (classique ou locale), caméra fixe."""
+    def _plotter_ensemble(self, nom: str, taille: tuple[int, int]) -> _VueEnsemble:
+        """Vue d'ensemble : scène en coordonnées NED (classique ou locale), caméra fixe.
+
+        Rendue ``facteur`` fois plus grande puis réduite (anticrénelage) ; les textes sont un
+        calque 2D posé avant la réduction (:mod:`cfd_trajcast.engine.decor_ensemble`).
+        """
         cle = (nom, taille)
         if cle in self._ensembles:
             return self._ensembles[cle]
@@ -257,74 +284,69 @@ class MoteurPyVista:
         if scene.trace is None or scene.trace_t is None:
             raise ValueError("la vue d'ensemble demande le tracé du vol dans la scène")
         params = self.plan.ensembles[nom]
-        largeur, hauteur = taille
-        u = hauteur / 1080
-        p = pv.Plotter(off_screen=True, window_size=taille)
+        facteur = surechantillonnage(taille)
+        rendu = (taille[0] * facteur, taille[1] * facteur)
+        e = preparer_ensemble(scene, params, rendu)
+        u = rendu[1] / 1080
+        p = pv.Plotter(off_screen=True, window_size=rendu)
         th = THEMES_ENSEMBLE[scene.style.ensemble_theme]
         p.set_background(th["fond"])
-        origine = origine_ensemble(scene.trace, params.repere)
-        trace = ned_ensemble(scene.trace, origine)
-        boite = boite_ensemble(scene.trace, scene.style.sol_altitude, origine)
+        boite, trace, origine = e.boite, e.trace, e.origine
         mini, maxi, bas_sol, marge = boite.mini, boite.maxi, boite.sol, boite.marge
         # Sol (D = 0) sous l'emprise du vol, et trace au sol.
         p.add_mesh(pv.Plane(center=((mini[0] + maxi[0]) / 2, (mini[1] + maxi[1]) / 2, bas_sol),
                             direction=(0, 0, 1), i_size=maxi[0] - mini[0] + 2 * marge,
                             j_size=maxi[1] - mini[1] + 2 * marge),
                    color=th["sol"], opacity=0.7)
+        # Boîte graduée : grilles des faces du fond (le vol passe devant), puis les douze arêtes.
+        grilles, aretes = segments_boite(boite, e.camera.position)
+        if len(grilles):
+            p.add_mesh(_lignes(pv, grilles), color=melange(th["grille"], th["fond"], 0.30),
+                       line_width=max(1, round(1.0 * u)))
+        p.add_mesh(_lignes(pv, aretes), color=melange(th["grille"], th["fond"], 0.75), line_width=max(1, round(1.5 * u)))
         au_sol = trace.copy()
         au_sol[:, 2] = bas_sol
-        p.add_mesh(pv.lines_from_points(au_sol), color=th["trace_sol"], line_width=max(1, round(1.5 * u)))
-        p.add_mesh(pv.lines_from_points(trace), color=th["trace"], line_width=max(1, round(2 * u)), opacity=0.6)
+        p.add_mesh(pv.lines_from_points(au_sol), color=th["trace_sol"], line_width=max(1, round(1.6 * u)))
+        p.add_mesh(pv.lines_from_points(trace), color=th["trace"], line_width=max(1, round(2.2 * u)), opacity=0.6)
         parcouru = pv.lines_from_points(trace[:2])
-        p.add_mesh(parcouru, color=th["parcouru"], line_width=max(2, round(4 * u)))
-        if scene.evenements:
-            points = ned_ensemble(np.array([pos for _, pos in scene.evenements]), origine)
-            p.add_point_labels(points, [nom_e for nom_e, _ in scene.evenements],
-                               point_size=max(4, round(10 * u)), font_size=max(8, round(18 * u)),
-                               point_color=th["evenement"], text_color=th["texte"], shape_color=th["etiquette"],
-                               shape_opacity=0.6,
-                               always_visible=True)
+        p.add_mesh(parcouru, color=th["parcouru"], line_width=max(2, round(4.5 * u)))
         m = scene.maquette
         echelle = echelle_ensemble(scene.trace, m.taille, params)
         faces = np.hstack([np.full((len(m.faces), 1), 3), m.faces]).ravel()
         fusee = p.add_mesh(pv.PolyData(m.sommets, faces), color=th["fusee"], smooth_shading=True,
                            split_sharp_edges=True)
-        # Graduations rondes : bornes arrondies au multiple d'un pas « rond » commun aux trois axes.
-        bas_g, haut_g = boite.bas, boite.haut
-        n_grad = [len(boite.graduations(i)) for i in range(3)]
-        bornes = (bas_g[0], haut_g[0], bas_g[1], haut_g[1], bas_g[2], haut_g[2])
-        xtitre, ytitre, ztitre = titres_axes_ensemble(params.repere)
-        p.show_grid(bounds=bornes, xtitle=xtitre, ytitle=ytitre, ztitle=ztitre,
-                    n_xlabels=n_grad[0], n_ylabels=n_grad[1], n_zlabels=n_grad[2],
-                    color=th["grille"], font_size=max(8, round(14 * u)), fmt="%.0f")
-        if echelle > 1:
-            p.add_text(f"maquette agrandie × {echelle:.0f}", position="lower_right",
-                       font_size=max(7, round(12 * u)), color=th["grille"])
-        position, vise, haut = cadre_ensemble(scene.trace, params, largeur / hauteur, (bas_g, haut_g))
         c = p.camera
-        c.position, c.focal_point, c.up = tuple(position), tuple(vise), tuple(haut)
-        c.view_angle = params.champ
-        self._ensembles[cle] = (p, fusee, parcouru, echelle, origine)
+        cam = e.camera
+        c.position, c.focal_point, c.up = tuple(cam.position), tuple(cam.vise), tuple(cam.haut)
+        c.view_angle = cam.champ
+        calque = rasteriser(construire_decor(e, scene.style.ensemble_theme, echelle=echelle), *rendu)
+        self._ensembles[cle] = _VueEnsemble(p, fusee, parcouru, echelle, origine, facteur, calque)
         return self._ensembles[cle]
 
     def _image_ensemble(self, k: int, nom: str, taille: tuple[int, int]) -> NDArray[np.uint8]:
-        p, fusee, parcouru, echelle, origine = self._plotter_ensemble(nom, taille)
+        vue = self._plotter_ensemble(nom, taille)
         plan, scene = self.plan, self.scene
         t = float(plan.t_vol[k])
         assert scene.trace is not None and scene.trace_t is not None
         dedans = scene.trace_t <= t
-        points = ned_ensemble(np.vstack([scene.trace[dedans], plan.positions[k]]), origine)
+        points = ned_ensemble(np.vstack([scene.trace[dedans], plan.positions[k]]), vue.origine)
         if len(points) < 2:
             points = np.vstack([points, points])
-        parcouru.copy_from(self._pv.lines_from_points(points))
+        vue.parcouru.copy_from(self._pv.lines_from_points(points))
         matrice = np.eye(4)
-        matrice[:3, :3] = echelle * (ENU_VERS_NED @ rot.vers_matrice(plan.attitudes[k]))
-        matrice[:3, 3] = ned_ensemble(plan.positions[k], origine)
-        fusee.user_matrix = matrice
-        p.renderer.ResetCameraClippingRange()
-        p.render()
-        image = p.screenshot(return_img=True)
-        return np.ascontiguousarray(np.asarray(image, dtype=np.uint8)[..., :3])
+        matrice[:3, :3] = vue.echelle * (ENU_VERS_NED @ rot.vers_matrice(plan.attitudes[k]))
+        matrice[:3, 3] = ned_ensemble(plan.positions[k], vue.origine)
+        vue.fusee.user_matrix = matrice
+        vue.plotter.renderer.ResetCameraClippingRange()
+        vue.plotter.render()
+        image = np.array(np.asarray(vue.plotter.screenshot(return_img=True), dtype=np.uint8)[..., :3])
+        attendu = (taille[1] * vue.facteur, taille[0] * vue.facteur)
+        if image.shape[:2] != attendu:
+            raise RuntimeError(f"vue d'ensemble : image rendue {image.shape[1]}×{image.shape[0]}, "
+                               f"attendu {attendu[1]}×{attendu[0]}")
+        if vue.calque is not None:
+            poser(image, vue.calque)
+        return np.ascontiguousarray(reduire(image, vue.facteur))
 
     def image(self, k: int, vue: str | None = None, taille: tuple[int, int] | None = None) -> NDArray[np.uint8]:
         """Image ``k`` vue par ``vue`` (la première par défaut), RGB ``(hauteur, largeur, 3)``."""
@@ -367,8 +389,8 @@ class MoteurPyVista:
         """Libère les contextes OpenGL."""
         for p, _, _ in self._plotters.values():
             p.close()
-        for p, *_ in self._ensembles.values():
-            p.close()
+        for vue in self._ensembles.values():
+            vue.plotter.close()
         self._plotters.clear()
         self._ensembles.clear()
 

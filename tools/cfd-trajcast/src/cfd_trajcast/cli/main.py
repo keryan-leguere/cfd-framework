@@ -4,7 +4,8 @@
 
     cfd-trajcast check CONFIG.yaml           conventions retenues et contrôles, sans rendu
     cfd-trajcast rendre CONFIG.yaml          la vidéo (--apercu : 540p, 15 ips, rapide)
-    cfd-trajcast rendre CONFIG.yaml -j 4     sur 4 processus (défaut : automatique)
+    cfd-trajcast rendre CONFIG.yaml -j 4     sur 4 processus (défaut -1 : tous les cœurs)
+    cfd-trajcast rendre CONFIG.yaml --ips 60 cadence imposée (sinon video.ips du YAML)
     cfd-trajcast image CONFIG.yaml --t 12.5  une image, pour régler la caméra
     cfd-trajcast ensemble CONFIG.yaml        la vue d'ensemble seule : figure paper (PDF, SVG, PNG)
     cfd-trajcast ensemble CONFIG.yaml --video --sans-rendu   … et cette figure animée en MP4
@@ -72,6 +73,21 @@ EXIT_ERREUR_ENTREE = 1
 EXIT_CONTROLE = 2
 
 
+#: Aide de ``-j`` : la convention de :mod:`cfd_trajcast.engine.parallele`.
+AIDE_PROCESSUS = ("processus qui fabriquent les images : -1 tous les cœurs (défaut), -2 tous sauf un, "
+                  "0 réglage prudent, N exactement N, 1 en série")
+
+
+def _ips(texte: str) -> float:
+    try:
+        v = float(texte.replace(",", "."))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{texte!r} : un nombre d'images par seconde") from None
+    if not 0 < v <= 240:
+        raise argparse.ArgumentTypeError(f"{texte!r} : entre 0 et 240 images par seconde")
+    return v
+
+
 def _formats(texte: str) -> tuple[str, ...]:
     formats = tuple(f.strip().lower().lstrip(".") for f in texte.split(",") if f.strip())
     inconnus = [f for f in formats if f not in FORMATS_FIGURE]
@@ -130,8 +146,9 @@ def build_parser() -> argparse.ArgumentParser:
     rendre.add_argument("--apercu", action="store_true", help="540p, 15 ips, encodage rapide")
     rendre.add_argument("--de", type=float, help="début du vol montré (s)")
     rendre.add_argument("--a", type=float, help="fin du vol montré (s)")
-    rendre.add_argument("-j", "--processus", type=int, default=0, metavar="N",
-                        help="processus de rendu en parallèle (0 : automatique, 1 : en série)")
+    rendre.add_argument("-j", "--processus", type=int, default=-1, metavar="N", help=AIDE_PROCESSUS)
+    rendre.add_argument("--ips", type=_ips, metavar="IPS",
+                        help="images par seconde de la vidéo (défaut : video.ips du YAML ; prime sur --apercu)")
     for p in (check, rendre):
         p.add_argument("--sans-cache", action="store_true",
                        help="refaire la simulation RocketPy au lieu de relire son cache")
@@ -170,8 +187,9 @@ def build_parser() -> argparse.ArgumentParser:
     ens.add_argument("--apercu", action="store_true", help="vidéo en 540p, 15 ips, encodage rapide")
     ens.add_argument("--duree", type=float, help="durée de la vidéo (s) pour tout le vol")
     ens.add_argument("--sans-telemetrie", action="store_true", help="pas de bande de télémétrie dans la vidéo")
-    ens.add_argument("-j", "--processus", type=int, default=0, metavar="N",
-                     help="processus de rendu en parallèle (0 : automatique, 1 : en série)")
+    ens.add_argument("-j", "--processus", type=int, default=-1, metavar="N", help=AIDE_PROCESSUS)
+    ens.add_argument("--ips", type=_ips, metavar="IPS",
+                     help="images par seconde de la vidéo (défaut : video.ips du YAML ; prime sur --apercu)")
     ens.add_argument("--sans-cache", action="store_true", help="refaire la simulation RocketPy")
     vent = sous.add_parser(
         "vent", help="vent le long du vol : roses Nord/Est et profil vertical (figure paper), et leur vidéo",
@@ -193,6 +211,9 @@ def build_parser() -> argparse.ArgumentParser:
     vent.add_argument("--duree", type=float, help="durée de la vidéo (s) pour tout le vol")
     vent.add_argument("--de", type=float, help="vidéo : début du vol montré (s)")
     vent.add_argument("--a", type=float, help="vidéo : fin du vol montré (s)")
+    vent.add_argument("-j", "--processus", type=int, default=-1, metavar="N", help=AIDE_PROCESSUS)
+    vent.add_argument("--ips", type=_ips, metavar="IPS",
+                      help="images par seconde de la vidéo (défaut : video.ips du YAML ; prime sur --apercu)")
     vent.add_argument("--sans-cache", action="store_true", help="refaire la simulation RocketPy")
     gui = sous.add_parser("gui", help="interface interactive : vue d'ensemble, temps, télémétrie, repères, vent")
     gui.add_argument("config", type=Path, nargs="?", help="fichier YAML (facultatif : Fichier \u203a Ouvrir)")
@@ -320,7 +341,7 @@ def _rendre(args: argparse.Namespace, out: Console, err: Console) -> int:
     try:
         with barre_progression(out, "rendu") as rappel:
             resultat = film.rendre(sortie, de=args.de, a=args.a, apercu=args.apercu, progression=rappel,
-                                   processus=args.processus or None)
+                                   processus=args.processus, ips=args.ips)
     except (ErreurPlan, ValueError) as exc:
         err.print(panneau_erreur(str(exc)))
         return EXIT_ERREUR_ENTREE
@@ -381,7 +402,8 @@ def _ensemble(args: argparse.Namespace, out: Console, err: Console) -> int:
         mp4 = args.mp4 or args.config.with_name(args.config.stem + suffixe)
         try:
             with barre_progression(out, "animation") as rappel:
-                animation = vue.animer(mp4, apercu=args.apercu, duree=args.duree, progression=rappel)
+                animation = vue.animer(mp4, apercu=args.apercu, duree=args.duree, progression=rappel,
+                                       processus=args.processus, ips=args.ips)
         except (ErreurFigure, ValueError) as exc:
             err.print(panneau_erreur(str(exc)))
             return EXIT_ERREUR_ENTREE
@@ -391,8 +413,9 @@ def _ensemble(args: argparse.Namespace, out: Console, err: Console) -> int:
     mp4 = args.mp4 or args.config.with_name(args.config.stem + suffixe)
     try:
         with barre_progression(out, "rendu") as rappel:
-            resultat = vue.rendre(mp4, apercu=args.apercu, progression=rappel, processus=args.processus or None,
-                                  telemetrie=False if args.sans_telemetrie else None, duree=args.duree)
+            resultat = vue.rendre(mp4, apercu=args.apercu, progression=rappel, processus=args.processus,
+                                  telemetrie=False if args.sans_telemetrie else None, duree=args.duree,
+                                  ips=args.ips)
     except (ErreurPlan, ValueError) as exc:
         err.print(panneau_erreur(str(exc)))
         return EXIT_ERREUR_ENTREE
@@ -420,7 +443,8 @@ def _vent(args: argparse.Namespace, out: Console, err: Console) -> int:
         mp4 = args.mp4 or args.config.with_name(args.config.stem + suffixe)
         with barre_progression(out, "animation") as rappel:
             animation = vue.animer(mp4, de=args.de, a=args.a, sens=args.sens, apercu=args.apercu,
-                                   duree=args.duree, progression=rappel)
+                                   duree=args.duree, progression=rappel, processus=args.processus,
+                                   ips=args.ips)
     except (ErreurFigure, ValueError) as exc:
         err.print(panneau_erreur(str(exc)))
         return EXIT_ERREUR_ENTREE

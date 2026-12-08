@@ -71,10 +71,13 @@ class VueVent:
     def animer(self, chemin: str | Path, *, de: float | None = None, a: float | None = None, sens: str = "vers",
                apercu: bool = False, duree: float | None = None, vitesse: float | None = None,
                resolution: tuple[int, int] | None = None, titre: str | None = None,
-               progression: Progression | None = None) -> AnimationVent:
+               progression: Progression | None = None, processus: int | None = None,
+               ips: float | None = None) -> AnimationVent:
         """Rose et profil animés en MP4, sans rendu 3D ; tout le vol par défaut.
 
-        ``titre`` : celui de l'étude par défaut, ``""`` pour aucun.
+        ``titre`` : celui de l'étude par défaut, ``""`` pour aucun. ``processus`` : tous les
+        cœurs par défaut (:mod:`~cfd_trajcast.engine.parallele`) ; ``ips`` : cadence imposée
+        (elle prime sur l'aperçu).
         """
         video = replace(self.video, de=None, a=None)
         if resolution is not None:
@@ -83,6 +86,10 @@ class VueVent:
             video = replace(video, duree=duree, vitesse=vitesse, ralentis=() if duree is not None else video.ralentis)
         if apercu:
             video = video_apercu(video)
+        if ips is not None:
+            if not ips > 0:
+                raise ValueError(f"ips = {ips:g} : une cadence positive (images par seconde)")
+            video = replace(video, ips=float(ips))
         traj = self.trajectoire
         t0 = float(traj.t[0]) if de is None else float(de)
         t1 = float(traj.t[-1]) if a is None else float(a)
@@ -93,4 +100,4 @@ class VueVent:
         instants = instants_de_vol(t0, t1, video.ips, base, video.ralentis, video.transition_ralenti)
         return animation_vent(traj, self.vent, chemin, instants, sens=sens, ips=video.ips,
                               resolution=video.resolution, titre=self.etude.titre if titre is None else titre,
-                              crf=video.crf, progression=progression)
+                              crf=video.crf, progression=progression, processus=processus)

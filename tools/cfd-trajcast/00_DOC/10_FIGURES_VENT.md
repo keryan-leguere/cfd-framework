@@ -80,7 +80,9 @@ La vidéo écrit aussi la figure. Disposition : une grande rose à gauche, le pr
 droite, et sous lui l'état courant (t, altitude, vent, vertical) et les événements, qui
 s'allument quand ils sont atteints. Cadence, résolution, vitesse ou durée et ralentis
 viennent de la section `video`, comme `cfd-trajcast ensemble --video --sans-rendu`, avec
-le même calcul des instants (`core/temps.instants_de_vol`). Le titre est celui de l'étude.
+le même calcul des instants (`core/temps.instants_de_vol`). Le titre est celui de l'étude. `--ips N` impose
+la cadence ; `-j` le nombre de processus (défaut −1, tous les cœurs : la vidéo se
+fabrique par tronçons, comme la vidéo rendue).
 Le fichier est `<config>_vent_anime[_apercu].mp4`, ou celui donné par `--mp4`.
 
 ## 5. Erreurs

@@ -52,7 +52,7 @@ CONFINEES = {
     "rich": {"report/theme.py", "report/console.py", "report/rendu.py", "report/lot.py", "report/analyse.py",
              "cli/main.py"},
     "imageio_ffmpeg": {"engine/encodage.py", "engine/diagnostic.py"},
-    "PIL": {"engine/encodage.py", "engine/montage.py", "engine/effets.py"},
+    "PIL": {"engine/encodage.py", "engine/montage.py", "engine/effets.py", "engine/decor_ensemble.py"},
 }
 
 

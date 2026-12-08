@@ -39,6 +39,26 @@ def test_processus_auto(monkeypatch: pytest.MonkeyPatch) -> None:
     assert pipeline.processus_auto(10_000, memoire=beaucoup) == 1
 
 
+def test_resoudre_processus(monkeypatch: pytest.MonkeyPatch) -> None:
+    """-1 tous les cœurs (défaut), -k tous sauf k-1, 0 prudent, N exactement N ; plafonné aux tronçons."""
+    from cfd_trajcast.engine import parallele
+
+    beaucoup = 64e9
+    monkeypatch.setattr(parallele.os, "cpu_count", lambda: 8)
+    r = parallele.resoudre_processus
+    assert r(None, 10_000, memoire=beaucoup) == 8 == r(-1, 10_000, memoire=beaucoup)
+    assert r(-2, 10_000, memoire=beaucoup) == 7
+    assert r(0, 10_000, memoire=beaucoup) == 6           # l'ancien réglage automatique
+    assert r(3, 10_000, memoire=beaucoup) == 3 and r(1, 10_000) == 1
+    assert r(-1, 40, memoire=beaucoup) == 2              # 40 images : deux tronçons de 30 au plus
+    assert r(-1, 20, memoire=beaucoup) == 1
+    assert r(-20, 10_000, memoire=beaucoup) == 1
+    # Mémoire : bornée pour -1, jamais pour un nombre explicite.
+    peu = parallele.MEMOIRE_FIXE + 2.5 * (parallele.MEMOIRE_FIXE + 3840 * 2160 * parallele.MEMOIRE_PAR_PIXEL)
+    assert r(-1, 10_000, (3840, 2160), memoire=peu) < 8
+    assert r(8, 10_000, (3840, 2160), memoire=peu) == 8
+
+
 def test_processus_auto_borne_par_la_memoire(monkeypatch: pytest.MonkeyPatch) -> None:
     """Le contrôle J6 a été tué par le noyau (manque de mémoire) avec 6 processus 4K."""
     monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 8)

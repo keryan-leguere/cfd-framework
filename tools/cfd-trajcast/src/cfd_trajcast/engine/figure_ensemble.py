@@ -60,6 +60,7 @@ __all__ = [
     "AnimationEnsemble",
     "ErreurFigure",
     "FigureEnsemble",
+    "MiseEnPageAnimation",
     "SceneEnsemble",
     "animation_ensemble",
     "axes_ensemble",
@@ -185,6 +186,7 @@ class AnimationEnsemble:
     taille: tuple[int, int]
     encodeur: str
     repere: str
+    processus: int = 1
 
 
 def _maillage(maquette: Maquette, faces_max: int) -> tuple[Tableau, NDArray[np.int64]]:
@@ -481,6 +483,83 @@ def figure_ensemble(
 
 
 # -- animation ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class MiseEnPageAnimation:
+    """Où vont la boîte (``axes`` : rectangle en fractions de la figure) et le panneau de droite
+    (``panneau`` : abscisse en fraction ; ``decalage`` : écart pastille → texte, en fraction)."""
+
+    axes: tuple[float, float, float, float] = (0.0, 0.07, 0.66, 0.90)
+    panneau: float = 0.68
+    pastille: float = 0.008
+    texte: float = 0.025
+
+
+def _textes_panneau(scene: _Scene, vitesse_max: float, altitude_max: float) -> list[tuple[str, float]]:
+    """Les textes les plus larges que le panneau aura à montrer, avec leur corps (pt)."""
+    t_fin = float(scene.traj.t[-1])
+    textes = [(f"t = {_secondes(t_fin)}", 16.0),
+              (f"Altitude   {_nombre(altitude_max)} m", 10.0),
+              (f"Vitesse    {_nombre(vitesse_max)} m/s", 10.0),
+              ("Événements", 10.0)]
+    textes += [(f"{nom} — {_secondes(te)}", 10.0) for nom, te in scene.evenements]
+    if scene.echelle > 1:
+        textes.append((f"Maquette agrandie ×{_espace_fine()}{_nombre(scene.echelle)}", 8.0))
+    return textes
+
+
+def _format_animation(cp: Any, scene: _Scene, reference: tuple[int, int], titre: str,
+                      vitesse_max: float, altitude_max: float) -> tuple[tuple[int, int], MiseEnPageAnimation]:
+    """Format automatique de l'animation : la hauteur de ``reference``, la largeur que demandent
+    la boîte (graduations et titres compris), le panneau et le titre. Plus large que
+    ``reference`` : la mise en page fixe de ``reference``."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    largeur_ref, hauteur = reference
+    dpi = hauteur / 5.4
+    provisoire = 3 * hauteur
+    defaut = MiseEnPageAnimation()
+    with cp.style_context("paper"):
+        fig = Figure(figsize=(provisoire / dpi, hauteur / dpi), dpi=dpi)
+        FigureCanvasAgg(fig)
+        sans_mise_en_page(fig)
+        ax = _axes(cp, fig, scene, defaut.axes, "ortho", ecart_titre_bas=44.0)
+        cp.fit_box3d(ax, fill=0.80)
+        _decor(ax, scene)
+        ax.plot(*scene.xyz.T, color="black", linewidth=1.6)
+        contenu = cp.bbox3d(fig, pad=0.0)  # pouces : la boîte, ses graduations et ses titres
+        # Sans moteur de rendu passé : celui du dernier dessin (bbox3d vient de dessiner), ce qui
+        # marche de Matplotlib 3.5 (_cachedRenderer) aux suivantes (_get_renderer).
+        largeurs = [fig.text(0, 0, texte, fontsize=corps).get_window_extent().width
+                    for texte, corps in _textes_panneau(scene, vitesse_max, altitude_max)]
+        largeur_titre = (fig.text(0, 0, titre, fontsize=12, fontfamily=cp.TITLE_FONT).get_window_extent().width
+                         if titre else 0.0)
+    marge = 0.035 * hauteur
+    x0, x1 = contenu.x0 * dpi, contenu.x1 * dpi
+    largeur_vue = (x1 - x0) + 2 * marge
+    retrait_texte = 0.045 * hauteur  # de la pastille d'un événement à son texte
+    largeur_panneau = max(largeurs) + retrait_texte + marge
+    largeur = max(largeur_vue + largeur_panneau, largeur_titre + 2 * marge)
+    largeur = int(np.ceil(largeur / 2) * 2)
+    if largeur > largeur_ref:
+        return (largeur_ref, hauteur), defaut
+    gauche_axes = defaut.axes[0] * provisoire - (x0 - marge)
+    return (largeur, hauteur), MiseEnPageAnimation(
+        axes=(gauche_axes / largeur, defaut.axes[1], defaut.axes[2] * provisoire / largeur, defaut.axes[3]),
+        panneau=largeur_vue / largeur,
+        pastille=0.015 * hauteur / largeur,
+        texte=retrait_texte / largeur,
+    )
+
+
+def _troncon_animation(chemin: str, instants: Sequence[float], *, processus: int, tenir_fin: bool,
+                       trajectoire: Trajectoire, maquette: Maquette, parametres: ParametresEnsemble | None,
+                       **arguments: Any) -> AnimationEnsemble:
+    """Un tronçon de l'animation, dans un processus de :func:`~cfd_trajcast.engine.parallele.par_troncons`."""
+    return animation_ensemble(trajectoire, maquette, parametres, chemin, instants, processus=processus,
+                              tenir_fin=tenir_fin, **arguments)
+
+
 def animation_ensemble(
     trajectoire: Trajectoire,
     maquette: Maquette,
@@ -494,6 +573,10 @@ def animation_ensemble(
     titre: str = "",
     crf: int = 18,
     progression: Callable[[int, int], None] | None = None,
+    ajuster: bool = False,
+    processus: int | None = None,
+    tenir_fin: bool = True,
+    mise_en_page: MiseEnPageAnimation | None = None,
 ) -> AnimationEnsemble:
     """La figure de la vue d'ensemble, animée : MP4 sans rendu 3D.
 
@@ -502,7 +585,15 @@ def animation_ensemble(
     trace au fil du vol (le reste en gris clair), la maquette la parcourt avec son
     attitude, les événements s'allument quand ils sont atteints, et un panneau à droite
     donne l'instant, l'altitude et la vitesse.
+
+    ``ajuster`` : format automatique — ``resolution`` n'est plus qu'un cadre, dont l'image
+    garde la hauteur et prend la largeur que demande son contenu. ``processus`` :
+    convention de :mod:`~cfd_trajcast.engine.parallele` (tous les cœurs par défaut ; chaque
+    image ne dépend que de son instant, la vidéo se fabrique par tronçons). ``tenir_fin`` :
+    une seconde de pause sur la dernière image.
     """
+    from cfd_trajcast.engine.parallele import par_troncons
+
     cp = _cfd_plot()
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
@@ -511,18 +602,40 @@ def animation_ensemble(
     t_vol = np.asarray(instants, dtype=float)
     if t_vol.ndim != 1 or len(t_vol) < 1:
         raise ErreurFigure("animation : au moins un instant")
-    largeur_px, hauteur_px = resolution
     params = parametres or ParametresEnsemble()
     scene = _Scene(trajectoire, maquette, params, sol_altitude, FACES_ANIMATION)
     fps = max(1, round(ips))
-    dpi = hauteur_px / 5.4
     chemin = Path(chemin)
+    t_dense = np.linspace(float(trajectoire.t[0]), float(trajectoire.t[-1]), 2000)
+    vitesse_max = float(np.max(np.linalg.norm(trajectoire.vitesse_a(t_dense), axis=1)))
+    altitude_max = float(np.max(trajectoire.etat(t_dense)[0][:, 2]))
+    if mise_en_page is None:
+        if ajuster:
+            resolution, mise_en_page = _format_animation(cp, scene, resolution, titre, vitesse_max, altitude_max)
+        else:
+            mise_en_page = MiseEnPageAnimation()
 
+    en_parallele = par_troncons(
+        _troncon_animation, chemin, [float(t) for t in t_vol], processus=processus, taille=resolution,
+        progression=progression, trajectoire=trajectoire, maquette=maquette, parametres=params, ips=ips,
+        resolution=resolution, sol_altitude=sol_altitude, titre=titre, crf=crf, mise_en_page=mise_en_page,
+    )
+    if en_parallele is not None:
+        from cfd_trajcast.engine.encodage import sonder_video
+
+        info = sonder_video(chemin)
+        return AnimationEnsemble(chemin=chemin, images=info.n_images, ips=fps, duree=info.n_images / fps,
+                                 taille=(info.largeur, info.hauteur), encodeur="ffmpeg-stream",
+                                 repere=params.repere, processus=en_parallele[0])
+
+    largeur_px, hauteur_px = resolution
+    dpi = hauteur_px / 5.4
+    mp = mise_en_page
     with cp.style_context("paper"):
         fig = Figure(figsize=(largeur_px / dpi, hauteur_px / dpi), dpi=dpi)
         FigureCanvasAgg(fig)
         sans_mise_en_page(fig)
-        ax = _axes(cp, fig, scene, (0.0, 0.07, 0.66, 0.90), "ortho", ecart_titre_bas=44.0)
+        ax = _axes(cp, fig, scene, mp.axes, "ortho", ecart_titre_bas=44.0)
         cp.fit_box3d(ax, fill=0.80)  # taille imposée : seul le zoom s'ajuste
         _decor(ax, scene)
         chemin_vol = cp.PathReveal(
@@ -536,20 +649,21 @@ def animation_ensemble(
             m.set_visible(False)
         fusee = _poly_fusee(ax, scene, float(t_vol[0]), 3.0)
         if titre:
-            fig.text(0.02, 0.97, titre, fontsize=12, va="top", fontfamily=cp.TITLE_FONT)
+            fig.text(0.035 * hauteur_px / largeur_px, 0.97, titre, fontsize=12, va="top",
+                     fontfamily=cp.TITLE_FONT)
 
         # Panneau de droite : instant, altitude, vitesse, puis les événements atteints.
-        x0 = 0.68
+        x0 = mp.panneau
         horloge = fig.text(x0, 0.86, "", fontsize=16, va="top")
         lignes = fig.text(x0, 0.76, "", fontsize=10, va="top", linespacing=1.6)
         etiquettes = []
         for k, (nom, te) in enumerate(scene.evenements):
             y = 0.52 - 0.055 * k
-            point = Line2D([x0 + 0.008], [y + 0.012], transform=fig.transFigure, linestyle="none",
-                               marker=MARQUEURS_EVENEMENTS[k % 7], markersize=7,
-                               color=COULEURS_EVENEMENTS[k % 7], markeredgecolor="black", markeredgewidth=0.6)
+            point = Line2D([x0 + mp.pastille], [y + 0.012], transform=fig.transFigure, linestyle="none",
+                           marker=MARQUEURS_EVENEMENTS[k % 7], markersize=7,
+                           color=COULEURS_EVENEMENTS[k % 7], markeredgecolor="black", markeredgewidth=0.6)
             fig.add_artist(point)
-            texte = fig.text(x0 + 0.025, y, f"{nom} — {_secondes(te)}", fontsize=10)
+            texte = fig.text(x0 + mp.texte, y, f"{nom} — {_secondes(te)}", fontsize=10)
             etiquettes.append((te, point, texte))
         if scene.evenements:
             fig.text(x0, 0.58, "Événements", fontsize=10, color="0.35")
@@ -558,8 +672,8 @@ def animation_ensemble(
 
         vitesses = trajectoire.vitesse_a(t_vol)
         altitudes = trajectoire.etat(t_vol)[0][:, 2]
-        with cp.animate(fig, chemin, fps=fps, width_px=largeur_px, hold_first=0.0, hold_last=1.0,
-                        crf=crf) as anim:
+        with cp.animate(fig, chemin, fps=fps, width_px=largeur_px, hold_first=0.0,
+                        hold_last=1.0 if tenir_fin else 0.0, crf=crf) as anim:
             for k, t in enumerate(t_vol):
                 chemin_vol.update(float(t))
                 tri, gris = scene.fusee(float(t))

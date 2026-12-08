@@ -94,6 +94,8 @@ def rapport_animation(a: AnimationEnsemble) -> Panel:
     table.add_row("fichier", Text(f"{a.chemin}  ({a.chemin.stat().st_size / 1e6:.1f} Mo)"))
     table.add_row("format", f"{a.taille[0]}×{a.taille[1]}, {a.ips} ips, {a.images} images, {a.duree:.1f} s")
     table.add_row("encodage", f"{a.encodeur} (figure Matplotlib animée, sans rendu 3D)")
+    if a.processus > 1:
+        table.add_row("parallèle", f"{a.processus} processus, tronçons recollés")
     return Panel(table, title=Text("cfd-trajcast · ensemble · animation", style=theme.TITRE), title_align="left",
                  border_style=theme.DISCRET, box=box.ROUNDED)
 
@@ -126,6 +128,8 @@ def rapport_animation_vent(a: AnimationVent) -> Panel:
     table.add_row("format", f"{a.taille[0]}×{a.taille[1]}, {a.ips} ips, {a.images} images, {a.duree:.1f} s")
     table.add_row("flèche", f"{_sens_vent(a.sens)}, rayon {a.rayon:g} m/s")
     table.add_row("encodage", f"{a.encodeur} (figure Matplotlib animée, sans rendu 3D)")
+    if a.processus > 1:
+        table.add_row("parallèle", f"{a.processus} processus, tronçons recollés")
     return Panel(table, title=Text("cfd-trajcast · vent · animation", style=theme.TITRE), title_align="left",
                  border_style=theme.DISCRET, box=box.ROUNDED)
 

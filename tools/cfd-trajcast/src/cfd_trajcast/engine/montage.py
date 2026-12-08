@@ -152,15 +152,28 @@ class Habillage:
         u = hauteur / 1080
         self._titre: Calque | None = None
         if etude.titre and (cfg.titre_debut > 0 or cfg.generique_fin > 0):
-            lignes = [(etude.titre, int(64 * u), "#ffffff")]
-            if etude.sous_titre:
-                lignes.append((etude.sous_titre, int(34 * u), "#d5dde6"))
-            rgba = _texte(lignes, police, fond=(10, 16, 24, 170), marge=int(36 * u), alignement="centre")
+            x0, l0 = zone_titre if zone_titre is not None else (0, largeur)
+
+            def cartouche(k: float) -> NDArray[np.uint8]:
+                lignes = [(etude.titre, max(8, int(64 * u * k)), "#ffffff")]
+                if etude.sous_titre:
+                    lignes.append((etude.sous_titre, max(6, int(34 * u * k)), "#d5dde6"))
+                return _texte(lignes, police, fond=(10, 16, 24, 170), marge=max(4, int(36 * u * k)),
+                              alignement="centre")
+
+            k, rgba = 1.0, cartouche(1.0)
+            # Une vue principale étroite (vue d'ensemble d'un vol vertical, colonne d'une
+            # disposition libre) : le titre rétrécit pour y tenir au lieu de déborder (corps
+            # entiers : deux ou trois passes), sans descendre sous 40 %.
+            for _ in range(3):
+                if rgba.shape[1] <= 0.94 * l0 or k <= 0.4:
+                    break
+                k = max(0.4, k * 0.94 * l0 / rgba.shape[1])
+                rgba = cartouche(k)
             y = {"haut": int(40 * u), "centre": (hauteur - rgba.shape[0]) // 2,
                  "bas": hauteur - rgba.shape[0] - int(40 * u)}[cfg.position_titre]
             # Centré sur la vue principale (``zone_titre`` = x, largeur), pas sur l'image entière :
             # la bande de télémétrie le décentrerait.
-            x0, l0 = zone_titre if zone_titre is not None else (0, largeur)
             x = max(0, min(largeur - rgba.shape[1], x0 + (l0 - rgba.shape[1]) // 2))
             self._titre = Calque(rgba, x, y)
         # Bandeaux : un par événement montré, avec son instant vidéo.

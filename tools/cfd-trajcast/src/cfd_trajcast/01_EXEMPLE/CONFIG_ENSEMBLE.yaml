@@ -44,6 +44,11 @@ vues:
     cadrage: 0.85                  # part du cadre occupée par la boîte graduée (marge pour les titres d'axes)
     echelle_fusee: auto            # auto : fusée ≈ 10 % de l'étendue du vol (facteur affiché à l'écran)
     repere: ned                    # ou ned_local : même NED, Bas = 0 au point de départ
+    # Format de `cfd-trajcast ensemble --video` (vue seule) : auto = la hauteur de
+    # video.resolution et la largeur que demande le vol (ici une colonne haute, télémétrie
+    # à droite) ; video = video.resolution telle quelle ; ou 1080p, 4k… ; ou [largeur, hauteur].
+    # Sans effet sur `cfd-trajcast rendre`, qui suit la disposition ci-dessous.
+    resolution: auto
   poursuite:
     mode: poursuite
     azimut: 60
@@ -85,7 +90,9 @@ telemetrie:
     - { colonne: roulis, libelle: "Roulis φ", unite: "°", decimales: 0 }
 
 montage:
-  logo: { fichier: logo.png, coin: haut_droite, hauteur: 0.05 }   # dans le bandeau au-dessus de la télémétrie
+  # Logo de `cfd-trajcast rendre`, dans le bandeau au-dessus de la télémétrie ; la vue
+  # d'ensemble seule (`cfd-trajcast ensemble --video`) n'en met pas.
+  logo: { fichier: logo.png, coin: haut_droite, hauteur: 0.05 }
   titre_debut: 3.0
   position_titre: haut             # haut (défaut) | centre | bas : au centre, il cacherait la fusée
   generique_fin: 3.0

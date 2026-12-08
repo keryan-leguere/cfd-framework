@@ -96,6 +96,7 @@ class AnimationVent:
     encodeur: str
     sens: str
     rayon: float
+    processus: int = 1
 
 
 class DonneesVent:
@@ -358,6 +359,13 @@ def figure_vent(
 
 
 # -- animation ---------------------------------------------------------------------------------
+def _troncon_vent(chemin: str, instants: Sequence[float], *, processus: int, tenir_fin: bool,
+                  trajectoire: Trajectoire, vent: DeclarationVent | Tableau, **arguments: Any) -> AnimationVent:
+    """Un tronçon de l'animation, dans un processus de :func:`~cfd_trajcast.engine.parallele.par_troncons`."""
+    return animation_vent(trajectoire, vent, chemin, instants, processus=processus, tenir_fin=tenir_fin,
+                          **arguments)
+
+
 def animation_vent(
     trajectoire: Trajectoire,
     vent: DeclarationVent | Tableau,
@@ -370,6 +378,8 @@ def animation_vent(
     titre: str = "",
     crf: int = 18,
     progression: Callable[[int, int], None] | None = None,
+    processus: int | None = None,
+    tenir_fin: bool = True,
 ) -> AnimationVent:
     """La rose du vent et le profil vertical, animés ensemble : MP4 sans rendu 3D.
 
@@ -377,7 +387,13 @@ def animation_vent(
     :func:`~cfd_trajcast.core.temps.instants_de_vol`, ralentis compris). La flèche suit le
     vent courant, la trace des vents déjà rencontrés se dessine derrière elle, le profil
     se trace au fil du vol, et les événements s'allument quand ils sont atteints.
+
+    ``processus`` : convention de :mod:`~cfd_trajcast.engine.parallele` (tous les cœurs par
+    défaut ; chaque image ne dépend que de son instant, la vidéo se fabrique par tronçons).
+    ``tenir_fin`` : une seconde de pause sur la dernière image.
     """
+    from cfd_trajcast.engine.parallele import par_troncons
+
     cp = _cfd_plot()
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
@@ -391,6 +407,18 @@ def animation_vent(
     fps = max(1, round(ips))
     dpi = hauteur_px / 5.4
     chemin = Path(chemin)
+    en_parallele = par_troncons(
+        _troncon_vent, chemin, [float(t) for t in t_vol], processus=processus, taille=resolution,
+        progression=progression, trajectoire=trajectoire, vent=vent, sens=sens, ips=ips, resolution=resolution,
+        titre=titre, crf=crf,
+    )
+    if en_parallele is not None:
+        from cfd_trajcast.engine.encodage import sonder_video
+
+        info = sonder_video(chemin)
+        return AnimationVent(chemin=chemin, images=info.n_images, ips=fps, duree=info.n_images / fps,
+                             taille=(info.largeur, info.hauteur), encodeur="ffmpeg-stream", sens=sens,
+                             rayon=d.rayon, processus=en_parallele[0])
 
     with cp.style_context("paper"):
         fig = Figure(figsize=(largeur_px / dpi, hauteur_px / dpi), dpi=dpi)
@@ -444,8 +472,8 @@ def animation_vent(
             texte = fig.text(x_evt + 0.02, y, f"{nom} — {_secondes(te)}", fontsize=9, va="top")
             etiquettes.append((te, point, texte))
 
-        with cp.animate(fig, chemin, fps=fps, width_px=largeur_px, hold_first=0.0, hold_last=1.0,
-                        crf=crf) as anim:
+        with cp.animate(fig, chemin, fps=fps, width_px=largeur_px, hold_first=0.0,
+                        hold_last=1.0 if tenir_fin else 0.0, crf=crf) as anim:
             for k, t in enumerate(t_vol):
                 t = float(t)
                 theta, rho, vz, alt = d.a(t)

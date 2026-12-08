@@ -194,9 +194,36 @@ def test_animation_sans_rendu(tmp_path: Path, exemple: Path) -> None:
     vus: list[tuple[int, int]] = []
     a = vue.animer(tmp_path / "a.mp4", duree=1.5, progression=lambda k, n: vus.append((k, n)))
     info = sonder_video(a.chemin)
-    assert (info.largeur, info.hauteur) == (320, 180)
+    # Format automatique : la hauteur du cadre, la largeur du contenu (vol presque vertical).
+    assert info.hauteur == 180 and info.largeur < 320 and info.largeur % 2 == 0
     assert vus[-1] == (15, 15) and a.images == 15 + 10  # 1 s de pause sur la dernière image
     assert info.n_images == a.images and a.encodeur == "ffmpeg-stream" and a.repere == "ned_local"
+    # `resolution: video` : le cadre tel quel ; un format imposé aussi.
+    vue.parametres = replace(vue.parametres, resolution="video")
+    b = vue.animer(tmp_path / "b.mp4", duree=0.5, processus=1)
+    assert (sonder_video(b.chemin).largeur, sonder_video(b.chemin).hauteur) == (320, 180)
+    c = vue.animer(tmp_path / "c.mp4", duree=0.5, processus=1, resolution=(200, 200), ips=6)
+    assert (c.taille, c.ips, c.images) == ((200, 200), 6, 3 + 6)
+
+
+@pytest.mark.skipif(not cfd_plot.ffmpeg_available(), reason="ffmpeg absent")
+def test_animation_parallele_egale_serie(tmp_path: Path, exemple: Path) -> None:
+    """Par tronçons sur plusieurs processus : mêmes images qu'en série, pause finale une fois."""
+    from cfd_trajcast.engine.encodage import lire_images, sonder_video
+
+    vue = VueEnsemble.depuis_yaml(exemple / "CONFIG_ENSEMBLE.yaml")
+    vue.video = ConfigVideo(resolution=(320, 180), ips=10, crf=18)
+    serie = vue.animer(tmp_path / "s.mp4", duree=7.0, processus=1)
+    vus: list[tuple[int, int]] = []
+    para = vue.animer(tmp_path / "p.mp4", duree=7.0, processus=2, progression=lambda k, n: vus.append((k, n)))
+    assert para.processus == 2 and serie.processus == 1 and vus[-1] == (70, 70)
+    a, b = sonder_video(serie.chemin), sonder_video(para.chemin)
+    assert a.n_images == b.n_images == serie.images == para.images == 70 + 10
+    assert (a.largeur, a.hauteur) == (b.largeur, b.hauteur) == serie.taille == para.taille
+    ecarts = [np.abs(x.astype(np.int16) - y.astype(np.int16)).mean()
+              for x, y in zip(lire_images(serie.chemin), lire_images(para.chemin))]
+    assert len(ecarts) == a.n_images and max(ecarts) < 3.0
+    assert not list(tmp_path.glob(".*troncons*"))
 
 
 # -- ligne de commande ---------------------------------------------------------------------

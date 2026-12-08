@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +26,7 @@ from cfd_trajcast.core.camera import (
     projeter,
     vers_ned,
 )
-from cfd_trajcast.data.configuration import ConfigVideo, Logo
+from cfd_trajcast.data.configuration import ConfigVideo
 from cfd_trajcast.data.maquette import Maquette
 from cfd_trajcast.data.trajectoire import Evenement, Trajectoire
 from cfd_trajcast.engine.ensemble import NOM_VUE, VueEnsemble
@@ -180,26 +181,117 @@ def test_film_a_une_vue(exemple: Path) -> None:
     vue = VueEnsemble.depuis_yaml(exemple / "CONFIG_ENSEMBLE.yaml")
     film = vue.film()
     assert [nom for nom, _ in film.vues] == [NOM_VUE]
-    assert film.disposition.type == "unique" and film.disposition.telemetrie == "droite"
     assert film.de is None and film.a is None  # tout le vol
     assert not film.montage.etiquettes_vues
-    # Le logo, prévu au-dessus du panneau de la disposition libre, ne recouvre pas la bande.
-    assert film.montage.logo is not None and film.montage.logo.coin == "haut_gauche"
-    assert film.montage.coin_bandeaux == "bas_gauche"
+    # Pas de logo dans la vue d'ensemble ; les bandeaux quittent le côté de la télémétrie.
+    assert film.montage.logo is None
+    assert film.montage.coin_bandeaux == "haut_gauche"
+    assert vue.film(logo=True).montage.logo is not None
+    # Format automatique : la hauteur de video.resolution, une largeur de vol vertical, la
+    # télémétrie dans une bande de la moitié de la hauteur.
+    largeur, hauteur = film.video.resolution
+    assert hauteur == 1080 and 1000 < largeur < 1600 and largeur % 2 == 0
+    assert film.disposition.type == "libre"
+    (vue_, rect_vue), (tele, rect_tele) = film.disposition.libres
+    assert (vue_, tele) == (NOM_VUE, "telemetrie")
+    assert rect_tele[2] * largeur == pytest.approx(0.5 * hauteur, abs=1)
+    assert rect_vue[2] + rect_tele[2] == pytest.approx(1.0)
+    # Format imposé (argument) : la disposition à bande « droite » d'avant.
     sans = vue.film(telemetrie=False, resolution=(1080, 1920), duree=20.0)
-    assert sans.disposition.telemetrie == "aucune" and sans.telemetrie is None
-    assert sans.montage.logo is not None and sans.montage.logo.coin == "haut_droite"
+    assert sans.disposition.type == "unique" and sans.disposition.telemetrie == "aucune"
+    assert sans.telemetrie is None and sans.montage.logo is None
     assert sans.video.resolution == (1080, 1920) and sans.video.duree == 20.0
+    impose = vue.film(resolution=(1920, 1080))
+    assert impose.disposition.telemetrie == "droite" and impose.video.resolution == (1920, 1080)
     # Sans télémétrie configurée, `telemetrie=True` prend le panneau par défaut.
     assert VueEnsemble.depuis_yaml(exemple / "CONFIG.yaml").film(telemetrie=True).telemetrie is not None
 
 
-def test_logo_a_gauche_reste(exemple: Path) -> None:
-    from dataclasses import replace
-
+def test_format_de_la_vue_lu_dans_le_yaml(exemple: Path) -> None:
+    """`resolution` de la vue d'ensemble : auto (défaut), video, un nom, ou [l, h]."""
     vue = VueEnsemble.depuis_yaml(exemple / "CONFIG_ENSEMBLE.yaml")
-    vue.montage = replace(vue.montage, logo=Logo(exemple / "logo.png", coin="bas_gauche"))
-    assert vue.film().montage.logo == vue.montage.logo
+    assert vue.parametres.resolution is None
+    vue.parametres = replace(vue.parametres, resolution="video")
+    assert vue.film().video.resolution == (1920, 1080) and vue.film().disposition.type == "unique"
+    vue.parametres = replace(vue.parametres, resolution=(800, 1200))
+    assert vue.film().video.resolution == (800, 1200)
+    with pytest.raises(ValueError, match="paires"):
+        ParametresEnsemble(resolution=(801, 1200))
+    with pytest.raises(ValueError, match="auto, video"):
+        ParametresEnsemble(resolution="carre")
+
+
+@pytest.mark.parametrize(("valeur", "attendu"), [
+    ("auto", None), ("video", "video"), ("720p", (1280, 720)), ([800, 1200], (800, 1200)),
+])
+def test_resolution_ensemble_dans_le_yaml(tmp_path: Path, exemple: Path, valeur: object,
+                                           attendu: object) -> None:
+    import yaml
+
+    brut = yaml.safe_load((exemple / "CONFIG_ENSEMBLE.yaml").read_text(encoding="utf-8"))
+    brut["vues"]["ensemble"]["resolution"] = valeur
+    (tmp_path / "c.yaml").write_text(yaml.safe_dump(brut, allow_unicode=True), encoding="utf-8")
+    for nom in ("vol_reference.csv", "MAQUETTE", "logo.png"):
+        (tmp_path / nom).symlink_to(exemple / nom)
+    assert VueEnsemble.depuis_yaml(tmp_path / "c.yaml").parametres.resolution == attendu
+
+
+def test_resolution_ensemble_invalide(tmp_path: Path, exemple: Path) -> None:
+    import yaml
+
+    from cfd_trajcast.data.configuration import ErreurConfiguration
+
+    brut = yaml.safe_load((exemple / "CONFIG_ENSEMBLE.yaml").read_text(encoding="utf-8"))
+    brut["vues"]["ensemble"]["resolution"] = "carre"
+    (tmp_path / "c.yaml").write_text(yaml.safe_dump(brut, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(ErreurConfiguration, match="auto, video"):
+        VueEnsemble.depuis_yaml(tmp_path / "c.yaml")
+
+
+def test_options_processus_et_ips_de_la_ligne_de_commande() -> None:
+    from cfd_trajcast.cli.main import build_parser
+
+    a = build_parser()
+    for commande in ("rendre", "ensemble", "vent"):
+        args = a.parse_args([commande, "c.yaml"])
+        assert args.processus == -1 and args.ips is None, commande
+        args = a.parse_args([commande, "c.yaml", "-j", "2", "--ips", "24"])
+        assert args.processus == 2 and args.ips == 24.0
+    with pytest.raises(SystemExit):
+        a.parse_args(["rendre", "c.yaml", "--ips", "0"])
+
+
+def test_format_auto_d_un_vol_large_garde_la_largeur(exemple: Path, traj: Trajectoire,
+                                                     maquette: Maquette) -> None:
+    """Un vol plus large que haut : la largeur du cadre, la hauteur qui va avec (la moitié au moins)."""
+    plat = traj.positions.copy()
+    plat[:, 0] *= 20.0  # 20 fois plus de portée vers l'Est
+    plat[:, 2] *= 0.2
+    large = Trajectoire.depuis_dataframe(
+        pd.DataFrame({"t": traj.t, "x": plat[:, 0], "y": plat[:, 1], "z": plat[:, 2],
+                      "qw": traj.attitude[:, 0], "qx": traj.attitude[:, 1], "qy": traj.attitude[:, 2],
+                      "qz": traj.attitude[:, 3]}),
+        repere="ENU", attitude="quaternion")
+    vue = VueEnsemble(large, maquette, video=ConfigVideo(resolution=(1920, 1080)))
+    largeur, hauteur = vue.taille_auto(telemetrie=True)
+    assert largeur == 1920 and 540 <= hauteur < 1080
+
+
+def test_titre_retreci_dans_une_vue_etroite(exemple: Path) -> None:
+    """Le titre de l'étude tient dans la vue principale au lieu de déborder sur la télémétrie."""
+    vue = VueEnsemble.depuis_yaml(exemple / "CONFIG_ENSEMBLE.yaml")
+    film = vue.film()
+    plan = film.plan(a=2.0)
+    from cfd_trajcast.engine.pipeline import _Atelier
+
+    atelier = _Atelier(film, plan)
+    try:
+        titre = atelier.habillage._titre
+        zone = plan.agencements[0][0]
+        assert titre is not None
+        assert titre.x >= zone.x and titre.x + titre.rgba.shape[1] <= zone.x + zone.largeur
+    finally:
+        atelier.fermer()
 
 
 @pytest.mark.usefixtures("rendu")
@@ -210,10 +302,15 @@ def test_vue_rendre_mp4(tmp_path: Path, exemple: Path) -> None:
     vue.video = ConfigVideo(resolution=(320, 180), ips=10, preset="ultrafast")
     r = vue.rendre(tmp_path / "e.mp4", duree=2.0, processus=1)
     info = sonder_video(r.chemin)
-    assert (info.largeur, info.hauteur, info.n_images) == (320, 180, 20)
+    largeur = vue.film().video.resolution[0]
+    assert (info.largeur, info.hauteur, info.n_images) == (largeur, 180, 20) and largeur < 320
     assert r.t_vol[0] == 0.0 and r.t_vol[1] == pytest.approx(vue.trajectoire.t[-1], abs=3.0)
     img = vue.image(30.0, tmp_path / "e.png", telemetrie=False)
-    assert img.shape == (180, 320, 3) and (tmp_path / "e.png").is_file()
+    assert img.shape[0] == 180 and (tmp_path / "e.png").is_file()
+    # Format imposé, cadence imposée.
+    r = vue.rendre(tmp_path / "f.mp4", duree=1.0, processus=1, resolution=(320, 180), ips=6)
+    info = sonder_video(r.chemin)
+    assert (info.largeur, info.hauteur, info.n_images, r.ips) == (320, 180, 6, 6.0)
 
 
 # -- ligne de commande ---------------------------------------------------------------------

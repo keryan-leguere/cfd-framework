@@ -78,6 +78,24 @@ Sont supposés **déjà installés** : `numpy`, `pandas`, `matplotlib`, `pillow`
    sur RHEL 8) ou un serveur X / `xvfb-run`. Le schéma SVG (`cfd-trajcast ensemble`) n'en a pas
    besoin.
 
+**Mettre à jour une seule bibliothèque** (une roue plus récente téléchargée à part, ici
+pyvista) : donner le chemin de la roue elle-même — remplacer le nom par celui du fichier
+téléchargé —, et le dossier des roues pour ses dépendances, toujours sans réseau.
+
+```bash
+python3 -m pip install --upgrade --no-index --find-links WHEELS_PY39 \
+    WHEELS_PY39/pyvista-0.46.5-py3-none-any.whl
+python3 -m pip check                  # dépendances cohérentes ?
+python3 -c "import pyvista, vtk; print(pyvista.__version__, vtk.__version__)"
+cfd-trajcast diagnostic               # le rendu marche toujours ?
+```
+
+`--upgrade` remplace la version installée ; ajouter `--force-reinstall --no-deps` pour
+réinstaller la même version (roue corrompue) sans toucher aux dépendances. Une roue de VTK
+se met à jour de la même façon (`WHEELS_PY39/vtk-9.5.2-cp39-cp39-manylinux2014_x86_64.manylinux_2_17_x86_64.whl`) ;
+le texte des graduations de la vue d'ensemble ne dépend plus de VTK (décor 2D dessiné à
+part), sa netteté est donc la même avec VTK 9.5 qu'avec 9.6 et plus.
+
 Le lot se refait sur une machine connectée avec `outils/telecharger_roues_py39.sh` (il faut un
 interpréteur 3.9 : avec un autre, `pip download --python-version 3.9` évalue les conditions
 `python_version < "3.10"` avec la mauvaise version et oublie des dépendances).
@@ -129,7 +147,8 @@ cfd-trajcast rendre CONFIG_VIRAGE.yaml --apercu      # style conférence, images
 bash SCENARIOS/RUN_SCENARIOS.sh                      # avion, panne en spirale, fusée bi-étage
 cfd-trajcast image CONFIG.yaml --t 12.5
 cd ROCKETPY && cfd-trajcast rendre CONFIG_ROCKETPY.yaml --apercu   # vol RocketPy (≥ 3.10)
-cfd-trajcast rendre CONFIG.yaml -j 4                 # 4 processus (défaut : automatique)
+cfd-trajcast rendre CONFIG.yaml -j 4                 # 4 processus (défaut -1 : tous les cœurs)
+cfd-trajcast rendre CONFIG.yaml --ips 60             # 60 images/s (défaut : video.ips du YAML)
 cfd-trajcast exporter CONFIG.yaml                    # trajectoire lue → CSV (ENU, quaternion)
 cfd-trajcast rendre SCENARIOS/FUSEE_NUIT_4K.yaml     # 4K, de nuit
 cfd-trajcast rendre SCENARIOS/FUSEE_NUIT_BLENDER.yaml   # moteur Blender (bpy)
@@ -139,6 +158,19 @@ Codes de retour : 0 succès, 1 entrée illisible, 2 contrôle en erreur (ou, pou
 `diagnostic`, aucun rendu possible). `check --coherence` ajoute le contrôle
 nez/vitesse, à demander seulement si la trajectoire contient une montée.
 `python -m cfd_trajcast` est l'équivalent sans script console.
+
+**Processus** (`-j`, `rendre`, `ensemble --video`, `vent --video`) : `-1` tous les cœurs
+(défaut), `-2` tous sauf un, `0` réglage prudent (cœurs − 2, au plus 6), `N` exactement N,
+`1` en série. Les images ne dépendent que de leur instant : la vidéo se fabrique par
+tronçons d'au moins 30 images, recollés sans réencodage. Avec `-1`/`-2`/`0`, le nombre de
+processus est aussi borné par la mémoire disponible (un processus 4K ≈ 1,8 Go) ; un `N`
+explicite ne l'est pas.
+
+**Cadence** (images par seconde) : `video.ips` dans le YAML (30 par défaut), ou `--ips N`
+en ligne de commande, qui prime sur le YAML **et** sur `--apercu` (qui sinon la plafonne
+à 15) ; depuis Python, `Film.rendre(..., ips=)`, `VueEnsemble.rendre/animer(..., ips=)`,
+`VueVent.animer(..., ips=)`. La durée de la vidéo ne change pas : plus d'images par
+seconde, c'est plus d'images à calculer.
 
 ## Documentation
 
