@@ -8,7 +8,11 @@ Une table, c'est :
 - la **sonde**, la colonne que l'évaluateur rend avec la valeur lue par le code ;
 - le passage des colonnes de la table aux **entrées du modèle** : direct quand
   une colonne porte le nom d'une entrée, sinon par ``vers_entrees`` (la relation
-  inverse : (alphaT, phiA) → (alpha, beta)) ;
+  inverse : (alphaT, phiA) → (alpha, beta)), ou, quand l'inverse est trop
+  pénible à écrire, par une **dépendance** (``dependances``) : on dit seulement
+  de quelles entrées l'axe dépend (``eta_tab = f(eta, mach)``, la relation
+  directe ou une sonde du code qui rend l'axe calculé), et les entrées à
+  imposer sont **retrouvées par résolution numérique** (``Dependance``) ;
 - les entrées **fixées** pour cette table (``ipropu = 1`` pour qu'une table de
   propulsion soit seulement lue) ;
 - les **conditions** de lecture (``mach > 0.8`` pour une table que le code ne
@@ -47,7 +51,7 @@ from cfd_validation.core.noeuds import (
 from cfd_validation.core.tolerance import ORIGINE_DECLAREE, ORIGINE_DEFAUT, Tolerance
 from cfd_validation.data.specification import ErreurSpecification
 
-__all__ = ["JUSTIFICATION_NOEUD", "ErreurTable", "Inversion", "TableReference"]
+__all__ = ["JUSTIFICATION_NOEUD", "Dependance", "ErreurTable", "Inversion", "TableReference"]
 
 #: Justification de la tolérance par défaut (identité bit pour bit).
 JUSTIFICATION_NOEUD = (
@@ -61,6 +65,114 @@ Inversion = Callable[[pd.DataFrame], Mapping[str, Any]]
 
 class ErreurTable(ErreurSpecification):
     """Une table mal déclarée (forme, axes, sonde, entrées)."""
+
+
+#: ``relation(df) -> valeurs de l'axe`` : ``df`` a une colonne par entrée du modèle, une ligne par point.
+Relation = Callable[[pd.DataFrame], Any]
+
+
+@dataclass(frozen=True)
+class Dependance:
+    """Un axe de table que le modèle **calcule** à partir de ses entrées : ``axe = f(entrées)``.
+
+    Plutôt que d'écrire la relation inverse (``vers_entrees``), on déclare de
+    quoi l'axe dépend ; pour chaque point à jouer (un nœud, un point hors
+    bornes, un point dans une maille), les entrées **libres** sont retrouvées
+    numériquement pour que ``f(entrées) = valeur de l'axe``
+    (``core/resolution.resoudre``). ``f`` est donnée de l'une de deux façons :
+
+    - ``relation`` : la relation **directe**, en Python (``df`` → valeurs ; ``df``
+      porte toutes les entrées du modèle) — plus simple à écrire que l'inverse,
+      même avec des ``if`` (``np.where``) ;
+    - ``sonde`` : la colonne de l'évaluateur où **le code lui-même** rend la
+      valeur de l'axe qu'il a calculée (une sonde posée juste avant la lecture de
+      la table) — rien à réécrire, le code est appelé pendant la résolution.
+
+    Parameters
+    ----------
+    entrees
+        Les entrées du modèle dont dépend l'axe (``("eta", "mach")``).
+    relation, sonde
+        L'une ou l'autre (voir plus haut).
+    libres
+        Les entrées à résoudre. Par défaut : celles de ``entrees`` qu'aucun
+        autre axe ne pilote et que ``fixes`` n'impose (``mach`` étant l'axe
+        Mach de la table, il reste ``eta``). Les entrées de ``entrees`` qui ne
+        sont pas libres restent à la valeur du point (axe, ``fixes``, défaut) et
+        sont **tenues** : les combinaisons ne les font pas varier, l'axe calculé
+        changerait.
+    bornes
+        ``{libre: (min, max)}``, le domaine de recherche, obligatoire pour chaque
+        libre. Une solution hors de ces bornes n'existe pas pour le solveur.
+    tolerance
+        Écart toléré sur l'axe, ``|f(x) − valeur| ≤ tolerance`` (absolu). Par
+        défaut, 1e-9 × l'étendue de la grille de l'axe. Le code lit alors la
+        table un peu à côté du nœud : déclarer la tolérance de la table en
+        conséquence (comme pour une inversion qui ne retombe pas au bit près).
+    points_balayage
+        Une équation, une inconnue : points de la grille de balayage qui
+        encadre les racines (65). Deux racines dans une même maille de cette
+        grille passent inaperçues.
+    description
+        Ce qui s'écrit dans le rapport ; par défaut ``axe = f(entrées)``.
+
+    **Plusieurs solutions** (souvent ; une infinité quand il y a plus de libres
+    que d'axes calculés) : la retenue est **la plus proche des défauts du
+    modèle**, en fraction des bornes ; avec plus de libres que d'équations, on
+    n'en bouge que le nombre nécessaire, les autres restant à leur défaut.
+    Détails et limites : ``00_DOC/03_LECTURE_TABLES.md`` §4.
+    """
+
+    entrees: Sequence[str]
+    relation: Relation | None = None
+    sonde: str | None = None
+    libres: Sequence[str] | None = None
+    bornes: Mapping[str, Any] = field(default_factory=dict)
+    tolerance: float | None = None
+    points_balayage: int = 65
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        entrees = (self.entrees,) if isinstance(self.entrees, str) else tuple(str(e) for e in self.entrees)
+        if not entrees:
+            raise ErreurTable("dépendance sans entrée : déclarer entrees=(…)")
+        if len(set(entrees)) != len(entrees):
+            raise ErreurTable(f"dépendance : entrées en double ({', '.join(entrees)})")
+        if (self.relation is None) == (self.sonde is None):
+            raise ErreurTable("dépendance : déclarer relation= (la relation directe) ou sonde= (la colonne où le "
+                              "code rend l'axe calculé), l'une ou l'autre")
+        if self.relation is not None and not callable(self.relation):
+            raise ErreurTable("dépendance : relation doit être une fonction df -> valeurs")
+        libres = None
+        if self.libres is not None:
+            libres = (self.libres,) if isinstance(self.libres, str) else tuple(str(e) for e in self.libres)
+            hors = [e for e in libres if e not in entrees]
+            if hors or not libres:
+                raise ErreurTable(f"dépendance : libres {', '.join(hors) or '(vide)'} hors des entrées "
+                                  f"({', '.join(entrees)})")
+        bornes: dict[str, tuple[float, float]] = {}
+        for e, b in dict(self.bornes).items():
+            try:
+                lo, hi = (float(v) for v in b)
+            except (TypeError, ValueError):
+                raise ErreurTable(f"dépendance : bornes[{e}] doit être (min, max), reçu {b!r}") from None
+            if not (np.isfinite(lo) and np.isfinite(hi) and lo < hi):
+                raise ErreurTable(f"dépendance : bornes[{e}] = ({lo}, {hi}) : finies, min < max")
+            if e not in entrees:
+                raise ErreurTable(f"dépendance : bornes pour {e}, hors des entrées ({', '.join(entrees)})")
+            bornes[str(e)] = (lo, hi)
+        if self.tolerance is not None and not (float(self.tolerance) > 0):
+            raise ErreurTable(f"dépendance : tolerance = {self.tolerance} : > 0 attendu")
+        if int(self.points_balayage) < 3:
+            raise ErreurTable("dépendance : points_balayage ≥ 3")
+        object.__setattr__(self, "entrees", entrees)
+        object.__setattr__(self, "libres", libres)
+        object.__setattr__(self, "bornes", bornes)
+
+    def decrire(self, axe: str) -> str:
+        """``eta_tab = f(eta, mach)`` (ou la description déclarée), avec la sonde le cas échéant."""
+        texte = self.description or f"{axe} = f({', '.join(self.entrees)})"
+        return f"{texte} [sonde {self.sonde}]" if self.sonde else texte
 
 
 @dataclass(frozen=True)
@@ -82,6 +194,13 @@ class TableReference:
         ``f(df) -> {entrée: valeurs}``, ``df`` ayant une colonne par axe et une
         ligne par nœud : reconstruit les entrées du modèle quand les colonnes de
         la table n'en sont pas (``alphat`` → ``alpha``, ``beta``).
+    dependances
+        ``{axe: Dependance(...)}`` : l'alternative à ``vers_entrees`` quand
+        l'inverse est trop pénible à écrire — l'axe est déclaré comme calculé
+        par le modèle à partir d'entrées, et les entrées à imposer sont
+        retrouvées par résolution (voir :class:`Dependance`). Un axe ainsi
+        déclaré n'est jamais injecté directement, même s'il porte le nom d'une
+        entrée.
     fixes
         Entrées imposées pour cette table, par-dessus les défauts.
     conditions
@@ -122,6 +241,7 @@ class TableReference:
     bornes: Mapping[str, Any] = field(default_factory=dict)
     conditions: Mapping[str, Any] = field(default_factory=dict)
     absolus: Sequence[str] = ()
+    dependances: Mapping[str, Dependance] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.nom or not str(self.nom).strip():
@@ -150,6 +270,17 @@ class TableReference:
         except ValueError as erreur:
             raise ErreurTable(str(erreur)) from None
         object.__setattr__(self, "conditions", dict(self.conditions))
+        dependances: dict[str, Dependance] = {}
+        for axe, dep in dict(self.dependances).items():
+            if axe not in grilles:
+                raise ErreurTable(f"table {self.nom} : dépendance pour {axe}, qui n'est pas un axe "
+                                  f"({', '.join(grilles)})")
+            if isinstance(dep, Mapping):
+                dep = Dependance(**dep)
+            if not isinstance(dep, Dependance):
+                raise ErreurTable(f"table {self.nom} : dependances[{axe}] doit être une Dependance")
+            dependances[str(axe)] = dep
+        object.__setattr__(self, "dependances", dependances)
         try:
             self.tolerance  # noqa: B018 — valide rtol/atol dès la déclaration
         except (TypeError, ValueError) as erreur:

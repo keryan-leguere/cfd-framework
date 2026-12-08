@@ -318,8 +318,14 @@ table, juste après sa sonde, avant les incréments et le transport des moments 
 | ΔCX propulsion, ΔCm gouvernes | `fdcxp`, `fdcmg` | `c' = F · c` (facteur seul) |
 
 C'est la convention `lineaire` de cfd-dispersion (`biais + FE · c`). La
-valeur lue est sondée avant (`valid_tab_*`, COMMON /PROBE/) et après
-(`valid_dsp_*`, COMMON /PRBDSP/).
+valeur lue est sondée dans la table (`valid_tab_*`, COMMON /PROBE/), puis deux
+sondes encadrent la dispersion (COMMON /PRBDSP/) : la **nominale** juste avant
+(`valid_dsp_<c>_nom`) et la **dispersée** (`valid_dsp_<c>`). Ici nominale et
+valeur lue sont égales ; un autre code peut calculer entre les deux, et c'est la
+nominale qui sert de référence. Les noms : `ModeleAero.SONDE_NOMINALE` et
+`SONDE_DISPERSEE` (`{c}` = le coefficient en minuscules), coefficient par
+coefficient par `ModeleAero.sondes_dispersion()` — à adapter aux noms de votre
+code.
 
 Tout ce qui touche aux dispersions est dans `modele_aero.py` : `ModeleF2py`, le
 générique, n'en sait rien (un test le vérifie).
@@ -370,9 +376,11 @@ cd.valider_lot(plat, modele.lois(), unique_par=("tirage",))
 Le tirage n'est écrit **qu'une fois**, dans les arguments `bcx … fdcmg` qu'il
 remplit, plus son numéro, colonne `tirage` (0 … n−1). `vers_cfd_dispersion`
 renomme ces arguments en `<COEFF>_Biais` / `<COEFF>_FE` (`<COEFF>_Biais` = 0 pour
-un facteur seul), et, si la sortie a les sondes, ajoute `<COEFF>` (valeur après
-dispersion) et `<COEFF>_nominal` (valeur lue dans la table) : la forme que lisent
-`valider_lot` et les figures `*_par_pdv` de cfd-dispersion. Les lois ne sont
+un facteur seul), et ajoute `<COEFF>` (la dispersée) et `<COEFF>_nominal` (la
+nominale juste avant la dispersion) pour chaque coefficient dont la sortie a les
+deux sondes — `sondes=True` les exige toutes et nomme celles qui manquent (au
+lieu d'un `KeyError` plus loin), `sondes=False` n'en ajoute aucune : la forme
+que lisent `valider_lot` et les figures `*_par_pdv` de cfd-dispersion. Les lois ne sont
 jamais recopiées sur les lignes : `modele.lois()` les donne. Refusés, avec le
 message : `n_tirage` non entier ou < 1, `n_tirage` **et** des colonnes `bcx …`
 ou `tirage` déjà présentes, `n_tirage` sur un modèle sans lois.

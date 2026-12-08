@@ -5,7 +5,7 @@ polaires la **montrent** sur tout le domaine des tables : pour chaque table
 dispersée, les mêmes polaires que le test 03 (``tables_modele.POLAIRES``, une
 courbe par nœud des autres axes, prolongée au-delà des bornes), et, sur chacune :
 
-- le **faisceau** : la valeur dispersée que sonde le code (``valid_dsp_*``), une
+- le **faisceau** : la valeur dispersée que sonde le code (``valid_dsp_<c>``), une
   courbe par tirage du lot ;
 - la **loi** : l'enveloppe min–max de ``B + F·c`` le long de la courbe nominale
   et ses repères ±1σ, ±2σ, ±3σ, calculés depuis les lois du modèle
@@ -22,7 +22,11 @@ avec — valeurs hors du support exact de la loi, ``|z|`` maximal, part dans
 les tirages d'une même courbe sont un même (B, F), si bien que l'effectif
 statistique est le nombre de tirages, pas le nombre de points.
 
-Les tables que le modèle ne disperse pas (DCZR, DCXB) n'ont pas de polaire ici.
+Les tables que le modèle ne disperse pas (DCZR, DCXB) n'ont pas de polaire ici ;
+``dispersion_modele.TABLES`` dit quelle table chaque loi disperse. La courbe
+« code » est la nominale (``valid_dsp_<c>_nom``, tirage neutre) : elle tombe sur
+les nœuds de la table tant que rien ne s'intercale entre la lecture et la
+dispersion — sinon l'écart se voit, et c'est le test 01 qui juge la lecture.
 """
 
 from __future__ import annotations
@@ -92,9 +96,13 @@ class PolaireDispersee:
 
 
 def tables_dispersees(modele: Any) -> list[Any]:
-    """Les tables du modèle que la loi disperse, sondées **après** dispersion (``valid_dsp_*``)."""
-    apres = {tab: dsp for tab, dsp in cfg.SONDES.values()}
-    return [dataclasses.replace(t, sonde=apres[t.sonde]) for t in declarer_tables(modele) if t.sonde in apres]
+    """Les tables que les lois dispersent (``dispersion_modele.TABLES``), sondées **après** dispersion."""
+    tables = {t.nom: t for t in declarer_tables(modele)}
+    inconnues = sorted(set(cfg.TABLES.values()) - set(tables))
+    if inconnues:
+        raise ValueError(f"dispersion_modele.TABLES nomme des tables non déclarées : {', '.join(inconnues)} "
+                         f"(déclarées : {', '.join(tables)})")
+    return [dataclasses.replace(tables[nom], sonde=cfg.SONDES[coeff][1]) for coeff, nom in cfg.TABLES.items()]
 
 
 def calculer(modele: Any, lot: Sequence[Any], lois: Any, *, n_tirages: int,
@@ -404,7 +412,7 @@ class Faisceau:
         del fig._legende_faisceau
 
 
-def tracer(polaires: Sequence[PolaireDispersee], lois: Any, dossier: Path, *, n_jobs: int = 1,
+def tracer(polaires: Sequence[PolaireDispersee], lois: Any, dossier: Path, *, n_jobs: int = -1,
            formats: Sequence[str] = ("svg",)) -> list[Path]:
     """Les polaires dispersées sous ``dossier/<TABLE>/`` (SVG), une figure par condition et les planches côte à côte."""
     from cfd_dispersion.batch import hook_dispersion_tableau

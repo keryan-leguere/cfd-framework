@@ -214,6 +214,7 @@ class BilanBornes(Combinable):
             "forme": list(t.forme),
             "sonde": t.sonde,
             "inversion": t.vers_entrees is not None,
+            "axes_calcules": {a: d.decrire(a) for a, d in t.dependances.items()},
             "fixes": {k: _json(v) for k, v in t.fixes.items()},
             "conditions": t.decrire_conditions,
             "hors_condition": self.n_hors_condition,

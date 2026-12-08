@@ -88,6 +88,12 @@ colonne `combinaison`, le résumé les mêmes clés que la lecture (`combinaison
 `ModeleAero.COMBINAISONS` / `BORNES` (`--combinaisons [N] [VAR=N]`) : 40 139
 appels avec les combinaisons de la classe, 666 360 avec `--combinaisons 3`.
 
+**Axe calculé** (`dependances`, `03_LECTURE_TABLES.md` §4) : le point d'une
+face se joue comme un nœud, les entrées libres étant retrouvées pour que l'axe
+calculé vaille la valeur hors bornes. Il faut donc des bornes de recherche
+assez larges pour l'atteindre (10 % de l'étendue au-delà de la grille), ou bien
+déclarer `inatteignable` un côté que les entrées ne peuvent pas atteindre.
+
 ## 4. L'oracle et l'observé
 
 **Attendu.** L'interpolation multilinéaire de la table, avec la règle de bord

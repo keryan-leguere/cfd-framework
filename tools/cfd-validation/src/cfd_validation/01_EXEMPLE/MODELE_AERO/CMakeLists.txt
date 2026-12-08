@@ -30,7 +30,7 @@
 #                   --f77exec, --f90exec ; FFLAGS --opt — ce qui a déjà fait échouer l'édition
 #                   de liens sur une machine où la commande nue passe).
 #   MODELE_NOM      nom du module (défaut aerolib ; un autre nom = une autre compilation)
-#   VALIDATION_JOBS processus pour les polaires du test 3 (défaut 4)
+#   VALIDATION_JOBS processus pour les figures des tests 3 et 5 (défaut -1 : tous)
 #   VALIDATION_OPTIONS  options transmises à chaque test (ex. "--sans-figures")
 #   PDV_YAML        fichier de points de vol de la cible « pdv » (défaut PYTHON/exemple_pdv.yaml)
 cmake_minimum_required(VERSION 3.17)
@@ -60,7 +60,7 @@ set(PYTHON "${_python_defaut}" CACHE FILEPATH "interpréteur Python (numpy, cfd-
 set(FC "" CACHE STRING "compilateur Fortran (vide : celui de f2py, gfortran)")
 set(FFLAGS "" CACHE STRING "options du compilateur Fortran (vide : celles de f2py)")
 set(MODELE_NOM "aerolib" CACHE STRING "nom du module f2py")
-set(VALIDATION_JOBS "4" CACHE STRING "processus pour les polaires du test 3")
+set(VALIDATION_JOBS "-1" CACHE STRING "processus pour les figures des tests 3 et 5 (-1 : tous)")
 set(VALIDATION_OPTIONS "" CACHE STRING "options transmises à chaque test (séparées par des espaces)")
 set(PDV_YAML "${CMAKE_CURRENT_SOURCE_DIR}/PYTHON/exemple_pdv.yaml" CACHE FILEPATH "points de vol de la cible pdv")
 separate_arguments(_options UNIX_COMMAND "${VALIDATION_OPTIONS}")
@@ -183,6 +183,12 @@ add_custom_target(domaines
     COMMENT "Domaines de validité des tables dans les arguments du calcul -> SORTIE/DOMAINES/"
     USES_TERMINAL VERBATIM)
 
+add_custom_target(inspection
+    COMMAND "${PYTHON}" "${RACINE}/OUTILS/inspecter_modele.py" --module "${MODELE_NOM}"
+    DEPENDS modele
+    COMMENT "Inspection des tables et des lois, résultats de la dernière validation -> SORTIE/INSPECTION/inspection.html"
+    USES_TERMINAL VERBATIM)
+
 # -- valider -----------------------------------------------------------------------
 add_custom_target(validation
     COMMAND ${CMAKE_COMMAND} -E env "CFD_VALIDATION_PYTHON=${PYTHON}"
@@ -252,6 +258,7 @@ set(_aide
     "  exemple_dispersion  lance PYTHON/exemple_dispersion.py (tirages, polaires en faisceau)"
     "  pdv              points de vol d'un YAML -> CSV (PDV_YAML, défaut PYTHON/exemple_pdv.yaml)"
     "  domaines         domaines de validité des tables (remplissage, plans) -> SORTIE/DOMAINES/"
+    "  inspection       page HTML autonome : tables, lois, résultats -> SORTIE/INSPECTION/inspection.html"
     "  validation       les six tests puis VALIDATION/SORTIE/RECAP.txt"
     "  validation_production  idem avec VALIDATION_PRODUCTION/ (sans option --defaut)"
     "  lecture          test 1 seul : lecture des tables (--combinaisons)"

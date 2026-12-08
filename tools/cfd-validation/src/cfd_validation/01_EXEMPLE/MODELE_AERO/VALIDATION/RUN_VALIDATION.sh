@@ -31,9 +31,9 @@ PIECES="SORTIE/RUN_VALIDATION"   # relatif au répertoire du test
 TESTS=(
     "01_LECTURE_TABLES|01_lecture_tables.py|--combinaisons"
     "02_BORNES_TABLES|02_bornes_tables.py|--combinaisons"
-    "03_INTERPOLATION_TABLES|03_interpolation_tables.py|--combinaisons --jobs 4"
+    "03_INTERPOLATION_TABLES|03_interpolation_tables.py|--combinaisons"
     "04_FORMULES|04_formules.py|"
-    "05_DISPERSION|05_dispersion.py|--jobs 4"
+    "05_DISPERSION|05_dispersion.py|"
     "06_INTEGRATION|06_integration.py|"
 )
 

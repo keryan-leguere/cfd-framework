@@ -54,6 +54,11 @@ comme le Fortran : `3-4` (entre les nœuds 3 et 4 de l'axe), et pour les centres
 une maille par axe, `2-3 4-5`. Le rapport donne les mailles en échec : une
 faute confinée à une maille (un nœud mal trié, une borne de boucle) se localise.
 
+Un **axe calculé** (`dependances`, `03_LECTURE_TABLES.md` §4) se joue de la
+même façon : pour chaque point de maille, les entrées libres sont retrouvées
+pour que l'axe calculé tombe au quart, au milieu ou aux trois quarts de la
+maille.
+
 ## 3. L'oracle et l'observé
 
 **Attendu.** L'interpolation multilinéaire de la table au point
@@ -133,7 +138,12 @@ autres axes dans `flight_point_dict`, qui en fait une arborescence ::
 
 Un crochet `on_before_save` (`HabillagePolaire`, une dataclass gelée, donc
 sérialisable : `n_jobs` garde ses processus) ajoute les zones hors bornes,
-leur consigne, la légende et les titres en français.
+leur consigne, la légende et les titres en français. `n_jobs` vaut **−1 par
+défaut** : les polaires sont tracées sur tous les processeurs (`n_jobs=1` pour
+un tracé séquentiel ; `--jobs` dans les scripts de l'exemple). Si un crochet ou
+une déclaration n'est pas sérialisable (une `lambda` dans `vers_entrees`, par
+exemple), `batch_plot` le signale et repasse en séquentiel : écrire ces
+fonctions au niveau du module garde le parallélisme.
 
 **Superposition.** Avec `superposer=True` (défaut), le `fold` « overlay » de
 `batch_plot` ajoute, par abscisse, une figure où toutes les valeurs d'un axe de

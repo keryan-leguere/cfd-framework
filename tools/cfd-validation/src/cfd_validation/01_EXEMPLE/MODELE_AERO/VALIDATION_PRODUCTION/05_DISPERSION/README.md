@@ -13,14 +13,22 @@ c' = B + F · c       CX, CZ, CM, CN : biais et facteur
 c' = F · c           CY, CL, ΔCX propulsion, ΔCm gouvernes : facteur seul
 ```
 
-La valeur est sondée **avant** dispersion (`valid_tab_*`, COMMON `/PROBE/`) et
-**après** (`valid_dsp_*`, COMMON `/PRBDSP/`).
+Deux sondes encadrent la dispersion de chaque coefficient (COMMON /PRBDSP/) :
+la **nominale**, juste avant (`valid_dsp_<c>_nom`), puis la **dispersée**
+(`valid_dsp_<c>`). La nominale n'est pas forcément la valeur lue dans la table
+(`valid_tab_*`) : un calcul peut s'intercaler entre la lecture et la
+dispersion, et c'est la nominale qui sert de référence. Ici les deux sont
+égales ; un code où elles diffèrent reste conforme
+(`test_modele_aero.py::test_dispersion_calcul_entre_table_et_dispersion`).
+Les noms viennent de `ModeleAero.SONDE_NOMINALE` / `SONDE_DISPERSEE` ; une
+sonde que le code ne rend pas est refusée en tête du test, nommée, avec la
+liste des sondes présentes (code 1).
 
 ```bash
 python 05_dispersion.py                   # 500 tirages × 4 points de vol = 2 000 appels
 python 05_dispersion.py --tirages 2000    # un plus gros lot
 python 05_dispersion.py --graine 7        # un autre lot
-python 05_dispersion.py --jobs 4          # figures sur 4 processus
+python 05_dispersion.py --jobs 1          # figures sur 1 processus (défaut : tous)
 python 05_dispersion.py --polaires 100    # faisceaux de 100 tirages sur les polaires
 python 05_dispersion.py --sans-polaires   # ni polaires ni leurs chiffres (~30 s de moins)
 python 05_dispersion.py --sans-figures    # quelques secondes, sans les polaires
@@ -34,11 +42,11 @@ figures, cfd-plot.
 | | Contrôle | Ce qu'il juge |
 |---|---|---|
 | C1 | lois tirées | Les (B, F) du lot suivent les lois du modèle : support, moyenne, écart-type, forme (Kolmogorov–Smirnov). Correction de Šidák sur les 16 composantes. |
-| C2 | lois appliquées | Les (B, F) que le code applique **vraiment**, identifiés tirage par tirage par moindres carrés de `valid_dsp = B + F·valid_tab` sur les points de vol, suivent les lois du modèle. |
+| C2 | lois appliquées | Les (B, F) que le code applique **vraiment**, identifiés tirage par tirage par moindres carrés de `dispersée = B + F·nominale` sur les points de vol, suivent les lois du modèle. |
 | C3 | identifiés = tirés | Ces (B, F) identifiés sont ceux qu'on a passés (écart relatif ≤ 1e-9). |
-| C4 | réponse | À chaque appel, `valid_dsp = B + F·valid_tab`, au bit près. |
-| C5 | loi délivrée | À chaque point de vol, la valeur dispersée suit la loi **combinée** de B + F·nominal (exacte, OpenTURNS). Correction de Šidák sur points × coefficients. |
-| C6 | neutre | Le tirage neutre ne change aucune sortie, sondes comprises, et la valeur lue dans la table ne dépend pas du tirage. |
+| C4 | réponse | À chaque appel, `dispersée = B + F·nominale`, au bit près. |
+| C5 | loi délivrée | À chaque point de vol, la valeur dispersée suit la loi **combinée** de B + F·nominale (exacte, OpenTURNS). Correction de Šidák sur points × coefficients. |
+| C6 | neutre | Le tirage neutre ne change aucune sortie, sondes comprises, et la nominale ne dépend pas du tirage. |
 
 C1 juge le tirage, C4 le code ; C2, C3 et C5 jugent la chaîne entière.
 
@@ -50,7 +58,8 @@ On déclare :
 
 | Nom | Rôle |
 |---|---|
-| `SONDES` | coefficient → (sonde de la table, sonde après dispersion), lues après le calcul |
+| `SONDES` | coefficient → (sonde nominale juste avant la dispersion, sonde dispersée), lues après le calcul ; par défaut `ModeleAero.sondes_dispersion()` |
+| `TABLES` | coefficient → table déclarée que sa loi disperse (ses polaires reçoivent le faisceau) |
 | `POINTS_DE_VOL` | où appeler ; chaque coefficient doit y être lu, non nul, et changer d'un point à l'autre |
 | `N_POLAIRES` | tirages par faisceau des polaires dispersées (50, `--polaires`) |
 | `N_TIRAGES`, `GRAINE`, `METHODE` | le lot : 500 tirages Monte-Carlo, graine 2026 |

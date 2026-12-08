@@ -99,6 +99,8 @@ def _specification(res: ResultatLectureTables, complet: bool) -> list[Renderable
         passage = ", ".join(tab.noms_axes)
         if tab.vers_entrees is not None:
             passage += f"\n→ {', '.join(b.entrees_pilotees)} (inversion)"
+        for axe, dep in tab.dependances.items():
+            passage += f"\n{dep.decrire(axe)} (résolu)"
         fixes = "\n".join(x for x in ("  ".join(f"{k}={_v(v)}" for k, v in tab.fixes.items()),
                                        tab.decrire_conditions) if x) or "—"
         tol = b.tolerance

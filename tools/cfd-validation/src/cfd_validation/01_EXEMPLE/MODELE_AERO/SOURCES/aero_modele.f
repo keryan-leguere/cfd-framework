@@ -42,9 +42,12 @@ C       BCN, FCN    CN de la table de base        biais et facteur
 C       FDCXP       increment propulsif de CX     facteur seul
 C       FDCMG       increment de CM des gouvernes facteur seul
 C     Chaque valeur est dispersee juste apres sa sonde VALID_TAB_*
-C     (valeur lue dans la table) ; la valeur dispersee est recopiee
-C     dans VALID_DSP_* (COMMON /PRBDSP/), puis entre dans la
-C     reconstruction (increments, biais, transport).
+C     (valeur lue dans la table). Autour de la dispersion, deux
+C     sondes (COMMON /PRBDSP/) : VALID_DSP_*_NOM, la valeur nominale
+C     juste avant (ici egale a la table ; un autre code peut la
+C     transformer entre les deux), puis VALID_DSP_*, la valeur
+C     dispersee, qui entre dans la reconstruction (increments,
+C     biais, transport).
 C     Entrees de AERCAL
 C       MACH        nombre de Mach                              (-)
 C       ALPHA       incidence                                   (deg)
@@ -91,8 +94,9 @@ C     cx, cy, cz, cl, cm, cn, ierr = aercal(mach, ..., dn)).
 C
 C     Sondes de validation : chaque valeur lue dans une table est
 C     recopiee dans COMMON /PROBE/ (aero_probe.inc) juste apres sa
-C     lecture, sous le nom VALID_TAB_<TABLE> ; chaque valeur dispersee
-C     dans COMMON /PRBDSP/, sous le nom VALID_DSP_<TABLE>.
+C     lecture, sous le nom VALID_TAB_<TABLE> ; dans COMMON /PRBDSP/,
+C     la valeur juste avant dispersion (VALID_DSP_<TABLE>_NOM) puis
+C     la valeur dispersee (VALID_DSP_<TABLE>).
 C----------------------------------------------------------------------
       SUBROUTINE AERO
       IMPLICIT NONE
@@ -236,36 +240,42 @@ C        apres sa sonde : c' = B + F * c (AERDSP)
       CX = INTE2D(TMACH, NM, ISATU, TALPHA, NA, IEXTR, TCX, NM,
      &            MACH, ALPHA, IS)
       VALID_TAB_CX = CX
+      VALID_DSP_CX_NOM = CX
       CX = SBCX + SFCX * CX
       VALID_DSP_CX = CX
       ISAT = MAX(ISAT, IS)
       CZ = INTE2D(TMACH, NM, ISATU, TALPHA, NA, IEXTR, TCZ, NM,
      &            MACH, ALPHA, IS)
       VALID_TAB_CZ = CZ
+      VALID_DSP_CZ_NOM = CZ
       CZ = SBCZ + SFCZ * CZ
       VALID_DSP_CZ = CZ
       ISAT = MAX(ISAT, IS)
       CM = INTE2D(TMACH, NM, ISATU, TALPHA, NA, IEXTR, TCM, NM,
      &            MACH, ALPHA, IS)
       VALID_TAB_CM = CM
+      VALID_DSP_CM_NOM = CM
       CM = SBCM + SFCM * CM
       VALID_DSP_CM = CM
       ISAT = MAX(ISAT, IS)
       CY = INTE2D(TMACH, NM, ISATU, TBETA,  NB, IEXTR, TCY, NM,
      &            MACH, BETA,  IS)
       VALID_TAB_CY = CY
+      VALID_DSP_CY_NOM = CY
       CY = SFCY * CY
       VALID_DSP_CY = CY
       ISAT = MAX(ISAT, IS)
       CL = INTE2D(TMACH, NM, ISATU, TBETA,  NB, IEXTR, TCL, NM,
      &            MACH, BETA,  IS)
       VALID_TAB_CL = CL
+      VALID_DSP_CL_NOM = CL
       CL = SFCL * CL
       VALID_DSP_CL = CL
       ISAT = MAX(ISAT, IS)
       CN = INTE2D(TMACH, NM, ISATU, TBETA,  NB, IEXTR, TCN, NM,
      &            MACH, BETA,  IS)
       VALID_TAB_CN = CN
+      VALID_DSP_CN_NOM = CN
       CN = SBCN + SFCN * CN
       VALID_DSP_CN = CN
       ISAT = MAX(ISAT, IS)
@@ -293,8 +303,10 @@ C         et la sonde n'est pas ecrite
 C
 C     2. Propulsion : increment de CX fonction du Mach seul
       IF (IPROPU .EQ. 1) THEN
-         VALID_TAB_DCXP = INTE1D(TMACHP, TDCXP, NP, MACH, ISATU, IS)
-         DCXP = SFDCXP * VALID_TAB_DCXP
+         DCXP = INTE1D(TMACHP, TDCXP, NP, MACH, ISATU, IS)
+         VALID_TAB_DCXP = DCXP
+         VALID_DSP_DCXP_NOM = DCXP
+         DCXP = SFDCXP * DCXP
          VALID_DSP_DCXP = DCXP
          CX = CX + DCXP
          ISAT = MAX(ISAT, IS)
@@ -321,6 +333,7 @@ C        doit y etre independante de phiA)
       VG(5) = DN
       DCMG = INTETX(5, NTDCMG, TXDCMG, 5, IEXG, TDCMG, VG, IS)
       VALID_TAB_DCMG = DCMG
+      VALID_DSP_DCMG_NOM = DCMG
       DCMG = SFDCMG * DCMG
       VALID_DSP_DCMG = DCMG
       ISAT = MAX(ISAT, IS)

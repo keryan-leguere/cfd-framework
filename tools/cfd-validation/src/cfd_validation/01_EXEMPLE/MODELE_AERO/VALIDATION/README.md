@@ -103,7 +103,7 @@ voir `04_FORMULES/README.md`.
 AERDSP) sont déclarées dans `dispersion_modele.py`, **sans recopier une loi** :
 `DICT_LAW`, `CONVENTION` et `DISPERSION` sont lus dans le YAML des lois du
 modèle (`PYTHON/lois_dispersion.yaml`, `ModeleAero.lire_lois()`). On y dit
-où regarder (les sondes `valid_tab_*` / `valid_dsp_*`, lues après le calcul),
+où regarder (les sondes `valid_dsp_<c>_nom` / `valid_dsp_<c>`, nominale juste avant la dispersion puis dispersée, lues après le calcul),
 où appeler (les points de vol), combien tirer et avec quelle tolérance. Le
 test 05 vérifie que les lois tirées **et** celles que le code applique
 vraiment (identifiées sur ses sondes) sont celles du modèle, que chaque

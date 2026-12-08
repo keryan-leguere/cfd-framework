@@ -76,6 +76,19 @@ res = valider_lecture_tables(
 )
 ```
 
+Un axe que le code **calcule** à partir de ses entrées (`eta_tab = f(eta, mach)`,
+avec des `if`) n'a pas besoin de la relation inverse : on déclare de quoi il
+dépend, et les entrées à imposer sont retrouvées par résolution numérique. Quand
+il y a plusieurs solutions, la retenue est la plus proche des défauts du
+modèle. Le détail est dans `00_DOC/03_LECTURE_TABLES.md` §4 ; les trois tests de
+table et les polaires s'en servent pareil.
+
+```python
+TableReference("T", valeurs, {"mach": GM, "eta_tab": GE}, sonde="valid_tab_t",
+               dependances={"eta_tab": Dependance(("eta", "mach"), relation=eta_calcule,   # ou sonde=
+                                                  bornes={"eta": (0.0, 2.0)})})
+```
+
 ## Test des bornes de table
 
 Appelé au-delà des bornes (10 % de l'étendue de chaque axe), le code
@@ -143,6 +156,26 @@ Exemple complet sur un code Fortran encapsulé par f2py :
 `src/cfd_validation/01_EXEMPLE/MODELE_AERO/` (`VALIDATION/01_LECTURE_TABLES/`, `02_BORNES_TABLES/`,
 `03_INTERPOLATION_TABLES/`, `04_FORMULES/`, `06_INTEGRATION/`, tous les tests par `bash VALIDATION/RUN_VALIDATION.sh`).
 
+## Inspection du modèle (page HTML)
+
+Pas un contrôle : le support pour **regarder** les tables déclarées, leurs lois
+de dispersion et ce que les contrôles en ont dit. La page est un seul fichier
+HTML, sans réseau ni installation. Elle montre les tables en coupes 1D (consignes
+hors bornes, miroir des axes en valeur absolue, conditions de lecture, bandes de
+dispersion ±kσ) et en grille colorée, et liste les nœuds « à regarder » (fautes
+de saisie probables). Elle reprend les nœuds en échec, les faces et les groupes
+des tests de table, et chaque résultat est rattaché à la version de la table par
+son empreinte.
+
+```python
+from cfd_validation import ecrire_inspection
+
+ecrire_inspection(tables, "inspection.html", lois="lois_dispersion.yaml", libelles=LIBELLES,
+                  verifications=["…/01_LECTURE_TABLES/SORTIE/RUN_VALIDATION", ...])
+```
+
+Sur l'exemple : `python OUTILS/inspecter_modele.py` (cible CMake `inspection`).
+
 ## Documentation
 
 - `00_DOC/01_PRINCIPE.md` : vérification et validation, oracles, et ce que
@@ -158,6 +191,8 @@ Exemple complet sur un code Fortran encapsulé par f2py :
   oracle, comportement observé, polaires (`batch_plot`, superposition), pièces ;
 - `00_DOC/06_FORMULES.md` : formules et symétries, points, oracle, tolérances,
   attribution, pièces, figures ;
+- `00_DOC/07_INSPECTION.md` : la page d'inspection — ce qu'elle montre, ce qui
+  est calculé où, les nœuds à regarder (mesures), la relecture des contrôles ;
 - `src/cfd_validation/01_EXEMPLE/MODELE_AERO/` : un code Fortran 77 encapsulé par f2py et sa
   validation — l'exemple recopié par `cfd-validation exemple` ;
 - `tests/EXEMPLE_INTEGRATION/` : le test d'intégration sur tables factices (`bash RUN_EXEMPLE.sh`),
@@ -172,6 +207,7 @@ engine/  →                  data, core       appariement, comparaison, environ
 data/    →                        core       spécification, lecture des fichiers
 core/    →  NumPy seulement                  tolérance, écarts/ULP, attribution
 integration.py                               la façade : calcul → rendu → pièces
+inspection.py                                la façade de la page d'inspection (report/inspection_web/)
 ```
 
 La règle est vérifiée sur les imports par `tests/test_architecture.py`.

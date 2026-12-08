@@ -72,9 +72,10 @@ def polaire() -> pd.DataFrame:
 def un_point(modele: ModeleAero, graine: int) -> None:
     """1. Un point en arguments Fortran : neutre, puis un tirage des lois.
 
-    Les sondes avant (``valid_tab_*``) et après (``valid_dsp_*``) dispersion ne
-    sont montrées que si le module les a : sans COMMON /PRBDSP/ (ou /PROBE/),
-    on voit le tirage et les sorties, rien de plus.
+    Les sondes qui encadrent la dispersion — la nominale juste avant
+    (``valid_dsp_<c>_nom``) et la dispersée (``valid_dsp_<c>``), noms donnés par
+    ``ModeleAero.sondes_dispersion()`` — ne sont montrées que si le module les a :
+    sans COMMON /PRBDSP/, on voit le tirage et les sorties, rien de plus.
     """
     point = pd.DataFrame([{
         "mach":   0.8,
@@ -93,29 +94,31 @@ def un_point(modele: ModeleAero, graine: int) -> None:
     print("   valeurs neutres de AERDSP (tirage_neutre de cfd-dispersion, convention "
           f"{modele.convention()}) : "
           + ", ".join(f"{n}={neutre[n].item():g}" for n in modele.arguments_dispersion))
-    sondes = all(f"valid_{q}_{c.lower()}" in disperse for q in ("tab", "dsp") for c in correspondance)
+    paires = modele.sondes_dispersion()
+    sondes = all(n in disperse for paire in paires.values() for n in paire)
     print("1. un point (mach 0.8, alpha 4°), un tirage"
-          + (" — sondes de table, avant et après AERDSP :" if sondes else
+          + (" — sondes avant et après AERDSP :" if sondes else
              " (pas de sonde après dispersion, COMMON /PRBDSP/, dans ce module : le tirage seul) :"))
     entete = f"   {'coeff':6s} {'biais':>9s} {'FE':>8s}"
-    print(entete + (f" {'table':>10s} {'dispersé':>10s} {'B + F·table':>11s}" if sondes else ""))
+    print(entete + (f" {'nominal':>10s} {'dispersé':>10s} {'B + F·nom.':>11s}" if sondes else ""))
     for coeff, (arg_b, arg_f) in correspondance.items():
         b = disperse[arg_b].item() if arg_b else 0.0
         f = disperse[arg_f].item()
         ligne = f"   {coeff:6s} {b:9.5f} {f:8.5f}"
         if sondes:
-            tab = disperse[f"valid_tab_{coeff.lower()}"].item()
-            ligne += f" {tab:10.6f} {disperse[f'valid_dsp_{coeff.lower()}'].item():10.6f} {b + f * tab:11.6f}"
+            nom, dsp = paires[coeff]
+            nominal = disperse[nom].item()
+            ligne += f" {nominal:10.6f} {disperse[dsp].item():10.6f} {b + f * nominal:11.6f}"
         print(ligne)
     print("   sorties  " + "  ".join(f"{c}: {neutre[c].item():.5f} → {disperse[c].item():.5f}"
                                    for c in ("cx", "cz", "cm")))
     if sondes:
         exact = all(
-            disperse[f"valid_dsp_{c.lower()}"].item()
-            == (disperse[b].item() if b else 0.0) + disperse[f].item() * disperse[f"valid_tab_{c.lower()}"].item()
+            disperse[paires[c][1]].item()
+            == (disperse[b].item() if b else 0.0) + disperse[f].item() * disperse[paires[c][0]].item()
             for c, (b, f) in correspondance.items()
         )
-        print(f"   sonde après dispersion = B + F·sonde de table, au bit près : {'oui' if exact else 'NON'}\n")
+        print(f"   dispersée = B + F·nominale, au bit près : {'oui' if exact else 'NON'}\n")
 
 
 def dictionnaires(reference: pd.DataFrame) -> dict[str, Any]:

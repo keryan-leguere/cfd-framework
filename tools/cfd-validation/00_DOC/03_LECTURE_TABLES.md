@@ -118,10 +118,13 @@ liste des entrées. Pour chaque nœud, le point injecté est construit ainsi :
    lue que propulsion allumée) ;
 3. les colonnes de la table :
    - **directement**, quand une colonne porte le nom d'une entrée ;
-   - sinon par **`vers_entrees`**, la relation inverse de celle du code.
+   - sinon par **`vers_entrees`**, la relation inverse de celle du code ;
+   - ou, quand cet inverse est trop pénible à écrire, par une **dépendance**
+     (`dependances`, voir « Axe calculé par le modèle » plus bas) : les
+     entrées sont retrouvées par résolution numérique.
 
-Une colonne qui n'est pas une entrée, sans `vers_entrees`, est refusée et
-nommée.
+Une colonne qui n'est pas une entrée, sans `vers_entrees` ni dépendance, est
+refusée et nommée.
 
 **Conditions de lecture.** Une table que le code ne lit que sur une plage
 d'entrée se déclare avec `conditions`, le pendant de `fixes` pour une plage :
@@ -164,6 +167,130 @@ Un aller-retour par des fonctions transcendantes ne retombe pas au bit près
 sur le nœud. La table 5D de l'exemple sort à 13 ULP au plus, et sa tolérance
 (`rtol=1e-12`) est déclarée **avec sa justification**. Le rapport distingue
 toujours une tolérance par défaut d'une tolérance déclarée.
+
+### Axe calculé par le modèle : `Dependance`
+
+Souvent, l'axe d'une table n'est pas une entrée du modèle mais une quantité
+que le code **calcule** à partir de plusieurs entrées, avec des `if` :
+
+```fortran
+      IF (MACH .LT. 1.0D0) THEN
+         ETATAB = ETA * SQRT(1.0D0 - MACH**2)
+      ELSE
+         ETATAB = ETA * SQRT(MACH**2 - 1.0D0) + ...
+      END IF
+      VAL = INTE2D(..., MACH, ETATAB, ...)
+```
+
+Écrire `vers_entrees` voudrait dire inverser ce calcul (eta en fonction de
+`eta_tab` et de Mach), branche par branche. On déclare plutôt **de quoi l'axe
+dépend**, et les entrées à imposer sont retrouvées numériquement :
+
+```python
+from cfd_validation import Dependance, TableReference
+
+def eta_calcule(df):                       # ce que fait le code : la relation DIRECTE
+    m, e = df["mach"].to_numpy(), df["eta"].to_numpy()
+    return np.where(m < 1, e * np.sqrt(1 - m**2), e * np.sqrt(m**2 - 1) + ...)
+
+TableReference(
+    "T", valeurs, {"mach": GRILLE_MACH, "eta_tab": GRILLE_ETA}, sonde="valid_tab_t",
+    dependances={"eta_tab": Dependance(
+        entrees=("eta", "mach"),            # eta_tab = f(eta, mach)
+        relation=eta_calcule,               # ou : sonde="valid_axe_eta" (le code rend l'axe calculé)
+        bornes={"eta": (0.0, 2.0)},         # domaine de recherche de chaque entrée libre
+    )},
+)
+```
+
+Pour chaque point à jouer (nœud, face hors bornes, point de maille, point de
+polaire), `mach` est donné par l'axe Mach, et `eta` est la seule entrée
+**libre**. On cherche `eta` tel que `f(eta, mach) = eta_tab` du point.
+
+**`relation` ou `sonde`.** `relation` est la relation directe, en Python
+(`df` porte toutes les entrées du modèle). Elle est plus simple que l'inverse,
+même avec des `if` (`np.where`). `sonde` évite de réécrire quoi que ce soit :
+c'est la colonne où **le code lui-même** rend la valeur de l'axe qu'il a
+calculée (une sonde posée juste avant la lecture de la table), et le code est
+appelé pendant la résolution. Les deux formes ne prouvent pas la même chose :
+
+- avec `relation`, la relation est la **spécification**. Un code qui calcule
+  l'axe autrement lit la table ailleurs, et le test échoue ;
+- avec `sonde`, on fait **confiance** au calcul du code et on ne juge que la
+  lecture. C'est le test des formules (04) qui juge ce calcul.
+
+Les deux cas sont testés (`tests/test_dependances.py::test_axe_mal_calcule_vu_par_la_relation_pas_par_la_sonde`).
+
+**Entrées libres, entrées tenues.** Par défaut, les libres sont les
+`entrees` qu'aucun axe ne pilote et que `fixes` n'impose. `libres=("eta",)`
+les nomme explicitement. Les autres `entrees` sont **tenues** : elles gardent
+leur valeur du point (défaut ou `fixes`), et les combinaisons ne les font pas
+varier, sinon l'axe calculé bougerait sous la table. Elles apparaissent dans
+les combinaisons ignorées. Chaque libre doit avoir ses `bornes` de recherche :
+ce sont les bornes du solveur, pas un domaine de validité, et les faces hors
+bornes en demandent souvent de plus larges que celles du modèle. Plusieurs
+axes qui partagent des libres (`alphat` et `phia` tous deux fonctions de
+`alpha` et `beta`) forment **un seul système**, résolu d'un bloc.
+
+**Plusieurs solutions : laquelle ?** C'est le cas courant, et il y en a une
+infinité dès qu'il y a plus de libres que d'axes calculés. La règle est la
+même partout : on retient **la solution la plus proche des défauts du
+modèle**, la distance étant mesurée en fraction des bornes de recherche
+(`core/resolution.py`). Selon la forme du problème :
+
+| Problème | Méthode | Ce qui est garanti |
+|---|---|---|
+| 1 axe, 1 libre | balayage des bornes (65 points), encadrement de racine le plus proche du défaut, bissection jusqu'aux flottants voisins | la racine retenue est la plus proche du défaut, parmi celles que le balayage sépare |
+| k axes, k libres (k ≥ 2) | Newton amorti (jacobienne par différences finies), depuis le défaut, puis depuis une grille de départs pour les seuls points non résolus | une solution, cherchée d'abord autour du défaut, sans garantie qu'elle soit la plus proche |
+| plus de libres que d'axes | on ne bouge que k libres à la fois, les autres restant au défaut ; chaque sous-ensemble est résolu, et chaque point garde la solution la plus proche ; à défaut, Newton sur toutes les libres | les entrées non nécessaires restent à leur défaut |
+
+Avec `eta_tab = f(eta, mach, k)`, où `mach` est un axe et `eta` et `k` sont
+libres, le solveur bouge `eta` seul ou `k` seul, selon le mouvement le plus
+court en fraction de leurs bornes, et n'utilise jamais les deux si un seul
+suffit. Pour imposer le choix, déclarer `libres=("eta",)`.
+
+**Tolérance.** Un point est résolu quand `|f(x) − valeur de l'axe| ≤
+tolerance`, par défaut 1e-9 × l'étendue de la grille de l'axe (`tolerance=`
+sinon). Si `f` est la même opération que celle du code, la bissection retombe
+souvent **exactement** sur le nœud : sur l'exemple, DCZR déclarée par sa
+dépendance (`alpha_rad = alpha / DEG`) se juge au bit près sur ses 49 nœuds,
+alors que l'inverse (`degrees(alpha_rad)`) ratait 9 % des angles d'un ULP et
+demandait `rtol=1e-12`. Quand ce n'est pas le cas, le code lit la table un
+peu à côté du nœud, et la tolérance de la table se déclare avec sa
+justification, comme pour une inversion.
+
+**Points sans solution.** Si aucune entrée dans les bornes ne donne la valeur
+de l'axe, le point est **refusé**, et l'erreur nomme les valeurs en cause. Il
+n'est pas ignoré : une table qu'on ne sait pas jouer ne doit pas passer pour
+vérifiée. Trois causes :
+
+- les bornes de recherche sont trop étroites : on les élargit ;
+- la valeur est physiquement inatteignable (au-delà des bornes de la table) :
+  on déclare le côté `inatteignable`, et le test des bornes ne le joue plus ;
+- l'axe a un **point singulier**.
+
+Le dernier cas est le seul vrai mur, et l'exemple le montre : DCMG en
+(αT, φA) par dépendance bute sur φA = −180°, qu'aucun (α, β) ne donne par
+`atan2` (+180° sur l'axe β = +0). Les 1 050 nœuds de cette coupure, un
+cinquième de la table, sont refusés
+(`test_modele_aero.py::test_dcmg_par_dependance_bute_sur_la_coupure`). Pour
+des coordonnées qui ont des singularités, `vers_entrees`, écrite en
+connaissance de cause, reste la bonne déclaration.
+
+**Autres limites.**
+
+- Deux racines dans une même maille du balayage se compensent et passent
+  inaperçues : augmenter `points_balayage`.
+- Une relation discontinue est admise : une bissection qui converge sur un
+  saut et non sur une racine laisse un résidu trop grand, et le point est
+  refusé.
+- Le coût est de quelques dizaines d'appels de `f` par point en 1D, et de
+  quelques centaines en Newton. Avec `sonde=`, chacun est un appel du code,
+  vectorisé sur tous les points à la fois.
+
+Le rapport l'écrit dans la colonne « Axes → entrées » (`eta_tab = f(eta,
+mach) (résolu)`), et `resume.json` le reprend dans `axes_calcules`. La page
+d'inspection le montre dans les détails de la table.
 
 ### Tables en valeur absolue
 

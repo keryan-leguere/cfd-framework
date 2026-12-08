@@ -4,7 +4,7 @@
     cd ../../PYTHON && bash construire.sh          # une fois
     cd ../VALIDATION_PRODUCTION/03_INTERPOLATION_TABLES
     python 03_interpolation_tables.py               # les 10 tables, ¼ ½ ¾ de chaque maille + centres, polaires
-    python 03_interpolation_tables.py --jobs 4      # polaires tracées sur 4 processus
+    python 03_interpolation_tables.py --jobs 1      # polaires tracées sur 1 processus (défaut : tous)
     python 03_interpolation_tables.py --combinaisons  # + chaque point rejoué pour les COMBINAISONS de la classe
     python 03_interpolation_tables.py --combinaisons 3 # chaque entrée de BORNES en 3 valeurs (polaires : aux défauts)
 
@@ -44,7 +44,7 @@ def main() -> int:
     p = analyseur(__doc__.splitlines()[0])
     p.add_argument("--fractions", type=float, nargs="+", default=[0.25, 0.5, 0.75],
                    help="positions dans chaque maille, strictement entre 0 et 1 (défaut 0.25 0.5 0.75)")
-    p.add_argument("--jobs", type=int, default=1, help="processus pour tracer les polaires (-1 : tous)")
+    p.add_argument("--jobs", type=int, default=-1, help="processus pour tracer les polaires (défaut -1 : tous)")
     p.add_argument("--courbes-max", type=int, default=COURBES_MAX, metavar="N",
                    help=f"garde : une table dont les polaires dépasseraient N courbes est refusée "
                         f"(défaut {COURBES_MAX} ; restreindre plutôt par POLAIRES dans tables_modele.py)")

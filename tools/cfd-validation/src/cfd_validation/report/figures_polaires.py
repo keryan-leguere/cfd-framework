@@ -439,7 +439,7 @@ def tracer_polaires(
     superposer: bool = True,
     cote_a_cote: bool = True,
     formats: Sequence[str] = FORMATS_TABLES,
-    n_jobs: int = 1,
+    n_jobs: int = -1,
     crochets: Sequence[Any] = (),
 ) -> list[Path]:
     """Les polaires sous ``dossier/<TABLE>/`` ; lève ``FiguresIndisponibles`` sans cfd-plot.

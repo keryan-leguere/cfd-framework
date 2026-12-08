@@ -34,7 +34,13 @@ Les lois sont dans ``lois_dispersion.yaml`` (``FICHIER_LOIS``) : une par
 coefficient, au format de cfd-dispersion, avec les arguments Fortran qui en
 reçoivent le biais (``arg_biais``, ``null`` : facteur seul) et le facteur
 (``arg_fe``). Le code applique ``c' = B + F · c`` à chaque valeur lue dans une
-table, juste après sa sonde (``valid_tab_*`` avant, ``valid_dsp_*`` après).
+table, juste après sa sonde de table (``valid_tab_*``). Deux sondes encadrent la
+dispersion : ``valid_dsp_<c>_nom``, la valeur **juste avant** (la nominale), puis
+``valid_dsp_<c>``, la valeur dispersée. Ici la nominale est la valeur lue ; dans
+un autre code un calcul peut s'intercaler entre la table et la dispersion, et
+c'est la nominale qui sert de référence. Leurs noms : ``SONDE_NOMINALE`` et
+``SONDE_DISPERSEE`` (``{c}`` = le coefficient en minuscules),
+``sondes_dispersion()`` les donne coefficient par coefficient.
 
 ``calcul_aero(df, n_tirage)`` tire ``n_tirage`` jeux de biais et facteurs **hors
 du modèle** (cfd-dispersion, ``graine``, ``methode``) et rejoue **chaque** ligne
@@ -102,8 +108,12 @@ class ModeleAero(ModeleF2py):
     PHASES_INIT: ClassVar[tuple[str, ...]] = ("aerini", "aercfg", "aerdsp")  # constantes, configuration, dispersions
     PHASE_CALCUL: ClassVar[str] = "aercal"
     # COMMON /PROBE/ (SOURCES/aero_probe.inc) : valid_tab_cx … valid_tab_dcxb, lus dans les tables ;
-    # COMMON /PRBDSP/ : valid_dsp_cx … valid_dsp_dcmg, les mêmes après dispersion
+    # COMMON /PRBDSP/ : valid_dsp_cx_nom, valid_dsp_cx … valid_dsp_dcmg, avant puis après dispersion
     SONDES: ClassVar[tuple[str, ...]] = ("probe", "prbdsp")
+    #: Les sondes qui encadrent la dispersion d'un coefficient (``{c}`` : son nom en minuscules) :
+    #: la valeur nominale juste avant, puis la valeur dispersée. À adapter aux noms de votre code.
+    SONDE_NOMINALE: ClassVar[str] = "valid_dsp_{c}_nom"
+    SONDE_DISPERSEE: ClassVar[str] = "valid_dsp_{c}"
 
     NOM: ClassVar[str] = "MODELE_AERO"
     VERSION: ClassVar[str] = "1.0"
@@ -234,6 +244,12 @@ class ModeleAero(ModeleF2py):
         lois = cls.lire_lois()
         return dict(lois.correspondance) if lois else {}
 
+    @classmethod
+    def sondes_dispersion(cls) -> dict[str, tuple[str, str]]:
+        """Coefficient → (sonde de la valeur nominale juste avant dispersion, sonde de la valeur dispersée)."""
+        return {c: (cls.SONDE_NOMINALE.format(c=c.lower()), cls.SONDE_DISPERSEE.format(c=c.lower()))
+                for c in cls.correspondance()}
+
     @property
     def arguments_dispersion(self) -> tuple[str, ...]:
         """Les arguments d'init que les lois remplissent, biais puis facteur, coefficient après coefficient."""
@@ -339,14 +355,17 @@ class ModeleAero(ModeleF2py):
         blocs = [base.assign(**self.colonnes_du_tirage(t), **{COLONNE_TIRAGE: t.numero}) for t in lot]
         return pd.concat(blocs, ignore_index=True)
 
-    def vers_cfd_dispersion(self, sortie: pd.DataFrame, *, sondes: bool = True) -> pd.DataFrame:
+    def vers_cfd_dispersion(self, sortie: pd.DataFrame, *, sondes: bool | None = None) -> pd.DataFrame:
         """La sortie au format de cfd-dispersion (``valider_lot``, ``lire_sortie_modele``, figures).
 
         Les arguments de AERDSP sont **renommés** ``<COEFF>_Biais`` / ``<COEFF>_FE``
         (``<COEFF>_Biais`` vaut 0 pour un coefficient à facteur seul) ; ``tirage``
-        reste. ``sondes`` : si la sortie a les sondes, ``<COEFF>`` = la valeur après
-        dispersion (``valid_dsp_*``) et ``<COEFF>_nominal`` = celle lue dans la table
-        (``valid_tab_*``). Les lois ne sont pas recopiées : ``lois()`` les donne.
+        reste. Avec les sondes (``sondes_dispersion()``), ``<COEFF>`` = la valeur
+        dispersée et ``<COEFF>_nominal`` = la valeur nominale juste avant la
+        dispersion. ``sondes`` : ``None`` (défaut) les ajoute pour chaque coefficient
+        dont la sortie a les deux sondes ; ``True`` les exige toutes (erreur qui
+        nomme celles qui manquent) ; ``False`` ne les ajoute pas. Les lois ne sont
+        pas recopiées : ``lois()`` les donne.
         """
         correspondance = self.correspondance()
         if not correspondance:
@@ -355,6 +374,15 @@ class ModeleAero(ModeleF2py):
         if manquantes:
             raise ErreurModele(f"colonne(s) absente(s) de la sortie : {', '.join(manquantes)} "
                                "(une sortie de calcul_aero / calcul_aero_elementaire est attendue)")
+        paires = self.sondes_dispersion()
+        if sondes:
+            absentes = [n for paire in paires.values() for n in paire if n not in sortie.columns]
+            if absentes:
+                presentes = sorted(c for c in sortie.columns if c.startswith("valid_"))
+                raise ErreurModele(
+                    f"sonde(s) de dispersion absente(s) de la sortie : {', '.join(absentes)} "
+                    f"(noms attendus : SONDE_NOMINALE = {self.SONDE_NOMINALE!r}, SONDE_DISPERSEE = "
+                    f"{self.SONDE_DISPERSEE!r} ; sondes présentes : {', '.join(presentes) or 'aucune'})")
         renommer: dict[str, str] = {}
         plat = sortie.copy()
         for coeff, (arg_biais, arg_fe) in correspondance.items():
@@ -363,10 +391,10 @@ class ModeleAero(ModeleF2py):
             else:
                 renommer[arg_biais] = f"{coeff}_Biais"
             renommer[arg_fe] = f"{coeff}_FE"
-            tab, dsp = f"valid_tab_{coeff.lower()}", f"valid_dsp_{coeff.lower()}"
-            if sondes and tab in sortie.columns and dsp in sortie.columns:
+            nom, dsp = paires[coeff]
+            if sondes is not False and nom in sortie.columns and dsp in sortie.columns:
                 plat[coeff] = sortie[dsp]
-                plat[f"{coeff}_nominal"] = sortie[tab]
+                plat[f"{coeff}_nominal"] = sortie[nom]
         return plat.rename(columns=renommer)
 
     # -- niveau élémentaire : le Fortran tel quel ----------------------------
