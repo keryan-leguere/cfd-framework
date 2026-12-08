@@ -33,6 +33,9 @@ dev = [
     "pandas>=1.5",
     "pandas-stubs",
     "openpyxl>=3.0",
+    # Oracle indépendant des générateurs de core/plans.py (tests/test_oracle_pydoe3.py) ;
+    # le paquet n'en dépend pas. Tire SciPy, que le paquet n'utilise pas non plus.
+    "pyDOE3>=1.6",
 ]
 
 [project.scripts]
