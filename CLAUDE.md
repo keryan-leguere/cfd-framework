@@ -1048,6 +1048,17 @@ not part of the Bash framework's runtime:
       the disk. One file serves both frames: other-frame `niveaux` are ignored with a note,
       effect names are aliased (DM ↔ DMB), and `exclure` sees both frames' variables. Grid counts
       reproduce `00_DOC/02_REMPLISSAGE.md` exactly (`tests/test_remplissage.py`).
+      `core/plans.py` generators are checked against **pyDOE3** (dev extra only, never a package
+      dependency; `tests/test_oracle_pydoe3.py`, skipped without it): Box-Behnken, CCF composite,
+      half-fraction (vs `fracfact`, resolution via `fracfact_aliasing`), raw Sobol and Halton
+      bit for bit, Smolyak *counts* only — pyDOE3's `doe_sparse_grid` is not a Smolyak grid
+      beyond level 1.
+      Figures must also draw on **Matplotlib < 3.7 without font fallback** (user's E2E run):
+      figure legends go through `report/figures._legende_bas` (`loc="outside lower center"`,
+      else anchored under the figure — `tests/test_matplotlib_ancien.py` simulates the old
+      `ValueError`), and figure thousands use U+00A0, never U+202F (missing from TeX Gyre
+      Termes). `tests/conftest.py` checks every `savefig` in the suite against the *primary*
+      font's charmap, since Matplotlib ≥ 3.6 silently falls back and hides the warning.
       Plan types also include `sobol` (Joe–Kuo directions, Gray order, digital shift — prefer
       powers of 2) and `krigeage`: each point placed where the *prior* kriging variance is
       largest given the points already placed **and all their symmetry images** (fixed

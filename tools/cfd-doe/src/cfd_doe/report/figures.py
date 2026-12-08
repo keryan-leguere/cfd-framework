@@ -139,7 +139,14 @@ def _style() -> Iterator[ModuleType]:
 
 
 def _n(x: int) -> str:
-    return f"{x:,}".replace(",", chr(0x202F))
+    """Séparateur de milliers des figures : espace insécable U+00A0, **pas** l'espace fine.
+
+    L'espace fine insécable (U+202F), celle du rapport terminal, manque à TeX Gyre
+    Termes : un Matplotlib < 3.6, sans repli de police, avertit « Glyph 8239 missing »
+    et dessine un carré (retour utilisateur, E2E partie 03). U+00A0 est dans toutes
+    les polices latines. Contrôlé sur chaque figure des tests (``tests/conftest.py``).
+    """
+    return f"{x:,}".replace(",", "\u00a0")
 
 
 def _fichier(nom: str) -> str:
@@ -153,6 +160,21 @@ def _enregistrer(fig: Any, chemin: Path, formats: Sequence[str]) -> Path:
     fichiers = _cfd_plot().save_figure(fig, chemin, formats=tuple(formats), dpi=DPI)
     plt.close(fig)
     return Path(fichiers[0])
+
+
+def _legende_bas(fig: Any, **options: Any) -> Any:
+    """Légende de figure centrée sous les axes, la mise en page lui faisant place.
+
+    ``loc="outside lower center"`` n'existe que depuis Matplotlib 3.7 : avant, il
+    lève « 'outside lower center' is not a valid value for loc » (retour utilisateur,
+    E2E partie 04). Repli : ancrée par son haut sous la figure ; la mise en page
+    contrainte l'ignore, mais l'enregistrement recadre au plus juste
+    (``savefig.bbox: tight``) et la garde entière.
+    """
+    try:
+        return fig.legend(loc="outside lower center", **options)
+    except ValueError:
+        return fig.legend(loc="upper center", bbox_to_anchor=(0.5, 0.0), **options)
 
 
 def _titre(ax: Any, titre: str, sous_titre: str = "") -> None:
@@ -647,7 +669,7 @@ def figure_domaine(resultat: Resultat, dossier: Path, formats: Sequence[str] = F
             ax = fig.add_subplot(1, n, i + 1, projection="polar" if x == "phia" else None)
             _coupe(ax, c, x, y, fixes, f"({_LETTRES[i]}) {titre}" if n > 1 else titre, precision)
         poignees = [*_legende_zones(fig), *_poignees_marqueurs(fig)]
-        fig.legend(handles=poignees, loc="outside lower center", ncol=4, frameon=False)
+        _legende_bas(fig, handles=poignees, ncol=4, frameon=False)
         etude = c.reduction.etude
         repere = "repère cartésien" if c.reduction.repere == "cartesien" else "repère polaire"
         n_sd = len(c.sous_domaines)
@@ -713,9 +735,9 @@ def _domaine_1d(resultat: Resultat, dossier: Path, formats: Sequence[str]) -> Pa
         _titre(
             ax, c.reduction.etude.nom, f"{int((zone == 1).sum())} nœuds calculés sur {zone.size}"
         )
-        fig.legend(
+        _legende_bas(
+            fig,
             handles=[*_legende_zones(fig), *_poignees_marqueurs(fig)],
-            loc="outside lower center",
             ncol=3,
             frameon=False,
         )
@@ -847,7 +869,7 @@ def figure_plan(
                 0.0, -0.05, resume, transform=coin.transAxes, ha="left", va="top", fontsize=7.5
             )
         else:
-            fig.legend(handles=poignees, loc="outside lower center", ncol=3, frameon=False)
+            _legende_bas(fig, handles=poignees, ncol=3, frameon=False)
             _titre(axes[0][0], "", resume.replace("\n", " ; "))
         cp.set_suptitle(fig, f"{plan.nom} : {plan.titre}", fontsize=10)
         return _enregistrer(fig, dossier / f"plan_{_fichier(plan.nom)}", formats)
@@ -873,9 +895,9 @@ def _plan_1d(
             f"{plan.nom} : {plan.titre}",
             _resume_plan(plan, c, points, mach).replace("\n", " ; "),
         )
-        fig.legend(
+        _legende_bas(
+            fig,
             handles=[*_legende_zones(fig), *_poignees_marqueurs(fig)],
-            loc="outside lower center",
             ncol=3,
             frameon=False,
         )
@@ -1017,9 +1039,7 @@ def figure_comparaison_plans(
                 else:
                     ax.tick_params(labelbottom=True)
         poignees = [*_legende_zones(fig), *_poignees_marqueurs(fig)]
-        fig.legend(
-            handles=poignees, loc="outside lower center", ncol=4, frameon=False, markerscale=1.6
-        )
+        _legende_bas(fig, handles=poignees, ncol=4, frameon=False, markerscale=1.6)
         cp.set_suptitle(
             fig,
             f"Plans projetés sur ({c.symbole(x)}, {c.symbole(y)}){_titre_mach(mach)}",
@@ -1304,7 +1324,7 @@ def figure_coupes(
         if residus:
             poignees.append(Patch(facecolor="0.82", label="écart ±1 % de l'étendue"))
         poignees += _legende_zones(fig)
-        fig.legend(handles=poignees, loc="outside lower center", ncol=3, frameon=False)
+        _legende_bas(fig, handles=poignees, ncol=3, frameon=False)
         ou = ", ".join(
             ("Mach" if k == "mach" else c.symbole(k)) + f" = {formater_nombre(v)}"
             for k, v in fixes.items()

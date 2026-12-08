@@ -343,7 +343,7 @@ _LEGENDE_FAMILLE = {
 
 def _milliers(n: int) -> str:
     """Entier à la française, espace fine insécable entre les milliers."""
-    return f"{n:,}".replace(",", chr(0x202F))
+    return f"{n:,}".replace(",", "\u00a0")  # U+202F manque à TeX Gyre Termes
 
 
 def figure_decomptes() -> None:

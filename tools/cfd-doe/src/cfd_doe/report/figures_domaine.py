@@ -53,6 +53,7 @@ from cfd_doe.report.figures import (
     ZONE_CALCUL,
     ZONE_SYMETRIE,
     _enregistrer,
+    _legende_bas,
     _style,
     _titre,
     _virgule,
@@ -660,7 +661,7 @@ def _legende_zones(fig: Any, c: Comparaison) -> None:
         entrees.append(
             Patch(facecolor="none", edgecolor="none", label=f"pas de polaire : {c.sans_polaire}")
         )
-    fig.legend(handles=entrees, loc="outside lower center", ncol=3, frameon=False, fontsize=7.5)
+    _legende_bas(fig, handles=entrees, ncol=3, frameon=False, fontsize=7.5)
 
 
 # ---------------------------------------------------------------------------

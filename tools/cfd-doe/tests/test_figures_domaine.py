@@ -88,7 +88,8 @@ def test_cli_ecrit_les_figures(
     fichiers = {p.name for p in dossier.iterdir()}
     assert fichiers == {f"{n}.svg" for n in attendus}
     assert all(p.stat().st_size > 10_000 for p in dossier.iterdir())
-    assert "domaine_reperes" in capsys.readouterr().out
+    # Rich coupe le chemin écrit à 80 colonnes, à un endroit qui dépend du dossier temporaire.
+    assert "domaine_reperes" in capsys.readouterr().out.replace("\n", "")
 
 
 def test_sans_angle_libre_les_figures_refusent(tmp_path: Path) -> None:
