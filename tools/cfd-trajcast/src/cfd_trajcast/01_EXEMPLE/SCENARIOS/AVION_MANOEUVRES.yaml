@@ -3,6 +3,9 @@
 # Vue principale de poursuite ; dessous, la vue d'ensemble NED, une caméra au sol
 # en bout de piste et la vue du cockpit. Télémétrie « avion ».
 # Aperçu : cfd-trajcast rendre AVION_MANOEUVRES.yaml --apercu
+# Guides : 00_DOC/GUIDE/03_RENDRE.md (options de rendu), 00_DOC/05_PROPULSION_ET_SCENARIOS.md
+# (jets, phases), 00_DOC/02_CONFIGURATION.md (toutes les clés). CONFIG.yaml, à la racine de
+# l'exemple, montre en commentaire les variantes de chaque section.
 etude:
   titre: "Démonstration en vol"
   sous_titre: "Décollage, montée et manœuvres — scénario synthétique"
@@ -72,6 +75,7 @@ telemetrie:
     - { colonne: inclinaison, libelle: "Inclinaison", unite: "°", decimales: 0, plage: [-180, 180] }
     - { grandeur: pente }
     - { grandeur: cap, plage: [0, 360] }
+    # - { grandeur: roulis }        # angles d'Euler : roulis, tangage, lacet
 
 style:
   preset: conference

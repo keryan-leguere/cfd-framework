@@ -1,6 +1,13 @@
 # Vue d'ensemble : le vol entier dans un repère NED gradué (vue principale, à gauche),
 # trois zooms — embarquée, poursuite, sol — au milieu, et la télémétrie à droite.
 # Aperçu : cfd-trajcast rendre CONFIG_ENSEMBLE.yaml --apercu
+#
+# C'est aussi la base de la commande `ensemble` (la vue d'ensemble seule) :
+#   cfd-trajcast ensemble CONFIG_ENSEMBLE.yaml                        figure paper PDF, SVG, PNG
+#   cfd-trajcast ensemble CONFIG_ENSEMBLE.yaml --schema               schéma SVG sans dépendance
+#   cfd-trajcast ensemble CONFIG_ENSEMBLE.yaml --video --sans-rendu   figure animée (sans GPU)
+#   cfd-trajcast ensemble CONFIG_ENSEMBLE.yaml --video                vidéo rendue en 3D
+# Guide : 00_DOC/GUIDE/05_ENSEMBLE.md.
 etude:
   titre: "Vol de référence — AIM-9"
   sous_titre: "Trajectoire analytique, rendu cfd-trajcast"
@@ -40,9 +47,12 @@ vues:
   ensemble:
     mode: ensemble                 # repère NED gradué, caméra fixe qui cadre tout le vol
     azimut: auto                   # ° depuis le Nord ; auto = de flanc, un peu en arrière
-    elevation: 20
+    elevation: 20                  # ° au-dessus de l'horizontale
     cadrage: 0.85                  # part du cadre occupée par la boîte graduée (marge pour les titres d'axes)
-    echelle_fusee: auto            # auto : fusée ≈ 10 % de l'étendue du vol (facteur affiché à l'écran)
+    echelle_fusee: auto            # auto : fusée ≈ part_fusee de l'étendue du vol (facteur affiché à l'écran)
+    # echelle_fusee: 100           # … ou un agrandissement imposé (1 : taille réelle, invisible à cette échelle)
+    # part_fusee: 0.1              # avec auto : taille de la maquette en part de l'étendue du vol
+    # champ: 30                    # ° : angle de vue vertical
     repere: ned                    # ou ned_local : même NED, Bas = 0 au point de départ
     # Format de `cfd-trajcast ensemble --video` (vue seule) : auto = la hauteur de
     # video.resolution et la largeur que demande le vol (ici une colonne haute, télémétrie
@@ -88,6 +98,8 @@ telemetrie:
     - { colonne: q0, libelle: "Pression dynamique q₀", unite: kPa, facteur: 0.001, decimales: 1 }
     - { grandeur: incidence_totale, libelle: "Incidence totale αₜ" }
     - { colonne: roulis, libelle: "Roulis φ", unite: "°", decimales: 0 }
+    # - { grandeur: vitesse, unite: km/h }
+    # - { grandeur: acceleration, unite: g }
 
 montage:
   # Logo de `cfd-trajcast rendre`, dans le bandeau au-dessus de la télémétrie ; la vue
@@ -97,6 +109,7 @@ montage:
   position_titre: haut             # haut (défaut) | centre | bas : au centre, il cacherait la fusée
   generique_fin: 3.0
   bandeaux_evenements: true
+  # Dans `cfd-trajcast ensemble --video`, la pile de bandeaux quitte le côté de la télémétrie.
   coin_bandeaux: haut_gauche       # sur la vue d'ensemble, sous son étiquette
   duree_bandeau: 3.0
   etiquettes_vues: true

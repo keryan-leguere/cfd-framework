@@ -4,6 +4,9 @@
 # Vue d'ensemble NED en principale ; poursuite et cockpit à droite ; l'orbite
 # remplace le cockpit au début de la spirale.
 # Aperçu : cfd-trajcast rendre AVION_PANNE.yaml --apercu
+# Guides : 00_DOC/GUIDE/03_RENDRE.md (options de rendu), 00_DOC/05_PROPULSION_ET_SCENARIOS.md
+# (jets, phases), 00_DOC/02_CONFIGURATION.md (toutes les clés). CONFIG.yaml, à la racine de
+# l'exemple, montre en commentaire les variantes de chaque section.
 etude:
   titre: "Panne moteur et départ en spirale"
   sous_titre: "Scénario fictif — cfd-trajcast"

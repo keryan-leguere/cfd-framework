@@ -2,6 +2,9 @@
 # avec enchaînement de dispositions, titre, bandeaux d'événements et logo.
 # Vérifier : cfd-trajcast check CONFIG_MULTIVUES.yaml
 # Aperçu   : cfd-trajcast rendre CONFIG_MULTIVUES.yaml --apercu
+# Régler   : cfd-trajcast image CONFIG_MULTIVUES.yaml --t 40     (une image de la grille finale)
+# Guide : 00_DOC/GUIDE/03_RENDRE.md ; caméras et dispositions : 00_DOC/03_CAMERA_ET_VIDEO.md.
+# Les sections trajectoire et maquette sont celles de CONFIG.yaml, commentées là-bas.
 etude:
   titre: "Vol de référence — AIM-9"
   sous_titre: "Trajectoire analytique, rendu cfd-trajcast"
@@ -47,21 +50,33 @@ vues:
     position: [1440, 90, 2]        # ENU (m) : 1,2 km à droite du plan de tir, à 2 m du sol
     champ: auto                    # zoom : la fusée occupe `cadrage` de la hauteur
     cadrage: 0.25
+    # champ: 20                    # … ou un champ fixe (°) : plus de zoom, la fusée s'éloigne
+    # champ_min: 0.1               # bornes du zoom automatique (°)
+    # champ_max: 60
   embarquee:
     mode: embarquee
     position_corps: [-0.9, 0.0, -0.16]   # FRD (m) : en arrière du CG, au-dessus du corps
     visee: [1.0, 0.0, 0.06]              # vers le nez, légèrement plongeante
     champ: 70
 
-disposition:                       # disposition par défaut
-  type: incrustation
+disposition:                       # disposition par défaut (« defaut » dans la séquence)
+  type: incrustation               # unique | incrustation | grille | libre
   principale: poursuite
-  incrustations:
-    - { vue: embarquee, coin: haut_droite, largeur: 0.24 }
+  incrustations:                   # coins : haut_gauche | haut_droite | bas_gauche | bas_droite
+    - { vue: embarquee, coin: haut_droite, largeur: 0.24 }   # largeur en fraction de l'image
     - { vue: sol,       coin: bas_droite,  largeur: 0.24 }
-  telemetrie: droite
+  telemetrie: droite               # droite | gauche | bas | aucune
+# Autres dispositions :
+# disposition: { type: unique, principale: poursuite, telemetrie: bas }
+# disposition: { type: grille, cases: [[poursuite, sol], [embarquee, telemetrie]] }
+# disposition:                     # libre : rectangles [x, y, largeur, hauteur] en fractions, y vers le bas
+#   type: libre
+#   cases:
+#     - { vue: poursuite,  rect: [0.0,  0.0, 0.74, 1.0] }
+#     - { vue: telemetrie, rect: [0.74, 0.0, 0.26, 1.0] }
 
-sequence:                          # `de` en secondes de vol
+sequence:                          # `de` en secondes de vol ou nom d'événement ; transition : coupe | fondu
+  # - { de: "Apogée", disposition: { type: unique, principale: embarquee }, transition: coupe }
   - { de: 0.0,  disposition: { type: unique, principale: sol, telemetrie: droite } }
   - { de: 2.5,  disposition: defaut, transition: fondu }
   - { de: 36.0, disposition: { type: grille, cases: [[poursuite, sol], [embarquee, telemetrie]] },
@@ -70,12 +85,22 @@ sequence:                          # `de` en secondes de vol
 telemetrie:
   grandeurs: [altitude, vitesse, mach, acceleration]
   unites: { altitude: m, vitesse: m/s, acceleration: g }
+  # Grandeurs calculées : altitude, vitesse, mach, acceleration (cinématique : 1 g en chute
+  # libre), incidence_totale, facteur_de_charge, cap, pente, roulis, tangage, lacet.
+  # Une ligne peut aussi être une colonne du CSV, ou un dict détaillé :
+  # grandeurs:
+  #   - { grandeur: altitude, unite: km }
+  #   - { colonne: q0, libelle: "Pression dynamique", unite: kPa, facteur: 0.001, decimales: 1 }
+  #   - { grandeur: incidence_totale, couleur: "#e06c75", plage: [0, 10] }
+  # colonnes: { mach: Mach }       # lire une grandeur calculée dans une colonne plutôt que la calculer
 
 montage:
-  logo: { fichier: logo.png, coin: bas_gauche, hauteur: 0.05 }
-  titre_debut: 3.0
-  generique_fin: 3.0
-  bandeaux_evenements: true
+  logo: { fichier: logo.png, coin: bas_gauche, hauteur: 0.05 }   # hauteur en fraction de l'image
+  titre_debut: 3.0                 # s de vidéo (0 : pas de titre au début)
+  # position_titre: haut           # haut (défaut) | centre | bas
+  generique_fin: 3.0               # s de vidéo (0 : pas de générique)
+  bandeaux_evenements: true        # un bandeau par événement
+  # coin_bandeaux: bas_gauche      # coin de la pile de bandeaux (défaut bas_gauche)
   duree_bandeau: 3.0
-  fondu: 0.6
-  etiquettes_vues: true
+  fondu: 0.6                       # durée des fondus de séquence (s de vidéo)
+  etiquettes_vues: true            # nom de chaque vue dans son coin

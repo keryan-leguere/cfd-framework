@@ -55,6 +55,7 @@ from cfd_trajcast.engine.parallele import (
     TRONCON_MIN,
     decouper,
     memoire_disponible,
+    principal_masque,
     processus_auto,
     resoudre_processus,
 )
@@ -378,9 +379,10 @@ class Film:
         # « spawn » : un contexte OpenGL/EGL ne survit pas à un fork.
         contexte = multiprocessing.get_context("spawn")
         try:
-            with ProcessPoolExecutor(max_workers=nproc, mp_context=contexte,
-                                     initializer=_initialiser_travailleur,
-                                     initargs=(self, plan)) as pool:
+            with principal_masque(self, plan), \
+                    ProcessPoolExecutor(max_workers=nproc, mp_context=contexte,
+                                        initializer=_initialiser_travailleur,
+                                        initargs=(self, plan)) as pool:
                 futurs = [pool.submit(_rendre_troncon, a, b, str(f), video.crf, video.preset, threads)
                           for (a, b), f in zip(troncons, fichiers)]
                 faites = 0

@@ -128,6 +128,15 @@ mémoire disponible (un processus 4K ≈ 1,8 Go) ; un `N` explicite ne l'est pas
 animations sans rendu 3D (`ensemble --sans-rendu`, `vent --video`) suivent la même
 convention et le même découpage (`parallele.par_troncons`).
 
+**Scripts sans garde `__main__`.** Un processus `spawn` réimporte le module principal de
+l'appelant ; un script qui appelle `Film.rendre` sans `if __name__ == "__main__":` se
+relancerait dans chaque processus et multiprocessing le refuserait. Pendant le rendu,
+`parallele.principal_masque` cache donc ce module aux processus (ce qu'on leur envoie
+vient de cfd_trajcast et n'en a pas besoin) : un script de trois lignes marche tel quel
+(`tests/test_parallele.py::test_script_sans_garde_main`). Exception : si on envoie aux
+processus un objet défini dans le script lui-même, le module reste visible, et la garde
+redevient nécessaire.
+
 ### Débit mesuré (`02_CONTROLE/J5/MANIFESTE.txt`)
 
 Machine : portable AMD Ryzen 7 4700U, 8 cœurs à 2 GHz, GPU intégré Renoir (EGL).

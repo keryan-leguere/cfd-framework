@@ -174,8 +174,13 @@ seconde, c'est plus d'images à calculer.
 
 ## Documentation
 
+Pour **utiliser** une commande, commencer par `00_DOC/GUIDE/00_INDEX.md`. Les YAML de
+`01_EXEMPLE/` sont commentés : `CONFIG.yaml` montre en commentaire les variantes de
+chaque section.
+
 | Fichier | Sujet |
 |---|---|
+| `00_DOC/GUIDE/` | **guide utilisateur** : une page par commande, toutes ses options, exemples, pièges (vérifié par un test) |
 | `00_DOC/01_REPERES.md` | conventions, déclarations, contrôles — **à lire en premier** |
 | `00_DOC/02_CONFIGURATION.md` | **référence** de toutes les clés du YAML (vérifiée par un test) |
 | `00_DOC/03_CAMERA_ET_VIDEO.md` | `rendre`, `image` ; sections `video`, `vues`, `disposition`, `sequence`, `telemetrie`, `montage` |

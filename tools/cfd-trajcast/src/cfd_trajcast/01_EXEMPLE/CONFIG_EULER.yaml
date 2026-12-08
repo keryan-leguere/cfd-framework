@@ -1,5 +1,10 @@
 # Le même vol, lu autrement : CAO en STEP (extra [step]), trajectoire en NED avec
 # angles d'Euler. `check` doit donner les mêmes constats que CONFIG.yaml.
+#   cfd-trajcast check CONFIG_EULER.yaml
+#   cfd-trajcast check CONFIG_EULER.yaml --coherence     + nez dans la vitesse pendant la montée
+#   cfd-trajcast exporter CONFIG_EULER.yaml              → ENU + quaternion, conventions internes
+# Pas de section video ni vues : les défauts s'appliquent (1080p, 30 ips, une caméra de
+# poursuite). Conventions : 00_DOC/01_REPERES.md ; guide : 00_DOC/GUIDE/02_CHECK.md.
 etude:
   titre: "Vol de référence — AIM-9 (STEP, Euler NED)"
 
@@ -11,11 +16,13 @@ trajectoire:
   attitude:
     type: euler
     sequence: ZYX                  # intrinsèque : lacet, puis tangage, puis roulis
+    # sequence: xyz                # minuscules = extrinsèque (axes fixes) ; 12 séquences possibles
     colonnes: [lacet, tangage, roulis]
     corps: FRD
 
 maquette:
   fichier: MAQUETTE/Aim9.stp       # le STEP déclare des mm : pas besoin de `unite`
+  # unite: mm                      # … donnée quand même, elle est contrôlée contre le STEP
   axe_nez: "-X"
   axe_haut: "+Z"
   origine: [19.05, 0, 0]

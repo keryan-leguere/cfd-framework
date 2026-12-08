@@ -4,6 +4,8 @@
 # les événements — sortie de rampe, fin de propulsion, apogée, parachutes, impact.
 # RocketPy exige Python ≥ 3.10 : pip install 'cfd-trajcast[rocketpy]'.
 # Aperçu : cfd-trajcast rendre CONFIG_ROCKETPY.yaml --apercu
+# Figer le vol en CSV (plus besoin de RocketPy ensuite) : cfd-trajcast exporter CONFIG_ROCKETPY.yaml
+# Refaire la simulation malgré le cache : --sans-cache. Guide : 00_DOC/06_ROCKETPY_ET_PERFORMANCE.md.
 etude:
   titre: "Vol simulé par RocketPy"
   sous_titre: "Fusée-sonde de l'exemple — cfd-trajcast"
@@ -14,6 +16,9 @@ trajectoire:
   fonction: simuler                # appelée sans argument, rend un rocketpy.Flight
   cache: true                      # vol gardé sur disque : un second rendu ne le recalcule pas
   # grandeurs: [mach_number, dynamic_pressure, ...]   # échantillonnées dans le Flight (défaut : une sélection)
+  # evenements:                    # ajoutés à ceux du vol (sortie de rampe, fin de propulsion, apogée…)
+  #   - { t: 20.0, nom: "Ouverture de la trappe" }
+  # repere, attitude, unites, colonnes : refusés, RocketPy fixe ses conventions
 
 maquette:
   fichier: ../MAQUETTE/Aim9.stl

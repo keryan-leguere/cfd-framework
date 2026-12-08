@@ -3,6 +3,9 @@
 # 3.13) ; environ 4 s par image en 1080p sur un GPU intégré — d'où la vidéo limitée aux
 # 8 premières secondes de vol (allumage, étage 1, séparation, étage 2).
 #   cfd-trajcast rendre FUSEE_NUIT_BLENDER.yaml
+# Guides : 00_DOC/GUIDE/03_RENDRE.md (options de rendu), 00_DOC/05_PROPULSION_ET_SCENARIOS.md
+# (jets, phases), 00_DOC/02_CONFIGURATION.md (toutes les clés). CONFIG.yaml, à la racine de
+# l'exemple, montre en commentaire les variantes de chaque section.
 etude:
   titre: "Fusée à deux étages — rendu Blender"
   sous_titre: "Scénario synthétique — cfd-trajcast"
@@ -75,4 +78,4 @@ montage:
 moteur:
   type: blender                      # pyvista (défaut) | blender
   rendu: eevee                       # eevee (GPU) | cycles (lancer de rayons, CPU)
-  echantillons: 16
+  echantillons: 16                   # par pixel ; plus = moins de bruit, plus lent (surtout en cycles)

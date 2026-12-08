@@ -7,6 +7,9 @@ passe jamais en silence). Les chemins sont relatifs au fichier YAML.
 `tests/test_doc_configuration.py` vérifie que chaque clé acceptée par le lecteur
 figure dans cette page : elle ne peut pas prendre de retard sur le code.
 
+Pour utiliser les commandes et leurs options : `GUIDE/00_INDEX.md` (une page par
+commande). Un fichier commenté avec toutes les variantes : `01_EXEMPLE/CONFIG.yaml`.
+
 Les guides détaillés sont ailleurs ; cette page est l'index :
 
 | Section | Guide |

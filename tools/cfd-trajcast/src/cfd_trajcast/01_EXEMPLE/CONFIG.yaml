@@ -1,46 +1,120 @@
-# Exemple : AIM-9 (STL) sur le vol de référence, quaternions en ENU.
-# Vérifier : cfd-trajcast check CONFIG.yaml
+# Exemple de base : AIM-9 (STL) sur le vol de référence, quaternions en ENU, une caméra.
+# C'est aussi le fichier de référence commenté : chaque section montre, en commentaire,
+# les variantes possibles. Décommenter une ligne la remplace ou la complète.
+#
+#   cfd-trajcast check CONFIG.yaml              vérifier (conventions, constats), sans rendu
+#   cfd-trajcast image CONFIG.yaml --t 10       une image, pour régler la caméra
+#   cfd-trajcast rendre CONFIG.yaml --apercu    vidéo d'aperçu (540p, 15 ips)
+#   cfd-trajcast rendre CONFIG.yaml             vidéo finale (tous les cœurs ; -j, --ips)
+#   cfd-trajcast ensemble CONFIG.yaml           figure du vol entier (PDF, SVG, PNG)
+#
+# Guide par commande : 00_DOC/GUIDE/ ; toutes les clés : 00_DOC/02_CONFIGURATION.md.
+# Seules `trajectoire` et `maquette` sont obligatoires. Une clé inconnue est refusée.
+# Chemins relatifs à ce fichier.
+
 etude:
-  titre: "Vol de référence — AIM-9"
+  titre: "Vol de référence — AIM-9"            # affiché au début et au générique
   sous_titre: "Trajectoire analytique, cfd-trajcast"
 
 trajectoire:
-  source: csv
-  fichier: vol_reference.csv
-  repere: ENU                      # x Est, y Nord, z Haut ; origine à la rampe
+  source: csv                      # csv (défaut) | rocketpy (voir ROCKETPY/CONFIG_ROCKETPY.yaml)
+  fichier: vol_reference.csv       # séparateur détecté, lignes « # » ignorées
+  repere: ENU                      # ENU : x Est, y Nord, z Haut | NED : x Nord, y Est, z Bas ; origine à la rampe
   unites: { temps: s, longueur: m }
-  colonnes: { t: t, x: x, y: y, z: z }
-  attitude:
-    type: quaternion
-    colonnes: [qw, qx, qy, qz]
-    ordre: wxyz                    # scalaire en tête
-    sens: corps_vers_reference     # v_ENU = q ⊗ v_corps ⊗ q*
-    corps: FRD                     # x nez, y droite, z bas
-  evenements:
+  # unites: { temps: ms, longueur: km, angle: rad }   # temps s|ms|min, longueur m|km|mm|ft, angle deg|rad
+  colonnes: { t: t, x: x, y: y, z: z }                # noms des colonnes du CSV
+  # colonnes: { t: time, x: n, y: e, z: d }           # … en NED, par exemple
+  attitude:                        # obligatoire : jamais déduite de la vitesse
+    type: quaternion               # quaternion | euler
+    colonnes: [qw, qx, qy, qz]     # défaut : un jeu reconnu (q0…q3, qw…qz, e0…e3)
+    ordre: wxyz                    # wxyz : scalaire en tête | xyzw : scalaire en dernier
+    sens: corps_vers_reference     # v_ENU = q ⊗ v_corps ⊗ q* | reference_vers_corps
+    corps: FRD                     # x nez, y droite, z bas | FLU : x nez, y gauche, z haut
+  # attitude:                      # variante en angles d'Euler (voir CONFIG_EULER.yaml)
+  #   type: euler
+  #   sequence: ZYX                # 12 séquences ; MAJUSCULES = intrinsèque, minuscules = extrinsèque
+  #   colonnes: [lacet, tangage, roulis]
+  #   corps: FRD
+  evenements:                      # bandeaux de la vidéo, repères des figures, noms utilisables partout
     - { t: 3.744,  nom: "Mach 1" }
     - { t: 4.0,    nom: "Fin de propulsion" }
     - { t: 40.565, nom: "Apogée" }
+  # evenements: evenements.csv     # … ou un CSV à deux colonnes t,nom
 
 maquette:
-  fichier: MAQUETTE/Aim9.stl
-  unite: mm                        # un STL n'a pas d'unité : la déclarer
-  axe_nez: "-X"                    # le dôme est en x = 0, le culot en x = 38,1
-  axe_haut: "+Z"
-  origine: [19.05, 0, 0]           # point suivi par la trajectoire (unité du fichier)
-  longueur_imposee: 2.87           # le modèle fait 38,1 mm ; l'AIM-9 réel 2,87 m
+  fichier: MAQUETTE/Aim9.stl       # STEP (extra [step]), STL, OBJ, PLY, GLB/glTF
+  # fichier: MAQUETTE/Aim9.stp     # STEP : l'unité est lue dans le fichier
+  unite: mm                        # m | cm | mm | in | ft ; obligatoire pour un maillage
+  axe_nez: "-X"                    # axe CAO vers le nez : le dôme est en x = 0, le culot en x = 38,1
+  axe_haut: "+Z"                   # axe CAO « vers le haut » de l'engin : fixe son roulis
+  origine: [19.05, 0, 0]           # point suivi par la trajectoire, unité du fichier
+  # origine: base                  # défaut : centre du culot | centre_volume
+  longueur_imposee: 2.87           # m : le modèle fait 38,1 mm, l'AIM-9 réel 2,87 m
+  # longueur_attendue: 2.87        # CAO à l'échelle réelle : contrôler l'unité (±5 %) au lieu de mettre à l'échelle
+                                   # (ici refusé : le modèle fait 38,1 mm ; exclut longueur_imposee)
 
 video:
-  resolution: 1080p                # 540p | 720p | 1080p | 1440p | 4K | [largeur, hauteur]
-  ips: 30
-  vitesse: 1.0                     # s de vol par s de vidéo ; ou duree: 12 (s de vidéo)
-  codec: { crf: 18, preset: medium }
+  resolution: 1080p                # 540p | 720p | 1080p | 1440p | 4K | [largeur, hauteur] (pairs)
+  ips: 30                          # images par seconde ; --ips N en ligne de commande prime
+  vitesse: 1.0                     # s de vol par s de vidéo (2.0 : deux fois plus vite)
+  # duree: 20                      # … ou durée imposée (s de vidéo) ; exclut vitesse et ralentis
+  # de: 2.0                        # début montré : s de vol ou nom d'événement
+  # a: "Apogée"                    # fin montrée : s de vol ou nom d'événement
+  # ralentis:                      # passages ralentis (s de vol)
+  #   - { de: 3.4, a: 4.6, vitesse: 0.25 }
+  # transition_ralenti: 0.5        # rampe de vitesse autour d'un ralenti (s de vol)
+  codec: { crf: 18, preset: medium }   # crf 0–51 (plus haut : plus petit) ; preset ultrafast … veryslow
+  # codec: { crf: 23, preset: veryfast }   # fichier plus petit, rendu plus rapide
 
-vues:
+vues:                              # une ou plusieurs caméras ; nom libre, `mode` obligatoire
   poursuite:
-    mode: poursuite
-    distance: auto                 # la fusée occupe `cadrage` de la hauteur d'image
+    mode: poursuite                # suit la route (pas l'attitude : le roulis ne fait pas tourner l'image)
+    distance: auto                 # m, ou auto : la fusée occupe `cadrage` de la hauteur d'image
     cadrage: 0.35
-    azimut: 60                     # ° : 0 = derrière, 90 = à droite de la route
+    azimut: 60                     # ° : 0 = derrière, 90 = à droite de la route, 180 = devant
     elevation: 10                  # ° au-dessus de l'horizontale
-    lissage: 0.8                   # s : constante de temps de la caméra
+    lissage: 0.8                   # s : constante de temps de la caméra (0 : collée à la route)
     champ: 30                      # ° : angle de vue vertical
+  # sol:                           # caméra fixe au sol qui suit la fusée du regard
+  #   mode: sol
+  #   position: [1440, 90, 2]      # ENU (m) : obligatoire
+  #   champ: auto                  # zoom auto : la fusée occupe `cadrage` de la hauteur
+  #   cadrage: 0.25
+  # embarquee:                     # caméra fixée à l'engin
+  #   mode: embarquee
+  #   position_corps: [-0.9, 0.0, -0.16]   # FRD (m), depuis le point suivi par la trajectoire
+  #   visee: [1.0, 0.0, 0.06]
+  #   champ: 70
+  # orbite:                        # tourne autour de la fusée
+  #   mode: orbite
+  #   elevation: 15
+  #   vitesse_angulaire: 20        # ° par seconde de vidéo
+  # ensemble:                      # le vol entier dans une boîte NED graduée (CONFIG_ENSEMBLE.yaml)
+  #   mode: ensemble
+  #   elevation: 20
+  # cinema:                        # mouvement écrit à la main (CONFIG_VIRAGE.yaml)
+  #   mode: images_cles
+  #   cles:
+  #     - { t: 0.0,  azimut: 160, elevation: 3 }
+  #     - { t: 10.0, azimut: 60,  elevation: 15 }
+
+# Avec plusieurs vues, la disposition les place (CONFIG_MULTIVUES.yaml) :
+# disposition:
+#   type: unique                   # unique | incrustation | grille | libre
+#   principale: poursuite
+#   telemetrie: droite             # droite | gauche | bas | aucune
+
+# telemetrie:                      # panneau animé : 1 à 8 lignes
+#   grandeurs: [altitude, vitesse, mach, acceleration]
+#   unites: { altitude: km, vitesse: m/s, acceleration: g }
+
+# montage:                         # titre, bandeaux d'événements, logo
+#   titre_debut: 3.0
+#   logo: { fichier: logo.png, coin: bas_gauche, hauteur: 0.05 }
+
+# propulsion:                      # flamme et fumée (05_PROPULSION_ET_SCENARIOS.md)
+#   phases:
+#     - { de: 0, a: "Fin de propulsion", jet: fusee_poudre }
+
+# style:
+#   preset: sobre                  # sobre (défaut) | conference | nuit

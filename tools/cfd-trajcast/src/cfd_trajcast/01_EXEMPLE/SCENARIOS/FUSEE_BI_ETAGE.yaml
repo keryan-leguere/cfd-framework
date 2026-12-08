@@ -2,6 +2,9 @@
 # d'ergols liquides bleutée à disques de Mach (étage 2). Caméra à images clés,
 # ralenti sur la séparation, vue d'ensemble et caméra au sol en médaillons.
 # Aperçu : cfd-trajcast rendre FUSEE_BI_ETAGE.yaml --apercu
+# Guides : 00_DOC/GUIDE/03_RENDRE.md (options de rendu), 00_DOC/05_PROPULSION_ET_SCENARIOS.md
+# (jets, phases), 00_DOC/02_CONFIGURATION.md (toutes les clés). CONFIG.yaml, à la racine de
+# l'exemple, montre en commentaire les variantes de chaque section.
 etude:
   titre: "Fusée à deux étages"
   sous_titre: "Scénario synthétique — cfd-trajcast"

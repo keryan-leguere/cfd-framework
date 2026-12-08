@@ -1,24 +1,33 @@
 # Lot de 24 tirs dispersés (conditions de vol seulement : ni position ni attitude).
 # Lecture et analyse : cfd-trajcast lot LOT.yaml ; cfd-trajcast analyser LOT.yaml
+# Démarrer sur ses fichiers : cfd-trajcast lot --proposer 'MES_TIRS/*.csv'
+# Guide : 00_DOC/GUIDE/09_LOT_ET_ANALYSER.md ; toutes les clés : 00_DOC/11_LOTS_DE_TRAJECTOIRES.md.
 lot:
-  fichiers: LOT/tir_*.csv
+  fichiers: LOT/tir_*.csv          # motif glob, ou liste de motifs ; un tir par fichier ici
+  # tirs_concatenes: true          # plusieurs tirs bout à bout par fichier (un tir commence où le temps recule)
+  # colonne_tir: run_id            # … ou une colonne qui distingue les tirs (exclusif)
   colonnes:
-    t: time
+    t: time                        # obligatoires : t, mach, altitude, alpha, beta
     mach: Mach
     altitude: Altitude
     alpha: alpha
     beta: beta
-    phia: phi
+    phia: phi                      # facultatifs : phia (contrôlé contre φa(α, β)), DL, DM, DN
     DL: dl
     DM: dm
     DN: dn
-  unites: {t: s, altitude: m, angle: deg}
-  autres:
+  unites: {t: s, altitude: m, angle: deg}   # t s|ms|min, altitude m|km|mm|ft, angle deg|rad
+  autres:                          # axe : compte dans le domaine de cfd-doe | info : figures et tableaux
     NPR: axe                       # NPR = p(0)/p(h) : 1 au sol (outils/enrichir_lot.py)
     PARA1: info
     PARA2: info
     PARA3: info
-  evenements:
-    seuils:
+  evenements:                      # une seule des trois formes
+    seuils:                        # maximum / minimum d'une colonne, ou premier passage d'une condition
       - {nom: Fin de propulsion, maximum: mach}
-  phases: [propulsé, balistique]
+      # - {nom: Séparation, condition: "NPR < 1.05"}
+    # fichier: evenements.csv      # CSV tir, t, nom (ou t, nom : tous les tirs)
+    # colonne: phase               # une colonne de libellés de phase
+  phases: [propulsé, balistique]   # n événements → n + 1 phases
+  # jusqu_a: Fin de propulsion     # couper chaque tir à cet événement
+  # tolerance_phia: 0.5            # ° d'écart toléré entre phia lu et φa(α, β)

@@ -31,6 +31,7 @@ import argparse
 import os
 import shutil
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from rich.console import Console
@@ -411,6 +412,8 @@ def _ensemble(args: argparse.Namespace, out: Console, err: Console) -> int:
         return EXIT_OK
     suffixe = "_ensemble_apercu.mp4" if args.apercu else "_ensemble.mp4"
     mp4 = args.mp4 or args.config.with_name(args.config.stem + suffixe)
+    if args.theme is not None:  # --theme vaut aussi pour la vidéo rendue, pas seulement le schéma
+        vue.style = replace(vue.style, ensemble_theme=args.theme)
     try:
         with barre_progression(out, "rendu") as rappel:
             resultat = vue.rendre(mp4, apercu=args.apercu, progression=rappel, processus=args.processus,

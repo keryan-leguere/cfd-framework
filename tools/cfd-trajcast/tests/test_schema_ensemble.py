@@ -330,3 +330,18 @@ def test_cli_ensemble_svg(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     assert not (tmp_path / "ex" / "CONFIG_ENSEMBLE_ensemble.mp4").exists()  # pas de vidéo sans --video
     assert main(["ensemble", str(cfg), "--poses", "Parachute"]) == EXIT_ERREUR_ENTREE
     assert main(["ensemble", str(cfg), "--vue", "sol"]) == EXIT_ERREUR_ENTREE
+
+
+def test_theme_de_la_ligne_de_commande_vaut_pour_la_video(tmp_path: Path, exemple: Path,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """``ensemble --video --theme sombre`` : la vidéo rendue prend le thème, pas seulement le schéma."""
+    vus: list[str] = []
+
+    def rendre(self: VueEnsemble, chemin: Path, **_: object) -> None:
+        vus.append(self.style.ensemble_theme)
+        raise ValueError("arrêt du test")  # ni rendu ni rapport : le thème suffit
+
+    monkeypatch.setattr(VueEnsemble, "rendre", rendre)
+    code = main(["ensemble", str(exemple / "CONFIG_ENSEMBLE.yaml"), "--schema", "--svg", str(tmp_path / "s.svg"),
+                 "--video", "--theme", "sombre", "--mp4", str(tmp_path / "v.mp4")])
+    assert vus == ["sombre"] and code == EXIT_ERREUR_ENTREE

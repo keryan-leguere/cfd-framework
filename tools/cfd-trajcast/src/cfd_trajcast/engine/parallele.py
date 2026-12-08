@@ -18,15 +18,19 @@ from __future__ import annotations
 
 import math
 import os
+import pickle
 import shutil
+import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 __all__ = ["MEMOIRE_FIXE", "MEMOIRE_PAR_PIXEL", "PROCESSUS_DEFAUT", "PROCESSUS_MAX", "TRONCON_MIN",
-           "decouper", "memoire_disponible", "par_troncons", "processus_auto", "resoudre_processus"]
+           "decouper", "memoire_disponible", "par_troncons", "principal_masque", "processus_auto",
+           "resoudre_processus"]
 
 #: Valeur par défaut de ``processus`` : tous les cœurs.
 PROCESSUS_DEFAUT = -1
@@ -106,6 +110,40 @@ def decouper(n: int, processus: int) -> list[tuple[int, int]]:
     return [(a, min(a + taille, n)) for a in range(0, n, taille)]
 
 
+@contextmanager
+def principal_masque(*envois: Any) -> Iterator[None]:
+    """Le script de l'utilisateur n'est pas réexécuté par les processus « spawn ».
+
+    Un processus « spawn » réimporte le module principal de l'appelant (``__main__``) pour
+    y retrouver ce qu'on lui envoie. Un script sans ``if __name__ == "__main__":`` qui
+    appelle ``Film.rendre`` relance alors le rendu dans chaque processus : multiprocessing
+    refuse, et l'appelant attend sans fin. Or ce qu'on envoie (fonctions et objets de
+    cfd_trajcast) n'a pas besoin de ``__main__`` : on le masque tant que le pool vit
+    (``__spec__`` et ``__file__``, ce que lit ``multiprocessing.spawn``), puis on le rend.
+
+    Si un des ``envois`` fait référence à ``__main__`` (un rappel défini dans le script),
+    rien n'est masqué : les processus en ont besoin, et le script doit alors avoir sa garde.
+    """
+    principal = sys.modules.get("__main__")
+    if principal is None or any(b"__main__" in pickle.dumps(e) for e in envois):
+        yield
+        return
+    absent = object()
+    spec, fichier = principal.__dict__.get("__spec__", absent), principal.__dict__.get("__file__", absent)
+    principal.__spec__ = None
+    if fichier is not absent:
+        del principal.__file__
+    try:
+        yield
+    finally:
+        if spec is absent:
+            principal.__dict__.pop("__spec__", None)
+        else:
+            principal.__spec__ = spec
+        if fichier is not absent:
+            principal.__file__ = fichier
+
+
 def par_troncons(fabriquer: Callable[..., Any], chemin: str | Path, instants: Sequence[float], *,
                  processus: int | None, taille: tuple[int, int],
                  progression: Callable[[int, int], None] | None = None,
@@ -137,7 +175,8 @@ def par_troncons(fabriquer: Callable[..., Any], chemin: str | Path, instants: Se
     # « spawn » : rien de l'état du processus appelant (Qt de l'interface, contexte OpenGL).
     contexte = multiprocessing.get_context("spawn")
     try:
-        with ProcessPoolExecutor(max_workers=nproc, mp_context=contexte) as pool:
+        with principal_masque(fabriquer, arguments), \
+                ProcessPoolExecutor(max_workers=nproc, mp_context=contexte) as pool:
             futurs = {
                 pool.submit(fabriquer, str(f), instants[a:b], processus=1, tenir_fin=i == len(troncons) - 1,
                             **arguments): b - a

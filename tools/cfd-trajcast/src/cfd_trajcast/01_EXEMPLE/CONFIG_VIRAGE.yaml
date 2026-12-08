@@ -1,6 +1,7 @@
 # Jalon J4 : vol à virage (route +70° entre 6 et 20 s), style « conférence »
 # (ciel, terrain, traînée, soleil), caméra à images clés, orbite, ralentis.
 # Aperçu : cfd-trajcast rendre CONFIG_VIRAGE.yaml --apercu
+# Guide : 00_DOC/GUIDE/03_RENDRE.md ; propulsion et styles : 00_DOC/05_PROPULSION_ET_SCENARIOS.md.
 etude:
   titre: "Vol à virage — AIM-9"
   sous_titre: "Trajectoire synthétique, rendu cfd-trajcast"
@@ -54,7 +55,8 @@ vues:
   orbite:
     mode: orbite                   # fait le tour de la fusée, 20 °/s de vidéo
     elevation: 15
-    vitesse_angulaire: 20
+    vitesse_angulaire: 20          # négatif : dans l'autre sens
+    # azimut: 0                    # ° de départ, repère monde
   ensemble:
     mode: ensemble
 
@@ -75,11 +77,22 @@ telemetrie:
 
 propulsion:                        # tuyère au centre du culot par défaut
   rayon_tuyere: 0.08
+  # tuyeres: [[-1.4, 0.2, 0], [-1.4, -0.2, 0]]   # plusieurs tuyères, positions FRD (m)
   phases:
     - { de: 0, a: "Fin de propulsion", jet: fusee_poudre }   # instant (s) ou nom d'événement
+    # jet : fusee_poudre | fusee_liquide | postcombustion | reacteur | panne | fumee | aucun,
+    # ou un préréglage retouché : { base: fusee_liquide, flamme: { longueur: 9 } }
+    # - { de: "Fin de propulsion", a: 12, jet: fumee }       # fumée seule après l'extinction
+  # fondu: 0.3                     # s de vol entre deux phases
 
 style:
-  preset: conference               # sobre | conference ; les clés ci-dessous le surchargent
+  preset: conference               # sobre | conference | nuit ; les clés ci-dessous le surchargent
+  # ciel: { haut: "#1d4f91", bas: "#a9c8e8" }
+  # sol: { type: terrain, maille: 400 }      # grille | terrain | damier | uni | aucun
+  # eclairage: { soleil: [135, 35] }         # [azimut, élévation] en °, ou camera
+  # fusee: { couleur: "#d0d4da", metal: 0.3, rugosite: 0.4 }
+  # antialiasing: ssaa                       # aucun | ssaa
+  # ensemble: sombre                         # thème de la vue d'ensemble : clair | sombre
 
 montage:
   logo: { fichier: logo.png, coin: bas_gauche, hauteur: 0.05 }

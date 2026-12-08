@@ -129,3 +129,40 @@ def test_exporter_relu_a_l_identique(exemple: Path, tmp_path: Path) -> None:
     assert np.allclose(relu.attitude, origine.attitude, atol=1e-8)
     if origine.evenements:
         assert (tmp_path / "vol_evenements.csv").is_file()
+
+
+def test_script_sans_garde_main(tmp_path: Path, exemple: Path) -> None:
+    """Un script sans ``if __name__ == "__main__":`` peut lancer un rendu parallèle.
+
+    Sans précaution, chaque processus « spawn » réexécute le script, multiprocessing
+    refuse, et le script attend sans fin (vu sur l'extrait du guide). La figure animée
+    suffit à le montrer : même mécanique de tronçons, aucun GPU.
+    """
+    import subprocess
+    import sys
+
+    script = tmp_path / "sans_garde.py"
+    script.write_text(
+        "from cfd_trajcast import VueEnsemble\n"
+        "from cfd_trajcast.data.configuration import ConfigVideo\n"
+        f"vue = VueEnsemble.depuis_yaml({str(exemple / 'CONFIG_ENSEMBLE.yaml')!r})\n"
+        "vue.video = ConfigVideo(resolution=(320, 180), ips=10, crf=30)\n"
+        f"a = vue.animer({str(tmp_path / 'a.mp4')!r}, duree=7.0, processus=2)\n"
+        "print('PROCESSUS', a.processus, a.images)\n",
+        encoding="utf-8",
+    )
+    r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=240, check=False)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "PROCESSUS 2 80" in r.stdout
+
+
+def test_principal_masque_rend_le_module() -> None:
+    import sys
+
+    from cfd_trajcast.engine.parallele import principal_masque
+
+    principal = sys.modules["__main__"]
+    avant = (principal.__dict__.get("__spec__"), principal.__dict__.get("__file__"))
+    with principal_masque(1, "deux"):
+        assert principal.__spec__ is None and "__file__" not in principal.__dict__
+    assert (principal.__dict__.get("__spec__"), principal.__dict__.get("__file__")) == avant

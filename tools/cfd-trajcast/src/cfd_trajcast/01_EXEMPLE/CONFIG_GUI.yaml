@@ -1,4 +1,6 @@
-# Interface interactive : cfd-trajcast gui CONFIG_GUI.yaml
+# Interface interactive : cfd-trajcast gui CONFIG_GUI.yaml   (--moteur vtk : vue OpenGL)
+# Roses du vent        : cfd-trajcast vent CONFIG_GUI.yaml [--video] [--sens depuis]
+# Guides : 00_DOC/GUIDE/07_GUI.md, 00_DOC/GUIDE/06_VENT.md.
 # Le vol de référence avec un vent (VN, VE, VZ) et un CDG qui avance pendant la combustion.
 # Les sections vent et cdg servent aussi aux autres commandes (télémétrie : incidence,
 # dérapage, vitesse air, xcg), mais seule l'interface dessine repères et flèches.
@@ -33,16 +35,18 @@ vent:
   colonnes: [VN, VE, VZ]           # Nord, Est, vertical
   vz: haut                         # VZ > 0 : l'air monte (bas : convention NED)
   sens: vers                       # vitesse de l'air ; depuis : convention météo
-  unite: m/s
+  unite: m/s                       # m/s | km/h | kt
 
 cdg:
   colonnes: [Xcg]                  # une colonne le long de l'axe, ou [Xcg, Ycg, Zcg] en axes CAO
-  unite: m
+  unite: m                         # m | km | mm | ft : longueurs de l'engin réel
   reference: nez                   # nez, culot ou origine (de la maquette)
-  axe: vers_culot                  # Xcg compté depuis le nez vers le culot
+  axe: vers_culot                  # Xcg compté depuis le nez vers le culot | vers_nez
+  # colonnes: [Xcg, Ycg, Zcg]      # trois colonnes : axes de la CAO (convertis par axe_nez / axe_haut)
 
 vues:
   ensemble:
     mode: ensemble
     elevation: 20
-    repere: ned_local
+    repere: ned_local              # Bas = 0 au départ | ned : NED classique
+    # azimut: 90                   # ° depuis le Nord (auto : de flanc)
