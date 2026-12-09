@@ -28,6 +28,7 @@ MODELE_AERO/
 │   ├── calcul_yaml.py       points de vol d'un fichier YAML → CSV (clé « tirage » : dispersions)
 │   ├── defauts_init.yaml    valeurs par défaut des arguments d'init, une section par phase
 │   ├── lois_dispersion.yaml lois de dispersion et arguments de AERDSP qu'elles remplissent
+│   ├── amortissement.yaml   dérivées d'amortissement (Clp, Cmq, Cmα̇, Cnr, Cnβ̇) en Mach, pour calcul_aero
 │   └── exemple_pdv*.yaml
 ├── VALIDATION/            tests cfd-validation, par l'encapsulation (un répertoire par test)
 │   ├── RUN_VALIDATION.sh    lance chaque test dans son répertoire, puis le récapitulatif SORTIE/RECAP.txt
@@ -45,6 +46,10 @@ MODELE_AERO/
 │   │                        polaires dispersées (faisceau contre la loi, sans verdict)
 │   └── 06_INTEGRATION/      CSV d'un autre environnement (REFERENCE/), rejoués et comparés
 ├── VALIDATION_PRODUCTION/ les mêmes tests sans option pour les fausser (--defaut) : à livrer
+├── CARACTERISTIQUE_MODELE/  carte d'identité aéro de la fusée par calcul_aero seul : polaires,
+│   │                        stabilité, équilibrage, manœuvrabilité, dynamique, performances
+│   ├── caracteriser.py      le script (voir CARACTERISTIQUE_MODELE/README.md)
+│   └── vehicule.yaml        données hors aéro : masses, CDG, inerties, butées, propulsion, CAO
 ├── OUTILS/
 │   ├── generer_tables.py    régénère SOURCES/aero_tables.f
 │   ├── generer_classe.py  début de la classe d'un seul tenant (jusqu'aux défauts), et sa vérification
@@ -76,6 +81,8 @@ cd ../VALIDATION
 bash RUN_VALIDATION.sh        # tous les tests, puis « TOUT EST À 100 % » ou non
 cd ../VALIDATION_PRODUCTION
 bash RUN_VALIDATION.sh        # idem, la copie de production (pas de --defaut)
+cd ../CARACTERISTIQUE_MODELE
+python caracteriser.py        # carte d'identité de la fusée → SORTIE/CARTE_IDENTITE.pdf
 ```
 
 `VALIDATION/` est la démonstration : chaque test y a un `--defaut` qui le

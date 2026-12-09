@@ -139,7 +139,9 @@ def image_grid_page(
         y = block_y + reserved
 
         ax = fig.add_axes((x / width, y / height, draw_w / width, draw_h / height))
-        ax.imshow(image, aspect="auto", interpolation="antialiased")
+        # "none" embeds the image as is and lets the PDF viewer scale it; "antialiased"
+        # resampled it to the output dpi first: ~1.2 MB per page for a 0.2 MB PNG.
+        ax.imshow(image, aspect="auto", interpolation="none")
         ax.set_axis_off()
 
         if labels is not None and index < len(labels):

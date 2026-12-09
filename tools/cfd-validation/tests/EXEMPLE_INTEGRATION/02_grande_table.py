@@ -60,7 +60,7 @@ N_CAS = 3000
 
 TOLERANCES = {
     "CY": {"atol": 1e-14, "justification": "CY nul par symétrie à β = 0 : seul l'écart absolu a un sens"},
-    "Cn": {"atol": 1e-14, "justification": "Cn nul par symétrie à β = 0 et braquage de direction nul"},
+    "Cn": {"atol": 1e-14, "justification": "Cn nul par symétrie à β = 0 et braquage en lacet nul"},
     "Cm": {"rtol": 1e-8, "justification": "Cm somme de moments de bras opposés : perte de chiffres par compensation"},
 }
 RTOL, ATOL = 1e-9, 1e-12

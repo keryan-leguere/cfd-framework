@@ -1,0 +1,21 @@
+# Dérivées d'amortissement de MODELE_AERO (FICHIER_AMORTISSEMENT de ModeleAero)
+#
+# Le Fortran n'a pas de dérivées dynamiques : la surcouche calcul_aero les ajoute aux
+# moments qu'il rend, à partir des vitesses angulaires p, q, r et des dérivées alpha_point,
+# beta_point (°/s), réduites par Lref / (2 V) :
+#
+#     ΔCl = clp · p*                  p* = p · Lref / (2 V)   (p en rad/s)
+#     ΔCm = cmq · q* + cmap · α̇*      idem pour q, α̇, r, β̇
+#     ΔCn = cnr · r* + cnbp · β̇*
+#
+# Valeurs par radian, au CDG, adimensionnées par Sref et Lref (celles des coefficients),
+# interpolées linéairement en Mach, constantes au-delà des bornes de la grille.
+# Fusée axisymétrique : cnr = cmq, et cnbp = −cmap (β > 0 joue le rôle de α < 0).
+# Valeurs FICTIVES, de l'ordre de grandeur d'une fusée à empennage d'élancement ~ 22.
+
+mach: [ 0.3,    0.8,    1.0,    1.2,    2.0 ]
+clp:  [ -9.0,   -9.5,  -10.0,   -8.5,   -7.0 ]
+cmq:  [ -110.0, -118.0, -125.0, -105.0, -85.0 ]
+cmap: [ -35.0,  -38.0,  -42.0,  -33.0,  -25.0 ]
+cnr:  [ -110.0, -118.0, -125.0, -105.0, -85.0 ]
+cnbp: [ 35.0,   38.0,   42.0,   33.0,   25.0 ]

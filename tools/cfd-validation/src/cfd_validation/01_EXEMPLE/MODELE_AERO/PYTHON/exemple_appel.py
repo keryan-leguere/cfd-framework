@@ -18,15 +18,34 @@ def presentes(df: pd.DataFrame, colonnes: list[str]) -> list[str]:
     return [c for c in colonnes if c in df.columns]
 
 
+#: Le reste d'un point de vol standard : tous les PARAMETRES de calcul_aero sont obligatoires.
+POINT_STANDARD = {
+    "altitude":    3000.0,
+    "dl":          0.0,
+    "dm":          5.0,
+    "dn":          0.0,
+    "pp1":         0.0,
+    "pp2":         0.0,
+    "pp3":         0.0,
+    "p":           0.0,
+    "q":           10.0,
+    "r":           0.0,
+    "alpha_point": 0.0,
+    "beta_point":  0.0,
+    "xg_mm":       1050.0,
+    "yg_mm":       0.0,
+    "zg_mm":       8.0,
+}
+
+
 def plan_standard() -> pd.DataFrame:
     """Les paramètres de calcul_aero (ModeleAero.PARAMETRES) ; xref … lref pris par défaut."""
     mach = [0.3, 0.7, 0.9, 1.2, 1.6, 2.4]
     alpha = [-15.0, -2.0, 0.0, 5.0, 15.0]
     beta = [-6.0, 0.0, 4.0]
     lignes = [
-        {"cas": f"C{i:03d}", "mach": m, "alpha": a, "beta": b,
-         "xg_mm": 1050.0, "yg_mm": 0.0, "zg_mm": 8.0, "propulsion": p, "dm": 5.0, "dn": 0.0}
-        for i, (m, a, b, p) in enumerate(itertools.product(mach, alpha, beta, (False, True)))
+        {"cas": f"C{i:03d}", "mach": m, "alpha": a, "beta": b, "ipropu": p, **POINT_STANDARD}
+        for i, (m, a, b, p) in enumerate(itertools.product(mach, alpha, beta, (0, 1)))
     ]
     return pd.DataFrame(lignes)
 
@@ -39,10 +58,12 @@ def main() -> None:
     for nom, sens in modele.PARAMETRES.items():
         print(f"  {nom:<11s} {sens}")
     sortie = modele.calcul_aero(plan_standard())
-    colonnes = ["cas", "mach", "alpha", "propulsion", "zg_mm", "zg", "ipropu", "cx", "cm", "etat", "modele"]
-    with pd.option_context("display.width", 140, "display.max_columns", 20):
+    colonnes = ["cas", "mach", "alpha", "ipropu", "zg_mm", "zg", "cx", "cm", "cm_tot", "fz", "my", "domaine"]
+    with pd.option_context("display.width", 160, "display.max_columns", 20):
         print(sortie[colonnes].head(6).to_string(index=False))
     print(f"\n{len(sortie)} cas ; état :", sortie["etat"].value_counts().to_dict())
+    print("domaines :", sortie["domaine"].value_counts().to_dict())
+    print("  cm_tot = cm (Fortran) + amortissement (q = 10 °/s) ; fz en N, my en N·m, au CDG, axes FRD")
 
     print("\n== calcul_aero_elementaire : les arguments Fortran tels quels")
     print("  colonnes :", ", ".join(modele.colonnes_entree))

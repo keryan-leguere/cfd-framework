@@ -1,0 +1,139 @@
+# CARACTERISTIQUE_MODELE — plan
+
+> Plan initial, gardé pour mémoire. Ce qui est produit est décrit dans `README.md`.
+
+La **carte d'identité aérodynamique** de la fusée : un script qui appelle le modèle
+aéro *depuis l'extérieur* (la surcouche `calcul_aero` de `PYTHON/modele_aero.py`,
+rien d'autre) et produit toutes les figures d'une validation **fonctionnelle** : le
+modèle donne-t-il une fusée qui vole, qui est stable, qui s'équilibre, qui manœuvre ?
+
+Ce n'est **pas** la validation du code (`VALIDATION/`, qui vérifie que le Fortran lit
+bien ses tables) : aucun import de `VALIDATION/`, aucune sonde, aucun argument Fortran.
+Le script ne connaît que les paramètres standard et les sorties de `calcul_aero`.
+
+## 1. La surcouche `calcul_aero` (PYTHON/modele_aero.py)
+
+### Entrées standard (`PARAMETRES`, toutes obligatoires)
+
+| Paramètre | Sens | Unité | Pris en compte par ce modèle |
+|:--|:--|:--|:--|
+| `mach` | nombre de Mach | – | tables (Fortran) |
+| `altitude` | altitude géopotentielle, atmosphère standard (ISA) | m | pression dynamique, vitesse (efforts, amortissement) |
+| `alpha`, `beta` | incidence, dérapage | ° | tables |
+| `dl`, `dm`, `dn` | braquages roulis, tangage, lacet | ° | `dm`, `dn` : table des gouvernes ; `dl` : **ignoré** (avertissement si ≠ 0) |
+| `ipropu` | propulsion 0 éteinte / 1 allumée | – | table propulsive |
+| `pp1`, `pp2`, `pp3` | paramètres propulsifs libres | – | **ignorés** (avertissement si ≠ 0) |
+| `p`, `q`, `r` | vitesses angulaires, axes corps FRD | °/s | amortissement (surcouche) |
+| `alpha_point`, `beta_point` | dérivées de l'incidence et du dérapage | °/s | amortissement (surcouche) |
+| `xg_mm`, `yg_mm`, `zg_mm` | CDG, axes corps **FLU**, en mm | mm | transport des moments (Fortran) |
+
+`xg`, `yg`, `zg` gardent le suffixe `_mm` : le Fortran a lui aussi des `xg, yg, zg`, en
+mètres et en **FRD** ; deux colonnes de même nom et de sens différents seraient un piège
+(la surcouche refuse d'ailleurs `xg`, `yg`, `zg` dans les paramètres standard).
+
+Plus deux entrées de lot, en arguments de `calcul_aero(df, n_tirage, *, i_disp)` :
+`i_disp` (0 nominal, 1 dispersé) et `n_tirage` (nombre de tirages des lois).
+
+### Sorties ajoutées par la surcouche (`completer_sorties`)
+
+- **Atmosphère et vitesse** : `temperature` (K), `pression` (Pa), `rho` (kg/m³),
+  `son` (m/s), `vitesse` (m/s), `pdyn` (Pa).
+- **Amortissement** (`amortissement.yaml`, `FICHIER_AMORTISSEMENT`) : `clp`, `cmq`,
+  `cmap` (Cm_α̇), `cnr`, `cnbp` (Cn_β̇) interpolés en Mach ; leurs contributions
+  `dcl_amort`, `dcm_amort`, `dcn_amort` ; les coefficients totaux `cl_tot`, `cm_tot`,
+  `cn_tot` (= Fortran + amortissement). Le Fortran n'a pas de dérivées dynamiques : elles
+  sont une donnée de la surcouche, déclarée comme telle.
+- **Efforts dimensionnels**, axes corps FRD, au CDG : `fx`, `fy`, `fz` (N),
+  `mx`, `my`, `mz` (N·m) — à partir des coefficients totaux, `Sref` et `Lref`.
+- **Domaine** : `idomai` (entier) et `domaine` (son nom), lus dans `DOMAINES` (écrits
+  dans la classe) : 1 subsonique, 2 transsonique, 3 supersonique ; **0 hors domaine**
+  (un paramètre hors de `BORNES_PARAMETRES`, ou `ierr ≠ 0`).
+
+`calcul_aero_elementaire` (ce qu'appelle la validation) ne change pas.
+
+## 2. Données hors aéro (`vehicule.yaml`)
+
+Déclarées à part, chacune **facultative** : une section absente ou incomplète est
+annoncée par un avertissement et les figures qui en dépendent sont sautées — le script
+va au bout.
+
+| Section | Contenu | Sert à |
+|:--|:--|:--|
+| `configurations` | états de masse : masse, CDG (mm FLU), inerties Ixx/Iyy/Izz, `ipropu` | stabilité, équilibrage, manœuvrabilité, dynamique |
+| `gouvernes` | butées `dm`, `dn`, `dl` (°) | braquage à l'équilibre, nz max |
+| `structure` | facteur de charge admissible `nz_max` | cartes de manœuvrabilité |
+| `propulsion` | poussée, durée, Isp | performances (Δv, Breguet, excès de poussée) |
+| `maquette` | CAO (STEP/STL), conventions **cfd-trajcast** (`axe_nez`, `axe_haut`, `unite`, `origine`, `longueur_imposee`) + `x_modele` | silhouette avec CDG et foyer |
+| `etude` | grilles : Mach, altitudes, α, β, braquages | toutes les figures |
+
+## 3. Catalogue des figures
+
+Toutes par **cfd-plot** (`batch_plot`, `batch_carto`, `plot_domains`, `ZoomSpec`,
+`FoldSpec`, crochets `on_before_save` picklables). SVG + PNG, profil `paper`.
+
+### A. Identité
+1. **Carte d'identité** (une planche) : silhouette CAO cotée, CDG de chaque configuration,
+   foyer, tableau des chiffres clés (Lref, Sref, masses, CA0, CNα, marges, nz max…).
+2. **Domaine** : `idomai` en fonction du Mach (bandes `plot_domains`), boîte de validité.
+
+### B. Coefficients statiques (polaires)
+3. CA, CN, Cm vs α par Mach (un fichier par Mach + planche superposée par Mach).
+4. CY, Cn, Cl vs β par Mach.
+5. **CA0** vs Mach, propulsion éteinte / allumée, bandes de régime, zoom transsonique.
+6. Polaire équilibrée Cz–Cx (axes aérodynamiques) avec iso-finesses.
+7. Cartes Mach × α de CN, CA, Cm.
+
+### C. Gouvernes
+8. ΔCm(δm) par Mach ; efficacité Cm_δm vs Mach ; Cn(δn) — efficacité en lacet.
+9. Cartes Mach × δm de Cm (α = 0).
+
+### D. Stabilité statique (silhouette en haut à droite)
+10. Cm(α) au CDG de chaque configuration, par Mach.
+11. CNα, Cmα vs Mach ; **foyer x_F(M)** avec les CDG ; **marge statique** (calibres) vs Mach.
+12. Centre de poussée XCP(α) par Mach.
+13. Stabilité de route : Cnβ, CYβ, foyer latéral, marge de route ; effet dièdre Clβ.
+
+### E. Équilibrage (par configuration)
+14. δm_eq(α_eq), avec butées : la zone hors butée hachurée.
+15. α_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq, nz_eq — par Mach, planche « fold y ».
+16. Gain de pilotage dα_eq/dδm et dnz/dδm vs Mach.
+
+### F. Manœuvrabilité
+17. **Carte nz_eq max** (Mach × altitude), une vignette par configuration + Δ ; zone où
+    l'équilibre n'est pas atteint (butée ou domaine) hachurée « non équilibrable ».
+18. Carte α_eq max ; nz max vs Mach à quelques altitudes, nz admissible en trait.
+19. Vol en palier (nz = 1) : α et δm requis, carte Mach × altitude.
+
+### G. Stabilité dynamique (inerties)
+20. Oscillation d'incidence (mode court) : pulsation propre, amortissement, période ;
+    mode de lacet ; constante de temps de roulis — vs Mach, par altitude.
+21. Lieu des pôles (plan complexe), coloré par Mach.
+22. Cartes Mach × altitude de la pulsation et de l'amortissement.
+
+### H. Performances simples
+23. Traînée D(M) aux altitudes, contre la poussée ; excès de poussée (T−D)/(m g).
+24. Finesse max et α de finesse max vs Mach.
+25. Bilan : Δv de Tsiolkovsky (idéal), portée Breguet de croisière propulsée, distance de
+    planée depuis l'altitude à finesse max.
+
+### I. Dispersions (`i_disp = 1`)
+26. CA0(M) et Cm(α) avec la bande de dispersion (cfd-dispersion, `hook_dispersion_tableau`).
+
+### J. Synthèse
+27. Rapport PDF unique (`cfd_plot.pdf_report`) avec sommaire, et `RESUME.txt`.
+
+## 4. Contrôles
+
+- Chaque figure relue à l'image (pas seulement « le fichier existe ») ; les cartes en
+  priorité : niveaux partagés, iso-lignes lisibles, zones hachurées, pas de trou non dit.
+- Un test (`tests/test_caracteristique_modele.py`) lance le script en mode rapide et
+  vérifie les grandeurs dérivées sur des cas analytiques (foyer, marge, équilibre, pôles).
+
+## 5. Compléments suggérés
+
+- Animation de la polaire équilibrée en fonction du Mach (`cfd_plot.anim`).
+- Diagramme d'enveloppe de vol à partir d'un lot de trajectoires (cfd-trajcast `lot`) en
+  surimpression sur les cartes de nz max.
+- Sensibilité : tornado des coefficients au point de design (±1 σ des lois de dispersion).
+- Comparaison à une méthode semi-empirique (DATCOM / Barrowman) en deuxième configuration de
+  `configuration_dict` → panneau Δ des cartes.

@@ -64,6 +64,10 @@ cfd_validation = [
     "01_EXEMPLE/MODELE_AERO/VALIDATION_PRODUCTION/*/*.py", "01_EXEMPLE/MODELE_AERO/VALIDATION_PRODUCTION/*/*.md",
     "01_EXEMPLE/MODELE_AERO/VALIDATION/*/REFERENCE/*.csv",
     "01_EXEMPLE/MODELE_AERO/VALIDATION_PRODUCTION/*/REFERENCE/*.csv",
+    # Carte d'identité aérodynamique (pas SORTIE/, régénérée)
+    "01_EXEMPLE/MODELE_AERO/CARACTERISTIQUE_MODELE/*.py", "01_EXEMPLE/MODELE_AERO/CARACTERISTIQUE_MODELE/*.md",
+    "01_EXEMPLE/MODELE_AERO/CARACTERISTIQUE_MODELE/*.yaml", "01_EXEMPLE/MODELE_AERO/CARACTERISTIQUE_MODELE/carac/*.py",
+    "01_EXEMPLE/MODELE_AERO/CARACTERISTIQUE_MODELE/MAQUETTE/*",
 ]
 
 [tool.ruff]
@@ -105,7 +109,8 @@ exclude = ["01_EXEMPLE/MODELE_AERO/VALIDATION_PRODUCTION/"]
 # cfd-plot et cfd-dispersion sont des paquets frères de ce dépôt (voir report/figures.py,
 # l'exemple MODELE_AERO), pas des publications PyPI : ni eux ni OpenTURNS n'ont de py.typed.
 [[tool.mypy.overrides]]
-module = ["cfd_plot", "cfd_plot.*", "cfd_dispersion", "cfd_dispersion.*", "openturns", "matplotlib", "matplotlib.*"]
+module = ["cfd_plot", "cfd_plot.*", "cfd_dispersion", "cfd_dispersion.*", "cfd_trajcast", "cfd_trajcast.*",
+          "openturns", "matplotlib", "matplotlib.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

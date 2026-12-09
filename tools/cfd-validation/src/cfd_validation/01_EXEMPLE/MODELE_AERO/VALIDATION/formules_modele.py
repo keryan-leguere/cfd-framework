@@ -174,7 +174,7 @@ def declarer_symetries() -> list[Symetrie]:
             fixes={"yref": 0.0, "bcn": 0.0},
             expression="β → −β, yg → −yg, δn → −δn",
             description="Le véhicule est symétrique par rapport au plan xz : point de référence dans le plan "
-                        "(yref = 0), gouverne de direction en miroir. Biais de Cn nul : un biais est une "
+                        "(yref = 0), braquage en lacet en miroir. Biais de Cn nul : un biais est une "
                         "dissymétrie (Cn ≠ 0 à β = 0), il n'a pas de miroir ; les facteurs, si.",
             rtol=RTOL_MIROIR, atol=ATOL_MIROIR, justification=JUSTIFICATION_MIROIR,
         ),

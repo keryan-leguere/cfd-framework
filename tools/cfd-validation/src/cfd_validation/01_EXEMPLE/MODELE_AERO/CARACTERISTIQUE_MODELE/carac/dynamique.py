@@ -1,0 +1,81 @@
+"""Stabilité dynamique : modes linéarisés autour du vol rectiligne (α = β = 0), inerties déclarées.
+
+Trois modes découplés, angles en radians, gravité négligée (période courte devant
+l'évolution de la trajectoire) :
+
+- **oscillation d'incidence** (mode court), état ``(α, q)`` ::
+
+      α̇ = Zα·α + q                     Zα = q∞·S·CZα / (m·V)          (CZα = −CNα)
+      q̇ = (Mα + Mα̇·Zα)·α + (Mq + Mα̇)·q  Mα = q∞·S·L·Cmα / Iyy
+                                       Mq = q∞·S·L²·Cmq / (2·V·Iyy), Mα̇ idem avec Cmα̇
+
+- **oscillation de lacet**, état ``(β, r)`` ::
+
+      β̇ = Yβ·β − r                     Yβ = q∞·S·CYβ / (m·V)
+      ṙ = (Nβ + Nβ̇·Yβ)·β + (Nr − Nβ̇)·r  Nβ = q∞·S·L·Cnβ / Izz, Nr, Nβ̇ idem
+
+- **roulis amorti** : ``ṗ = Lp·p``, constante de temps ``τ = −1/Lp``,
+  ``Lp = q∞·S·L²·Clp / (2·V·Ixx)``.
+
+Pour un mode à deux états de matrice ``A`` : ``ωn² = det A`` et ``ζ = −tr A / (2·ωn)``
+quand ``det A > 0`` ; ``det A ≤ 0`` est une **divergence statique** (marge négative) :
+pas de pulsation, et le temps de doublement ``ln 2 / λmax`` le dit.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+G0 = 9.80665
+
+
+def mode_deux_etats(a11: np.ndarray, a12: float, a21: np.ndarray, a22: np.ndarray) -> dict[str, np.ndarray]:
+    """Pulsation propre, amortissement, pôles d'une matrice 2×2 donnée élément par élément."""
+    tr = a11 + a22
+    det = a11 * a22 - a12 * a21
+    disc = tr**2 - 4.0 * det + 0j
+    l1 = (tr + np.sqrt(disc)) / 2.0
+    l2 = (tr - np.sqrt(disc)) / 2.0
+    with np.errstate(invalid="ignore", divide="ignore"):
+        wn = np.where(det > 0.0, np.sqrt(np.abs(det)), np.nan)
+        zeta = np.where(det > 0.0, -tr / (2.0 * wn), np.nan)
+        wd = np.abs(l1.imag)
+        frequence = np.where(wd > 0.0, wd / (2.0 * np.pi), np.nan)
+        lmax = np.maximum(l1.real, l2.real)
+        doublement = np.where(lmax > 0.0, np.log(2.0) / lmax, np.nan)
+        demi_vie = np.where(lmax < 0.0, np.log(2.0) / -lmax, np.nan)
+    return {"wn": wn, "zeta": zeta, "frequence": frequence, "pole1": l1, "pole2": l2,
+            "t_doublement": doublement, "t_demi": demi_vie}
+
+
+def modes(der: pd.DataFrame, q: pd.DataFrame, config: Any, s_ref: float) -> pd.DataFrame:
+    """Les trois modes à chaque (Mach, altitude) : ``der`` = dérivées (par degré / par radian réduit)."""
+    d = der.drop(columns=[c for c in ("altitude",) if c in der]).merge(q, on="mach")
+    m, ixx, iyy, izz = (getattr(config, k) for k in ("masse", "ixx", "iyy", "izz"))
+    qs, v, lref = d["pdyn"] * s_ref, d["vitesse"], d["lref"]
+    deg = np.degrees(1.0)  # dérivée par degré → par radian
+    za = qs * (-d["CNa"] * deg) / (m * v)
+    ma = qs * lref * d["Cma"] * deg / iyy
+    mq = qs * lref**2 * d["Cmq"] / (2.0 * v * iyy)
+    mad = qs * lref**2 * d["Cmap"] / (2.0 * v * iyy)
+    court = mode_deux_etats(za.to_numpy(), 1.0, (ma + mad * za).to_numpy(), (mq + mad).to_numpy())
+    yb = qs * d["CYb"] * deg / (m * v)
+    nb = qs * lref * d["Cnb"] * deg / izz
+    nr = qs * lref**2 * d["Cnr"] / (2.0 * v * izz)
+    nbd = qs * lref**2 * d["Cnbp"] / (2.0 * v * izz)
+    lacet = mode_deux_etats(yb.to_numpy(), -1.0, (nb + nbd * yb).to_numpy(), (nr - nbd).to_numpy())
+    lp = qs * lref**2 * d["Clp"] / (2.0 * v * ixx)
+    out = d[["mach", "altitude", "pdyn", "vitesse", "idomai"]].copy()
+    for prefixe, mode in (("tangage", court), ("lacet", lacet)):
+        for cle in ("wn", "zeta", "frequence", "t_doublement", "t_demi"):
+            out[f"{prefixe}_{cle}"] = mode[cle]
+        out[f"{prefixe}_pole1"] = mode["pole1"]
+        out[f"{prefixe}_pole2"] = mode["pole2"]
+        out[f"{prefixe}_periode"] = 1.0 / out[f"{prefixe}_frequence"]
+    with np.errstate(divide="ignore"):
+        out["roulis_tau"] = np.where(lp < 0.0, -1.0 / lp, np.nan)
+    out["configuration"] = config.nom
+    return out

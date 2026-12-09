@@ -186,12 +186,56 @@ sortie = modele.calcul_aero(df)                # paramètres standard → sortie
 | Fonction | Entrée | Sortie |
 |----------|--------|--------|
 | `calcul_aero_elementaire` | les arguments de AERCAL, unités et conventions du Fortran (CDG en m, axes FRD, `ipropu` 0/1) ; ceux des phases d'init facultatifs (`defauts_init()`) | + `cx … cn`, `ierr`, sondes |
-| `calcul_aero` | `ModeleAero.PARAMETRES` : CDG en mm en axes FLU (`xg_mm`, `yg_mm`, `zg_mm`), `propulsion` booléen ; arguments d'init facultatifs (`defauts_init()`) | + les arguments élémentaires calculés, les sorties, et `etat`, `modele`, `version`, `bibliotheque` |
+| `calcul_aero` | `ModeleAero.PARAMETRES`, l'interface standard, toutes obligatoires (voir ci-dessous) ; arguments d'init facultatifs (`defauts_init()`) ; `n_tirage`, `i_disp` en arguments | + les arguments élémentaires calculés, les sorties, et ce qu'ajoute `completer_sorties` (ci-dessous) |
+
+**Paramètres standard** (`PARAMETRES`, chacun avec son sens dans la classe) :
+
+| Paramètre | Sens | Pris en compte par ce code |
+|:--|:--|:--|
+| `mach`, `alpha`, `beta` | Mach, incidence, dérapage (°) | tables |
+| `altitude` | altitude géopotentielle (m), atmosphère standard | pression dynamique, vitesse : efforts, amortissement |
+| `dl`, `dm`, `dn` | braquages en roulis, tangage, lacet (°) | `dm`, `dn` ; `dl` **ignoré** |
+| `ipropu` | propulsion 0 éteinte / 1 allumée | table propulsive |
+| `pp1`, `pp2`, `pp3` | paramètres propulsifs libres | **ignorés** |
+| `p`, `q`, `r`, `alpha_point`, `beta_point` | vitesses angulaires, axes corps FRD (°/s) | amortissement (surcouche) |
+| `xg_mm`, `yg_mm`, `zg_mm` | CDG en mm, axes corps **FLU** | transport des moments |
+
+Un paramètre que le code n'utilise pas (`PARAMETRES_IGNORES`) est accepté ; une valeur
+non nulle donne un avertissement, puisque le résultat est celui de la valeur nulle.
+Le CDG garde le suffixe `_mm` : le Fortran a aussi des `xg, yg, zg`, en mètres et en FRD.
+
+**`i_disp`, `n_tirage`** : `calcul_aero(df, n_tirage, i_disp=…)`. `i_disp = 0` donne le
+nominal, et un `n_tirage` donné en même temps est refusé, car contradictoire. `i_disp = 1`
+donne le dispersé, avec `n_tirage` obligatoire. Sans `i_disp`, le calcul est dispersé si et
+seulement si `n_tirage` est donné. La sortie porte une colonne `i_disp`.
+
+**Ce qu'ajoute `completer_sorties`** :
+
+- **Atmosphère standard et vitesse** : `temperature`, `pression`, `rho`, `son`, `vitesse`,
+  `pdyn`.
+- **Amortissement** (`amortissement.yaml`, `FICHIER_AMORTISSEMENT`) :
+  - les dérivées `clp`, `cmq`, `cmap` (Cm_α̇), `cnr`, `cnbp` (Cn_β̇), interpolées en Mach ;
+  - leurs contributions `dcl_amort`, `dcm_amort`, `dcn_amort` ;
+  - les coefficients totaux `cl_tot`, `cm_tot`, `cn_tot`.
+
+  Le Fortran n'a pas de dérivées dynamiques : c'est une donnée de la surcouche. Avec
+  `FICHIER_AMORTISSEMENT = None`, des vitesses angulaires non nulles sont refusées.
+- **Efforts** au CDG, axes corps FRD : `fx`, `fy`, `fz` (N), `mx`, `my`, `mz` (N·m), à
+  partir des coefficients totaux, de `SREF` et de `lref`.
+- **Domaine** : `idomai` et `domaine` (son nom), lus dans `DOMAINES`, écrits dans la
+  classe : 1 subsonique, 2 transsonique, 3 supersonique. Chaque domaine est un intervalle
+  `min ≤ x < max` par paramètre, et deux domaines qui se recouvrent sont refusés à la
+  construction. `idomai = 0` dans trois cas : hors de `BORNES_PARAMETRES`, dans aucun
+  domaine, ou `ierr ≠ 0`.
+- `etat` (IERR lisible), `modele`, `version`, `bibliotheque`.
+
+La carte d'identité de la fusée (`../CARACTERISTIQUE_MODELE/`) n'appelle que
+`calcul_aero`.
 
 `calcul_aero` = `vers_elementaire` (conversions : unités, signes, valeurs par
 défaut) → `calcul_aero_elementaire` → `completer_sorties` (tout ce qu'on veut
 retrouver en plus dans le vecteur de sortie). Une colonne en convention Fortran
-(`xg`, `ipropu`) mêlée aux paramètres standard est refusée : on passe par l'un
+(`xg`, `yg`, `zg`) mêlée aux paramètres standard est refusée : on passe par l'un
 ou par l'autre. **La validation passe par `calcul_aero_elementaire`** : elle
 teste le code, pas la surcouche.
 
@@ -262,7 +306,8 @@ python calcul_yaml.py mes_pdv.yaml --sortie res.csv     # ailleurs
 fonction: calcul_aero              # ou calcul_aero_elementaire (arguments Fortran tels quels)
 sortie: SORTIE/exemple_pdv.csv     # relatif au YAML (défaut : <nom du YAML>.csv à côté)
 sondes: false                      # true : sorties sondées valid_tab_* dans le CSV (défaut false)
-commun: {beta: 0.0, xg_mm: 1050.0, yg_mm: 0.0, zg_mm: 0.0, propulsion: false, dm: 0.0, dn: 0.0}
+commun: {beta: 0.0, altitude: 0.0, dl: 0.0, dm: 0.0, dn: 0.0, ipropu: 0, pp1: 0.0, pp2: 0.0, pp3: 0.0,
+         p: 0.0, q: 0.0, r: 0.0, alpha_point: 0.0, beta_point: 0.0, xg_mm: 1200.0, yg_mm: 0.0, zg_mm: 0.0}
 pdv:
   - nom: balayage_alpha            # colonne « bloc » du CSV
     mach: [0.8, 1.2]               # liste

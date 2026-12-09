@@ -1,0 +1,419 @@
+"""Les planches dessinées à la main : ce que batch_plot ne sait pas faire.
+
+- ``carte_identite`` : la fusée de côté (CDG, foyer) et ses chiffres clés ;
+- ``domaine_modele`` : où le modèle répond, par configuration, et les bornes de ses paramètres ;
+- ``diagramme_stabilite`` : foyer et CDG le long du corps, en fonction du Mach, sous la silhouette ;
+- ``lieu_des_poles`` : pôles des oscillations d'incidence et de lacet, colorés par le Mach.
+
+Toutes passent par cfd-plot (style ``paper``, ``new_figure``, ``set_title``…), comme
+les figures en lot.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from . import entete as en
+from . import silhouette as sh
+from . import specs as sp
+
+BLEU_TITRE = "#1F3A5F"
+
+
+def _style() -> None:
+    import cfd_plot as cp
+
+    cp.use_style("paper")
+
+
+def _sans_moteur(fig: Any) -> None:
+    """Le style ``paper`` active une mise en page automatique : ces planches placent tout elles-mêmes."""
+    from cfd_plot._compat import figure_disable_layout
+
+    figure_disable_layout(fig)
+
+
+def _entete(fig: Any, titre: str, sous_titre: str) -> None:
+    fig.text(0.5, 0.985, titre, ha="center", va="top", fontsize=13, fontweight="bold", color="black",
+             fontfamily="TeX Gyre Heros")
+    fig.text(0.5, 0.952, sous_titre, ha="center", va="top", fontsize=9.5, color="0.45", fontfamily="TeX Gyre Heros")
+
+
+# -- carte d'identité ---------------------------------------------------------------
+
+
+def _bloc(ax: Any, titre: str, lignes: list[tuple[str, str]], *, taille: float = 8.5) -> None:
+    """Un bloc « libellé ……… valeur » dans ``ax`` (axes masqués)."""
+    from matplotlib.patches import Rectangle
+
+    ax.set_axis_off()
+    ax.text(0.0, 1.0, titre, transform=ax.transAxes, ha="left", va="top", fontsize=10.5, color=BLEU_TITRE,
+            fontfamily="TeX Gyre Heros")
+    ax.plot([0.0, 1.0], [0.935, 0.935], transform=ax.transAxes, color=BLEU_TITRE, lw=0.8, clip_on=False)
+    pas = min(0.105, 0.88 / max(len(lignes), 1))
+    for i, (libelle, valeur) in enumerate(lignes):
+        y = 0.88 - i * pas
+        if i % 2 == 0:
+            ax.add_patch(Rectangle((0.0, y - pas * 0.78), 1.0, pas * 0.95, transform=ax.transAxes,
+                                   facecolor="#F2F4F7", edgecolor="none", zorder=0))
+        ax.text(0.015, y - pas * 0.3, libelle, transform=ax.transAxes, ha="left", va="center", fontsize=taille,
+                color="0.15")
+        ax.text(0.985, y - pas * 0.3, valeur, transform=ax.transAxes, ha="right", va="center", fontsize=taille,
+                color="black")
+
+
+def _chiffre(at: Any, section: str, debut: str) -> list[tuple[str, str]]:
+    bilan = at.bilans.get(section)
+    if bilan is None:
+        return []
+    return [(k, v) for k, v in bilan.chiffres if k.startswith(debut)]
+
+
+def _regrouper_ca0(chiffres: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """« CA0 PLEIN M 0,50 » × 3 → une ligne par configuration : « CA0 PLEIN (M 0,50 · 1,10 · 2) »."""
+    import re
+
+    groupes: dict[str, tuple[list[str], list[str]]] = {}
+    for cle, valeur in chiffres:
+        m = re.fullmatch(r"CA0 (.+) M (\S+)", cle)
+        if m is None:
+            return chiffres
+        machs, valeurs = groupes.setdefault(m.group(1), ([], []))
+        machs.append(m.group(2))
+        valeurs.append(valeur)
+    return [(f"CA0 {nom} (M {' · '.join(machs)})", " · ".join(valeurs)) for nom, (machs, valeurs) in groupes.items()]
+
+
+def carte_identite(at: Any) -> Any:
+    import matplotlib.pyplot as plt
+
+    _style()
+    v, aero = at.v, at.aero
+    fig = plt.figure(figsize=(11.69, 8.27))
+    _sans_moteur(fig)
+    _entete(fig, f"Carte d'identité aérodynamique — {v.nom}",
+            f"Modèle {aero.modele.NOM} {aero.modele.VERSION} · bibliothèque {aero.modele.bibliotheque.__name__}"
+            f" · {len(v.configurations)} configuration(s) de masse")
+    grille = fig.add_gridspec(2, 3, height_ratios=[1.05, 1.6], left=0.04, right=0.96, top=0.87, bottom=0.04,
+                              hspace=0.12, wspace=0.10)
+    ax = fig.add_subplot(grille[0, :])
+    if at.sil is not None:
+        der = at.derivees(at.confs[0])
+        foyers: list[tuple[float, str, str]] = []
+        for m, couleur in ((0.5, sh.COULEUR_FOYER), (1.5, "#7B241C")):
+            if der["mach"].min() <= m <= der["mach"].max():
+                x = float(np.interp(m, der["mach"], der["x_foyer"]))
+                if foyers and abs(x - foyers[0][0]) < 0.01 * at.sil.longueur:
+                    # deux foyers confondus à l'échelle de la fusée : un symbole, deux Mach
+                    foyers[0] = (foyers[0][0], f"{foyers[0][1]} et {en.nombre(m)}", foyers[0][2])
+                else:
+                    foyers.append((x, f"Foyer M {en.nombre(m)}", couleur))
+        cdg = [(c.xg, f"CDG {c.nom.lower()}") for c in at.confs]
+        sh.dessiner(ax, at.sil, cdg=cdg, foyers=foyers, police=8.0, taille_symbole=0.5 * at.sil.diametre)
+        _cotation(ax, at.sil)
+    else:
+        ax.set_axis_off()
+        ax.text(0.5, 0.5, "CAO non déclarée (vehicule.yaml, section maquette)", ha="center", va="center",
+                transform=ax.transAxes, color="0.5", fontsize=10)
+
+    # géométrie et références
+    geo = [("Longueur de référence L", f"{en.nombre(aero.l_ref)} m"),
+           ("Surface de référence S", f"{aero.s_ref * 1e4:.1f} cm²".replace(".", ",")),
+           ("Point de référence des moments", f"x = {en.nombre(aero.x_ref)} m"),
+           ("Origine du repère", "culot, x vers le nez")]
+    if at.sil is not None:
+        geo[:0] = [("Longueur hors tout (CAO)", f"{en.nombre(at.sil.longueur)} m"),
+                   ("Diamètre du corps (CAO)", f"{en.nombre(at.sil.diametre)} m"),
+                   ("Envergure (CAO)", f"{en.nombre(at.sil.envergure)} m")]
+    geo += [(f"Domaine {n}", _texte_domaine(aero, n)) for n in sorted(aero.domaines)]
+    _bloc(fig.add_subplot(grille[1, 0]), "Géométrie et modèle", geo)
+
+    masses = []
+    for c in at.confs:
+        masses.append((f"{c.libelle}", f"{en.nombre(c.masse)} kg"))
+        masses.append(("    CDG", f"x = {en.nombre(c.xg)} m"))
+        if c.inerties:
+            masses.append(("    Ixx · Iyy · Izz", f"{en.nombre(c.ixx)} · {en.nombre(c.iyy)} · {en.nombre(c.izz)} kg·m²"))
+        masses.append(("    Propulsion", "allumée" if c.ipropu else "éteinte"))
+    plans = {"dm": "tangage", "dn": "lacet", "dl": "roulis"}
+    butees = [f"{plans.get(k, k)} ±{en.nombre(b)}°" for k, b in v.butees.items() if b is not None]
+    masses.append(("Butées des gouvernes", ", ".join(butees) or "non déclarées"))
+    masses.append(("Facteur de charge admissible", f"{en.nombre(v.nz_max)} g" if v.nz_max else "non déclaré"))
+    if v.propulsion is not None:
+        p = v.propulsion
+        masses.append(("Poussée · durée · Isp", f"{en.nombre(p.poussee)} N · {en.nombre(p.duree)} s · "
+                                               f"{en.nombre(p.isp)} s"))
+    _bloc(fig.add_subplot(grille[1, 1]), "Masses, gouvernes, propulsion", masses)
+
+    aeroc = []
+    d = at.derivees(at.confs[0])  # CNα ne dépend pas du CDG
+    machs_cna = [m for m in (0.5, 1.5) if d["mach"].min() <= m <= d["mach"].max()]
+    if machs_cna:
+        valeurs = " · ".join(f"{float(np.interp(m, d['mach'], d['CNa_rad'])):.2f}" for m in machs_cna)
+        aeroc.append((f"CNα (M {' · '.join(en.nombre(m) for m in machs_cna)})", f"{valeurs} /rad"))
+    for section, debut in (("D_STABILITE", "Marge"), ("D_STABILITE", "Foyer"), ("B_POLAIRES", "CA0"),
+                           ("E_EQUILIBRE", "α équilibré"), ("F_MANOEUVRABILITE", "nz"),
+                           ("G_DYNAMIQUE", "Oscillation"), ("H_PERFORMANCES", "Δv"), ("H_PERFORMANCES", "Portée")):
+        trouves = _chiffre(at, section, debut)
+        aeroc += _regrouper_ca0(trouves) if debut == "CA0" else trouves
+    aeroc = [(k, v.replace(".", ",") if any(ch.isdigit() for ch in v) else v) for k, v in aeroc]
+    _bloc(fig.add_subplot(grille[1, 2]), "Chiffres clés", aeroc[:16], taille=7.8)
+    return fig
+
+
+def _texte_domaine(aero: Any, numero: int) -> str:
+    nom, conditions = aero.modele.DOMAINES[numero]
+    morceaux = []
+    for param, (lo, hi) in conditions.items():
+        if lo is None:
+            morceaux.append(f"{param} < {en.nombre(hi)}")
+        elif hi is None:
+            morceaux.append(f"{param} ≥ {en.nombre(lo)}")
+        else:
+            morceaux.append(f"{en.nombre(lo)} ≤ {param} < {en.nombre(hi)}")
+    return f"{nom} : {', '.join(morceaux)}".replace("mach", "M")
+
+
+def _cotation(ax: Any, sil: Any) -> None:
+    """La cote de longueur sous la silhouette."""
+    y = -max(abs(sil.z_min), abs(sil.z_max)) * 1.65
+    ax.annotate("", xy=(sil.x_min, y), xytext=(sil.x_max, y),
+                arrowprops={"arrowstyle": "<->", "color": "0.35", "lw": 0.7, "shrinkA": 0, "shrinkB": 0})
+    ax.text((sil.x_min + sil.x_max) / 2, y, f" {en.nombre(sil.longueur)} m ", ha="center", va="center",
+            fontsize=7.5, color="0.35", bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.5})
+    # nez à gauche : x_max est le bord gauche
+    ax.text(sil.x_max, y, "nez  ", ha="right", va="center", fontsize=7, color="0.45")
+    ax.text(sil.x_min, y, "  culot", ha="left", va="center", fontsize=7, color="0.45")
+
+
+# -- domaine du modèle --------------------------------------------------------------
+
+
+def domaine_modele(at: Any) -> Any:
+    import cfd_plot as cp
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+
+    _style()
+    aero = at.aero
+    machs = np.asarray(at.g.mach, dtype=float)
+    fig = plt.figure(figsize=(9.0, 6.4))
+    _sans_moteur(fig)
+    grille = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.9], hspace=0.32, left=0.08, right=0.97, top=0.86,
+                              bottom=0.04)
+    ax = fig.add_subplot(grille[0])
+    from cfd_plot.palettes import DEFAULT_PALETTE
+
+    # les couleurs des bandes de domaine (plot_domains) : la valeur n prend la n-ième couleur
+    couleurs = cp.palette_colors(DEFAULT_PALETTE, n=max(aero.domaines) + 1)
+    teinte = {0: "#D5D8DC", **{n: couleurs[n] for n in aero.domaines}}
+    bords = np.concatenate([[machs[0]], (machs[1:] + machs[:-1]) / 2, [machs[-1]]])
+    for j, c in enumerate(at.confs):
+        idomai = at.aero.calculer(aero.plan(aero.config(c), mach=machs))["idomai"].to_numpy()
+        for k, i in enumerate(idomai):
+            ax.broken_barh([(bords[k], bords[k + 1] - bords[k])], (j - 0.32, 0.64), facecolors=teinte[int(i)],
+                           edgecolors="none", alpha=0.85 if i else 1.0, hatch="////" if not i else None)
+    ax.set_yticks(range(len(at.confs)), [c.libelle for c in at.confs])
+    ax.set_ylim(-0.6, len(at.confs) - 0.4)
+    ax.invert_yaxis()
+    ax.set_xlim(bords[0], bords[-1])
+    ax.set_xlabel(r"Nombre de Mach, $M$ (-)")
+    for m in at.g.mach_polaires:
+        ax.axvline(m, color="0.25", lw=0.5, ls=(0, (2, 2)), zorder=3)
+    poignees = [Patch(facecolor=teinte[n], label=aero.domaines[n]) for n in sorted(aero.domaines)]
+    poignees.append(Patch(facecolor=teinte[0], hatch="////", label="hors domaine (idomai = 0)"))
+    ax.legend(handles=poignees, loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=len(poignees), fontsize=7.5,
+              frameon=False)
+    ax.minorticks_on()
+    ax.tick_params(axis="y", which="minor", left=False)
+    fig.text(0.5, 0.985, "Domaine du modèle — idomai le long du Mach", ha="center", va="top", fontsize=11,
+             fontweight="bold", fontfamily="TeX Gyre Heros")
+    fig.text(0.5, 0.95, "α = β = 0, gouvernes au neutre, CDG et propulsion de chaque configuration · "
+             "pointillés : Mach des polaires", ha="center", va="top", fontsize=8.5, color="0.45",
+             fontfamily="TeX Gyre Heros")
+    # les bornes des paramètres standard
+    bas = fig.add_subplot(grille[1])
+    bas.set_axis_off()
+    ignores = set(getattr(aero.modele, "PARAMETRES_IGNORES", ()))
+    lignes = []
+    for nom in aero.parametres:
+        lo, hi = aero.bornes[nom]
+        unite = aero.modele.PARAMETRES.get(nom, "") if isinstance(aero.modele.PARAMETRES, dict) else ""
+        lignes.append((nom, "—" if lo is None else en.nombre(lo), "—" if hi is None else en.nombre(hi),
+                       "ignoré par ce code" if nom in ignores else "", str(unite)))
+    entetes = ("Paramètre", "min", "max", "", "Sens")
+    colonnes = (0.0, 0.17, 0.27, 0.37, 0.52)
+    n = len(lignes) + 1
+    pas = 1.0 / n
+    for k, x in enumerate(colonnes):
+        bas.text(x, 1.0, entetes[k], transform=bas.transAxes, fontsize=8.5, color=BLEU_TITRE, va="top",
+                 fontfamily="TeX Gyre Heros")
+    for i, ligne in enumerate(lignes):
+        y = 1.0 - (i + 1) * pas
+        if i % 2 == 0:
+            from matplotlib.patches import Rectangle
+
+            bas.add_patch(Rectangle((-0.01, y - pas * 0.85), 1.02, pas, transform=bas.transAxes,
+                                    facecolor="#F2F4F7", edgecolor="none", zorder=0))
+        for k, x in enumerate(colonnes):
+            texte = ligne[k] if k < 4 else _court(ligne[4])
+            bas.text(x, y, texte, transform=bas.transAxes, fontsize=7.6, va="top",
+                     color="0.55" if ligne[3] else "black", family="monospace" if k == 0 else None)
+    return fig
+
+
+def _court(texte: str, n: int = 70) -> str:
+    return texte if len(texte) <= n else texte[: n - 1] + "…"
+
+
+# -- diagramme de stabilité -------------------------------------------------------------
+
+
+def diagramme_stabilite(at: Any) -> Any:
+    import cfd_plot as cp
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import ConnectionPatch, Rectangle
+
+    _style()
+    der = {c.nom: at.derivees(c) for c in at.confs}
+    d0 = der[at.confs[0].nom]
+    x_f, x_fb = d0["x_foyer"].to_numpy(), d0["x_foyer_route"].to_numpy()
+    xs = np.concatenate([x_f[np.isfinite(x_f)], x_fb[np.isfinite(x_fb)], [c.xg for c in at.confs]])
+    lo, hi = float(xs.min()), float(xs.max())
+    marge = 0.25 * (hi - lo) + 0.05
+    lo, hi = lo - marge, hi + marge
+    avec_sil = at.sil is not None
+    fig = plt.figure(figsize=(9.0, 7.2 if avec_sil else 5.6))
+    _sans_moteur(fig)
+    if avec_sil:
+        grille = fig.add_gridspec(2, 1, height_ratios=[1.0, 2.4], hspace=0.12, left=0.10, right=0.80, top=0.90,
+                                  bottom=0.09)
+        haut = fig.add_subplot(grille[0])
+        sh.dessiner(haut, at.sil, etiquettes=False, taille_symbole=0.4 * at.sil.diametre,
+                    cdg=[(c.xg, "") for c in at.confs], foyers=[(float(np.nanmedian(x_f)), "", sh.COULEUR_FOYER)])
+        h = max(abs(at.sil.z_min), abs(at.sil.z_max))
+        cadre = Rectangle((lo, -h * 1.2), hi - lo, 2.4 * h, facecolor="none", edgecolor="0.3", lw=0.8,
+                          ls=(0, (3, 2)), zorder=7)
+        haut.add_patch(cadre)
+        ax = fig.add_subplot(grille[1])
+    else:
+        # sans CAO : même raison, la grille porte les marges (subplots_adjust est sans effet ici)
+        ax = fig.add_subplot(fig.add_gridspec(1, 1, left=0.10, right=0.80, top=0.86, bottom=0.11)[0])
+    machs = d0["mach"].to_numpy()
+    ax.plot(x_f, machs, color=sh.COULEUR_FOYER, lw=1.6, label=r"Foyer en tangage $x_F$", zorder=4)
+    ax.plot(x_fb, machs, color=sh.COULEUR_FOYER_ROUTE, lw=1.2, ls=(0, (5, 2)),
+            label=r"Foyer de route $x_{F\beta}$", zorder=4)
+    for i, c in enumerate(at.confs):
+        couleur = sp.COULEURS[i % 6]
+        ax.axvline(c.xg, color=couleur, lw=1.3, ls=sp.TRAITS[i % 6], zorder=3, label=f"CDG {c.libelle.lower()}")
+        ax.fill_betweenx(machs, x_f, c.xg, where=c.xg > x_f, color=couleur, alpha=0.08, lw=0, zorder=1)
+        # la marge, cotée au Mach le plus bas du domaine
+        d = der[c.nom]
+        dom = d[d["idomai"] > 0]
+        if not dom.empty:
+            # une configuration par hauteur : les flèches ne se recouvrent pas
+            m = float(dom["mach"].iloc[min(len(dom) - 1, (len(dom) * (1 + 3 * i)) // (3 * len(at.confs) + 1))])
+            xf = float(np.interp(m, d["mach"], d["x_foyer"]))
+            ax.annotate("", xy=(xf, m), xytext=(c.xg, m),
+                        arrowprops={"arrowstyle": "<->", "color": couleur, "lw": 0.8, "shrinkA": 0, "shrinkB": 0})
+            mg = float(np.interp(m, d["mach"], d["marge"]))
+            ax.text((xf + c.xg) / 2, m, f"{en.nombre(mg)} cal", ha="center", va="bottom", fontsize=7.5,
+                    color=couleur, bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.6, "alpha": 0.85})
+    ax.set_xlim(hi, lo)  # nez à gauche, comme la silhouette
+    ax.set_ylim(machs.min(), machs.max())
+    ax.set_xlabel(r"Position depuis le culot, $x$ (m)")
+    ax.set_ylabel(r"Nombre de Mach, $M$ (-)")
+    ax.minorticks_on()
+    ax.grid(True, which="major", color="0.85", lw=0.5)
+    ax.grid(True, which="minor", color="0.93", lw=0.4, ls=(0, (1, 2)))
+    cp.make_legend(ax, loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=8)
+    if avec_sil:
+        for x in (lo, hi):
+            fig.add_artist(ConnectionPatch(xyA=(x, -h * 1.2), coordsA=haut.transData, xyB=(x, 1.0),
+                                           coordsB=ax.get_xaxis_transform(), color="0.4", lw=0.6, ls=(0, (3, 2))))
+    fig.text(0.5, 0.985, "Diagramme de stabilité — foyer et CDG le long du corps", ha="center", va="top",
+             fontsize=11, fontweight="bold", fontfamily="TeX Gyre Heros")
+    fig.text(0.5, 0.95, "Stable tant que le CDG est devant le foyer (vers le nez, à gauche) · zone teintée : marge "
+             "statique", ha="center", va="top", fontsize=8.5, color="0.45", fontfamily="TeX Gyre Heros")
+    return fig
+
+
+# -- lieu des pôles ------------------------------------------------------------------------
+
+
+def lieu_des_poles(at: Any, modes: dict[str, Any]) -> Any:
+    import cfd_plot as cp
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import Normalize
+    from matplotlib.lines import Line2D
+
+    _style()
+    noms = list(modes)
+    # marges dans la grille : le moteur de mise en page neutralisé (``_sans_moteur``) laisse une
+    # PlaceHolderLayoutEngine qui rend ``subplots_adjust`` sans effet
+    fig, axes = plt.subplots(1, len(noms), figsize=(5.2 * len(noms) + 0.8, 5.0), squeeze=False,
+                             gridspec_kw={"top": 0.84, "bottom": 0.2, "left": 0.08, "right": 0.88, "wspace": 0.28})
+    _sans_moteur(fig)
+    axes = axes[0]
+    tous = np.concatenate([np.concatenate([t[f"{m}_pole{k}"].to_numpy() for m in ("tangage", "lacet") for k in (1, 2)])
+                           for t in modes.values()])
+    tous = tous[np.isfinite(tous)]
+    re_min, im_max = float(min(tous.real.min(), 0.0)), float(np.abs(tous.imag).max())
+    norme = Normalize(float(at.g.mach.min()), float(at.g.mach.max()))
+    cmap = plt.get_cmap("viridis")
+    altitudes = sorted({float(a) for t in modes.values() for a in t["altitude"]})
+    extremes = [altitudes[0], altitudes[-1]] if len(altitudes) > 1 else altitudes
+    for ax, nom in zip(axes, noms):
+        t = modes[nom]
+        for mode, marqueur in (("tangage", "o"), ("lacet", "^")):
+            for alt in extremes:
+                s = t[t["altitude"] == alt].sort_values("mach")
+                plein = alt == extremes[0]
+                for k in (1, 2):
+                    p = s[f"{mode}_pole{k}"].to_numpy()
+                    ax.plot(p.real, p.imag, color="0.75", lw=0.6, zorder=1)
+                    if plein:
+                        ax.scatter(p.real, p.imag, c=s["mach"], cmap=cmap, norm=norme, marker=marqueur, s=16,
+                                   linewidths=0.8, edgecolors="face", zorder=3)
+                    else:
+                        ax.scatter(p.real, p.imag, marker=marqueur, s=16, linewidths=0.8, facecolors="none",
+                                   edgecolors=cmap(norme(s["mach"].to_numpy())), zorder=3)
+        ax.axvspan(0, abs(re_min) * 0.15 + 0.1, color="#F5B7B1", alpha=0.35, lw=0, zorder=0)
+        ax.axvline(0, color="0.3", lw=0.7)
+        ax.axhline(0, color="0.3", lw=0.5)
+        r = max(abs(re_min), im_max) * 1.08
+        for zeta in (0.05, 0.1, 0.2, 0.4):
+            angle = np.arccos(zeta)
+            ax.plot([0, -r * np.cos(angle)], [0, r * np.sin(angle)], color="0.65", lw=0.5, ls=(0, (2, 2)), zorder=0.5)
+            ax.plot([0, -r * np.cos(angle)], [0, -r * np.sin(angle)], color="0.65", lw=0.5, ls=(0, (2, 2)), zorder=0.5)
+            # étiquette sur le rayon, juste avant qu'il sorte du cadre (bord gauche ou haut)
+            sortie = min(abs(re_min * 1.08) / np.cos(angle), im_max * 1.08 / np.sin(angle))
+            ax.text(-0.86 * sortie * np.cos(angle), 0.86 * sortie * np.sin(angle), f"ζ = {en.nombre(zeta)}",
+                    fontsize=6.5, color="0.4", ha="center", va="center", clip_on=True, zorder=2,
+                    bbox={"boxstyle": "round,pad=0.15", "facecolor": "white", "edgecolor": "none", "alpha": 0.85})
+        ax.set_xlim(re_min * 1.08, abs(re_min) * 0.15 + 0.1)
+        ax.set_ylim(-im_max * 1.08, im_max * 1.08)
+        ax.set_xlabel(r"Partie réelle (1/s)")
+        ax.set_ylabel(r"Partie imaginaire (rad/s)")
+        ax.text(0.98, 0.02, "instable", transform=ax.transAxes, ha="right", va="bottom", fontsize=7,
+                color="#922B21", rotation=90)
+        c = at.v.configurations[nom]
+        cp.set_title(ax, c.libelle, fontsize=9, color="0.3")
+        ax.minorticks_on()
+    barre = fig.colorbar(plt.cm.ScalarMappable(norm=norme, cmap=cmap), ax=list(axes), fraction=0.035, pad=0.02)
+    barre.set_label(r"Nombre de Mach, $M$ (-)")
+    poignees = [Line2D([], [], marker="o", ls="", color="0.3", label="oscillation d'incidence"),
+                Line2D([], [], marker="^", ls="", color="0.3", label="oscillation de lacet"),
+                Line2D([], [], marker="o", ls="", color="0.3", label=f"Z = {en.nombre(extremes[0])} m (marqueur plein)")]
+    if len(extremes) > 1:
+        poignees.append(Line2D([], [], marker="o", ls="", markerfacecolor="none", color="0.3",
+                               label=f"Z = {en.nombre(extremes[-1])} m (marqueur creux)"))
+    fig.legend(handles=poignees, loc="lower center", ncol=len(poignees), fontsize=7.5, frameon=False,
+               bbox_to_anchor=(0.45, 0.0))
+    fig.text(0.47, 0.975, "Lieu des pôles — oscillations d'incidence et de lacet", ha="center", va="top",
+             fontsize=11, fontweight="bold", fontfamily="TeX Gyre Heros")
+    fig.text(0.47, 0.93, "Couleur : Mach · rayons : amortissement réduit ζ constant · rotation de roulis découplée",
+             ha="center", va="top", fontsize=8.5, color="0.45", fontfamily="TeX Gyre Heros")
+    return fig

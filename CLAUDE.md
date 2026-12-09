@@ -650,6 +650,29 @@ not part of the Bash framework's runtime:
       the inverse relation; an axis that is not an input without it is refused). `combinaisons`:
       every node replayed for the product of the values of inputs the table neither drives nor
       fixes (combination 0 = defaults); `BilanTable.dependances()` names the input whose failure rate varies across its values (over the full product, combination 0 excluded — a default outside the combined values would otherwise get a rate of its own), else "lecture fausse". Proven on the real compiled code with 3 injected Fortran faults (wrong grid for CY; CX probe after the propulsion increment — passes at defaults, caught only by combinations as « dépend de ipropu »; DM/DN swapped at the 5D call). A NaN probe = NON_FINI.
+      **Computed axes** (user request: inverting arg.table → arg.input is often too painful, the
+      model computes the axis with `if`s) — `TableReference(dependances={"eta_tab":
+      Dependance(entrees=("eta", "mach"), relation=f | sonde="col", libres=, bornes={"eta": (lo,
+      hi)}, tolerance=, points_balayage=65)})`: declare what the axis depends on (the **direct**
+      relation in Python, or a probe where the code returns the axis it computed — the latter trusts
+      the code's computation, only the reading is judged; both behaviours tested), and
+      `core/resolution.resoudre(f(x, index), cibles, bornes, depart, tolerance)` finds the inputs
+      for every point (nodes, faces, cell points, polars) — `engine/dependances.py`, called from
+      `injection.piloter(..., evaluer)`. **Multiple solutions rule: closest to the model defaults**
+      (distance in fractions of the search bounds): 1 eq/1 unknown = scan (65 pts) + nearest
+      bracket + bisection to adjacent floats (discontinuities → unresolved, residual check); k×k =
+      damped Newton (FD Jacobian, pinv) from defaults then a start grid for unresolved points only;
+      more unknowns than equations = move k at a time (each subset, closest kept), the rest at
+      default, Newton on all as fallback. Default libres = entrees not piloted/fixed; the other
+      entrees are **held** (piloted at their value, so combinations skip them); axes sharing libres
+      form one system. Unresolved points → `ErreurTable` naming distinct axis values (never silently
+      skipped). `resume.json` key `axes_calcules` (not `dependances`, taken by combination
+      attribution); report « eta_tab = f(eta, mach) (résolu) »; inspection details. Example
+      `tables_modele.declarer_dczr_dependance` (`alpha_rad = alpha / DEG`, outside
+      `declarer_tables`): **bit-exact** on the 49 nodes where the inverse needed rtol 1e-12; DCMG by
+      dependance hits the φA = −180° cut (1050/5250 refused) — polar singularities stay
+      `vers_entrees`' job. Doc `00_DOC/03_LECTURE_TABLES.md` §4. Tests `tests/test_dependances.py`
+      (fake code with `if`s, relation & probe forms, the three table tests, polars).
       **N/TX/T tables** (user request: the format of their real code) — `TableReference.depuis_ntx(nom,
       nt, tx, valeurs, axes=…, **kw)`: `NT(K)` points per parameter, `TX(K, J)` grids with the
       **parameter as first index** (row padded past `NT(K)`, ignored), `T(N1…Nn)` values (exact dims, or
@@ -851,9 +874,18 @@ not part of the Bash framework's runtime:
       each call and returned as columns; `lire("bloc.var")` copies any COMMON variable),
       `modele_aero.py` (`ModeleAero`, the model's overlay, user design: `__init__()` takes no model
       argument; `calcul_aero_elementaire(df)` = the Fortran args as is — **what validation calls** — except init-phase args (`xref…lref`, `biaicx`), which are optional and take `DEFAUTS` when absent/empty (`completer_init`, user request; the generic `calcul_elementaire` still has no defaults); probes are optional (user request: a code not yet probed): `sondes=None` reads the `SONDES` blocks present and warns about absent ones (`sondes_absentes`), `True` requires them (validation's `charger_modele`), `False` reads none; `DEFAUTS_CALCUL` (user request) gives every AERCAL argument a value the model **never computes with** — the validation's "argument not driven by the table" point; `BORNES` (user request: `{arg: (min, max)}`, int bounds = int argument) and `COMBINAISONS` (the default `--combinaisons` values, the source of truth — no list in the test scripts any more) live in the class too, checked at construction (unknown arg, min > max, default/value out of bounds, real for an int); `ModeleF2py.combinaisons(N, par_variable)` / `combinaisons_depuis(["3", "alpha=5", "dm=0"])` + module-level `discretiser` (N regular values bounds included, 1 = midpoint, ints rounded and deduplicated, 12-decimal rounding); `--combinaisons [N] [VAR=N …]` on **all three table tests** (user request; `tables_modele.option_combinaisons` / `lire_combinaisons`; bad spec exits 1 before loading, output dir `combinaisons_3_alpha5`) — the package's `valider_bornes_tables` / `valider_interpolation_tables` take `combinaisons=` too: the product machinery (`produit_combinaisons`, `appeler_combine`, the `Combinable` mixin with `dependances()`) moved to `engine/injection.py`, shared by the three engines, the oracle is `np.tile`d across combinations, CSVs gain a `combinaison` column, reports a Combinaisons row and « … dépend de X » lines; polars stay at the defaults; `--combinaisons 3` = 874 719 judged calls, conforme, ~1 min; an odd level keeps the default in the product, which attribution needs (a CN probe after `+0.1·DN` is invisible to the defaults and to `COMBINAISONS`, `dn=3` catches and attributes it, `dn=2` only says « lecture fausse »); `generer_classe.py` emits `BORNES` (calcul args without one get `(v, v)  À RENSEIGNER`, init args commented) and `COMBINAISONS`; `VALIDATION*/tables_modele.DEFAUTS = ModeleAero.defauts_complets()` (no longer written there; `charger_modele` exits 1 if an argument lacks one; keys outside their phase refused at construction; the mechanism — `DEFAUTS`, `DEFAUTS_CALCUL`, `defauts_complets`, `defauts`, `completer_init` — lives in generic `ModeleF2py` with empty class defaults); three scripts in `OUTILS/` (user request: one per product), sharing `OUTILS/squelettes.py` (`arguments_communs`, `preparer` → `Contexte`, `verifier_classe`; user request: declaring defaults and filling the YAML by hand for a new code was error-prone), read the compiled module's f2py docstrings — `generer_classe.py` prints **one** paste-ready class head (user request: a single copy-paste) — from the `class …(ModeleF2py):` line through the defaults: docstring, `BIBLIOTHEQUE`/`DOSSIER`/`PHASES_INIT`/`PHASE_CALCUL`/`SONDES` (scalar-real COMMONs proposed as probes), `NOM`/`VERSION`/`PARAMETRES`/`DEFAUTS_PARAMETRES` (`--classe`/`--nom`/`--version`, else from `--depuis`), `DEFAUTS`/`DEFAUTS_CALCUL` one line per argument with its type, placeholders 0/0.0 marked `À RENSEIGNER` and counted, the COMMON list (`--sortie FICHIER` also writes it); `generer_yaml_elementaire.py` / `generer_yaml_calcul_aero.py` **write** `PYTHON/exemple_pdv_elementaire.yaml` / `exemple_pdv.yaml` (`--sortie FICHIER` elsewhere; both shipped files are generated, a test fails on drift; an existing differing file needs `--ecraser`, exit 1 otherwise; the calcul_aero one requires `--depuis` and a class with `PARAMETRES`, and writes nothing if the check below fails). `ModeleAero.DEFAUTS_PARAMETRES` = the `PARAMETRES` at the `DEFAUTS_CALCUL` point, never used to compute; the check asserts `vers_elementaire(DEFAUTS_PARAMETRES)` gives `DEFAUTS_CALCUL`, so both YAMLs give the same coefficients; `--depuis module:Classe` reuses an existing class's values and verifies it against the module (exit 1); tests `exec` the block as is, `class` line included and run the YAML; `OUTILS/domaines_validite.py` (user request, CMake target `domaines`, → `SORTIE/DOMAINES/`) maps every table declaration onto the AERCAL args — direct / via one axis (consignes reoriented when the relation decreases) / coupled (`alphat, phia`) / fixed (`fixes`), dependence **measured** on the node product — unions declarations sharing a probe (DCXB + DCXB_NEG halves), intersects across probes into a per-arg **common domain** (Mach [0.4, 1.8] limited by DCXP vs BORNES [0.3, 2]), draws `01_synthese`, `02_remplissage_<arg>` (one row per table + node histogram) and `03_plan_<a>_<b>` for coupled pairs, where the 1D common rectangle is *not* enough: the share of it outside the coupled grid (projected box contour, cell-centre sampling — node sampling biased by 4/n) is printed and hatched (~4 % α × β corners outside αT ≤ 20°; a side cut by a reading condition is flagged « hors condition » and does not limit the common domain); `OUTILS/generer_libelles.py` prints the `LIBELLES` block of `tables_modele.py` (keys = every axis then every table of `declarer_tables(modele)`, so it needs the built module; existing values kept, new keys `0  # À RENSEIGNER` with the table description / `PARAMETRES` meaning, obsolete keys left commented; the pasted block equals the file's, asserted for both copies); validation's `biaicx` is now the model's 0.0 (probes precede the bias; `generer_reference.py` pins 0.005, the value of the shipped CSVs);
-      `calcul_aero(df)` = standard `PARAMETRES` (CDG in mm body FLU, `propulsion` bool, `xref…lref`
-      optional from `DEFAUTS`) → `vers_elementaire` → elementary → `completer_sorties` (`etat`,
-      `modele`, `version`, `bibliotheque` — where extra output columns go); Fortran-convention
+      `calcul_aero(df, n_tirage, *, i_disp)` = standard `PARAMETRES` (user request: `mach, alpha,
+      beta, altitude, dl, dm, dn, ipropu, pp1–pp3, p, q, r, alpha_point, beta_point, xg_mm, yg_mm,
+      zg_mm` — CDG in mm body FLU, all mandatory; `PARAMETRES_IGNORES` = `dl, pp1–pp3` accepted,
+      warned when ≠ 0; `i_disp` 0 nominal / 1 dispersed, contradictions with `n_tirage` refused;
+      init args optional) → `vers_elementaire` → elementary → `completer_sorties`: ISA atmosphere
+      (`temperature … pdyn`, US1976 tables within 5e-6 — R differs in the 6th digit), damping from
+      `PYTHON/amortissement.yaml` (`clp, cmq, cmap, cnr, cnbp` per rad vs Mach → `*_tot`), **efforts**
+      `fx…mz` (N, N·m, FRD, at the CDG, `SREF`), **`idomai`** from `DOMAINES` written in the class
+      (half-open `min ≤ x < max` per parameter, overlap refused at construction — statically, since a
+      runtime check only fires when a row lands in the overlap; 0 outside `BORNES_PARAMETRES`, in no
+      domain or `ierr ≠ 0`), `etat`, `modele`, `version`, `bibliotheque` — where extra output columns
+      go; a class with empty `PARAMETRES` (generated skeleton) skips these checks); Fortran-convention
       columns mixed into standard ones are refused; a default column left empty on some rows takes
       its default). `csv=` on `calcul_elementaire` / `calcul_aero_elementaire` / `calcul_aero`
       (user request) writes the returned frame too (`ecrire_csv`: pandas' default `repr` floats —
@@ -883,8 +915,15 @@ not part of the Bash framework's runtime:
       FCY, BCZ, FCZ, FCL, BCM, FCM, BCN, FCN, FDCXP, FDCMG)`: biases/scale factors **drawn outside
       the model** (cfd-dispersion), kept in SAVE (DATA = neutral draw), applied by AERCAL to each
       table read right after its probe, `c' = B + F·c` (cfd-dispersion `lineaire`; CY, CL, ΔCX
-      propulsion, ΔCm gouvernes factor only), before increments/transport; `COMMON /PRBDSP/
-      VALID_DSP_*` = the value after dispersion. **All of it lives in `modele_aero.py`** (user
+      propulsion, ΔCm gouvernes factor only), before increments/transport; `COMMON /PRBDSP/`
+      brackets each dispersion (user convention, from their real code): `VALID_DSP_<C>_NOM` = the
+      **nominal** value right before dispersion, then `VALID_DSP_<C>` = after — the nominal is not
+      necessarily the table read (code may compute in between), so test 05, test 04's AERDSP
+      formulas and `vers_cfd_dispersion` all use the nominal; names in `ModeleAero.SONDE_NOMINALE`
+      / `SONDE_DISPERSEE` (`"valid_dsp_{c}_nom"`, `{c}` = lowercase coefficient),
+      `sondes_dispersion()`; `vers_cfd_dispersion(sondes=None|True|False)` (None adds what is
+      present, True names what is missing — was a silent skip ending in a `KeyError` on
+      `[CY, CY_nominal…]` for a code with other probe names). **All of it lives in `modele_aero.py`** (user
       request: `ModeleF2py` is generic and must not know dispersions or draws — a test greps its
       source). **Laws in YAML** (user request), `PYTHON/lois_dispersion.yaml` (`FICHIER_LOIS`):
       `convention`, then one cfd-dispersion law per coefficient **plus `arg_biais` (null = factor
@@ -922,13 +961,19 @@ not part of the Bash framework's runtime:
       `dispersion_modele.py` (laws/convention/mapping read from the model's YAML, probes, 4 flight points chosen so every
       coefficient is read, non-zero and varying; refused otherwise), engine `controle_dispersion.py`
       (both byte-identical in production): C1 drawn laws (`valider_lot`, Šidák), C2 laws **applied**
-      — (B, F) identified per draw by least squares of `valid_dsp = B + F·valid_tab` over the flight
+      — (B, F) identified per draw by least squares of `dispersed = B + F·nominal` over the flight
       points, then `valider_lot`, C3 identified = drawn, C4 response bit-for-bit, C5 delivered
       quantity vs `loi_combinee` (exact, support rebuilt from the components'), C6 neutral draw
-      changes nothing + table read independent of the draw. `--defaut lois` (ET doubled) → C1 C2 C5;
+      changes nothing + nominal independent of the draw. Probes from `dispersion_modele.SONDES`
+      (default `ModeleAero.sondes_dispersion()`), checked up front (`_verifier_sondes`: missing ones
+      named with the probes the code does return, exit 1); `TABLES` = coefficient → declared table
+      for the polars; the flat cfd-dispersion table for figures is built from `SONDES`
+      (`_tableau_plat`), not from the class naming. A Fortran build with `CY = 1.5·CY` between the
+      table and the nominal probe stays conforme (`test_dispersion_calcul_entre_table_et_dispersion`). `--defaut lois` (ET doubled) → C1 C2 C5;
       `--defaut modele` (CZ = F·(B + c)) → C2 C3 C4; Fortran faults (FCY↔FCL wiring → C2–C5;
-      dispersion before the table probe → C2 C3 C4 C6) tested. Figures ~60 s single-process
-      (`--jobs`). **Dispersed polars** (user request, no verdict): `polaires_dispersion.py`
+      dispersion before the nominal probe → C2 C3 C4 C6) tested. Figures ~60 s single-process
+      (`--jobs`, default −1 = every CPU, like test 03's polars: `n_jobs=-1` is the default of
+      `tracer_polaires`/`valider_interpolation_tables`, user request; CMake `VALIDATION_JOBS=-1`). **Dispersed polars** (user request, no verdict): `polaires_dispersion.py`
       (byte-identical in production) redraws test 03's polars (`tables_modele.POLAIRES`) of every
       dispersed table (`sonde` swapped to `valid_dsp_*`; DCZR/DCXB are not dispersed) with the fan
       of the lot's first `N_POLAIRES` = 50 draws (`--polaires N`, `--sans-polaires`; `--sans-figures`
@@ -948,6 +993,73 @@ not part of the Bash framework's runtime:
       +8 AERDSP formulas (26 controls); symmetries pin the biases that break them (`bcn` lateral,
       `bcz`/`bcm` longitudinal — a bias is an asymmetry). Test 06 REFERENCE CSVs regenerated with
       the 12 neutral columns (outputs unchanged, checked).
+    - **Inspection page** (user request: two goals — a support to *look at* the model, then an
+      official deliverable on an imposed template, still to do; HTML inspection first, generic) —
+      `ecrire_inspection(tables, chemin, lois=, libelles=, verifications=, metadonnees=, date=)`
+      (`inspection.py` façade, `00_DOC/07_INSPECTION.md`): **one self-contained HTML file**, no
+      network, classic `<script>`s on a `CFDI` namespace (Firefox refuses `import` in `file://`),
+      data inlined as JSON with every `<` written `\u003c`; `date=` makes it byte-reproducible.
+      Not a control, nothing judged. Per table: 1D cut (abscissa, one curve per node of a second
+      axis, other axes on node sliders or free interpolated values; beyond bounds ±10 % with the
+      *declared* consigne — `inatteignable`/undeclared sides never extended; `absolus` axes
+      mirrored; reading conditions hatch the abscissa / fade curves « (non lue) » / warn on a fixed
+      axis; dispersion band ±kσ or support), coloured numeric grid (click → cut), details (axes,
+      consignes, inversion, tolerance, SHA-256, checks). View state lives in the URL hash
+      (`#page=table&t=CX&bande=2&p.mach=0.95`) → headless-Chrome screenshots. Layers:
+      `core/lois.py` (the six cfd-dispersion law families without OpenTURNS — σ declared = ET/2 vs
+      the truncated law's own σ, support, density; matched against OpenTURNS when installed),
+      `core/singularites.py` (« nœuds à regarder »: residual vs the neighbours' line, scaled by the
+      axis median residual floored at 1e-4 × range, **min over axes** — a typo deviates in every
+      direction, a transonic bump only along Mach; measured on the 10 tables: 1 false positive,
+      ×10 and sign flips found 8/10; border nodes judged by other axes only, corners never),
+      `data/lois.py` (dict or YAML `{convention, lois}`, `arg_biais/arg_fe/table` keys),
+      `data/verifications.py` (any `resume.json`; table tests recognised by content —
+      lecture failing nodes from `RESULTATS/<T>.csv` `noeud` column, bornes faces, interpolation
+      groups; each result tied to its table version by `sha256_table` = `empreinte_table`, shown ≠
+      when different), `engine/inspection.py` (strict JSON, Fortran order), `report/inspection.py`
+      (assembly, mathtext → HTML), `report/inspection_web/` (package data; JS `00`–`40` DOM-free,
+      `90_main.js` UI). The page's interpolation is the bounds oracle's, checked against
+      `core/bornes.interpoler` via node (`tests/inspection_js/executer.js --oracle`). Example:
+      `OUTILS/inspecter_modele.py` (CMake target `inspection`, → `SORTIE/INSPECTION/`, reads the last
+      campaign's `<TEST>/SORTIE/RUN_VALIDATION` by default). Tests: `tests/test_inspection.py`,
+      `node tests/inspection_js/executer.js`, `test_modele_aero.py::test_inspection_du_modele`.
+    - **`01_EXEMPLE/MODELE_AERO/CARACTERISTIQUE_MODELE/`** (user request: the student rocket's
+      « carte d'identité », a *functional* validation — does the model describe a rocket that is
+      stable, trims, manoeuvres?). `caracteriser.py [--rapide] [--sections A…I] [--vehicule Y]
+      [--sortie D] [--sans-cao] [--sans-rapport] [--jobs N]` → `SORTIE/<section>/` (SVG+PNG),
+      `CARTE_IDENTITE.pdf` (`cfd_plot.pdf`), `RESUME.txt`. **Calls `calcul_aero` only, imports
+      nothing from `VALIDATION/`** (user rule: validation checks the code, this looks at the rocket).
+      Non-aero data in `vehicule.yaml` (configurations mass/CDG mm/inertia/ipropu, `gouvernes`
+      stops, `structure.nz_max`, `propulsion`, `maquette` read with cfd-trajcast conventions +
+      `x_modele`, `etude` grids): every section optional — missing data is a **warning** and the
+      script goes on without the dependent figures (tested with a YAML reduced to mass + CDG).
+      Model frame: x towards the nose, origin at the base; **drawn nose-left** everywhere (user
+      convention: `silhouette.dessiner` inverts x, the stability diagram's position axis too).
+      Vocabulary (user request): braquage *en tangage* / *en lacet*, never profondeur/direction.
+      Sections: A identity sheet + `idomai`
+      strips; B polars, CA0(M) with transonic zoom, M × α maps (+ delta); C control surfaces (δn has
+      no effect on Cn in this model — warned; α polars **folded by δm**, multiples of 5° within the
+      stop, only for quantities δm measurably moves — here Cm alone, the others named in the bilan;
+      an `Encart` pushes a legend of > 5 entries outside the axes); D CNα/Cmα/foyer/margins/route stability/x_CP +
+      stability diagram, the CAD silhouette with CDG and foyer **inset top right** of moment/stability
+      figures (`habillage.Encart`, y top raised so data stay under it); E trim (δm_eq…finesse_eq vs
+      α_eq and vs δm_eq, nz_eq, trimmed polar with iso-finesse, δm_eq map cropped two α steps above
+      the last trim); F nz_eq max map (M × Z, nz admissible as a white iso-line named in the
+      subtitle), limits, level flight maps; G incidence/yaw/roll modes, maps, pole locus; H drag,
+      thrust excess, finesse max, Breguet map, glide, Δv; I dispersed polars (cfd-dispersion hook).
+      Everything through `batch_plot`/`batch_carto` + picklable hooks (`carac/habillage.py`,
+      `carac/entete.py`: French titles, `M = 0,95` legends, crossed config × altitude legends
+      **factorised** into colour = condition + linestyle = configuration). Map rules: round shared
+      levels (`specs.niveaux`), diverging scale only when the field changes sign, dotted = out of
+      the model's domain (`Equilibre="HORS"` treated as ok-but-blank), cross-hatched = not
+      trimmable, legend of the hatches in a grey subtitle (`SousTitreCarte`, which also shortens a
+      colourbar label taller than its bar — after `fig.draw_without_rendering()`, constrained layout
+      has not placed it at hook time). « Max within the stop » quantities (nz_eq max, α_eq max,
+      finesse max) are interpolated **at the exact stop** (`equilibre.a_la_butee`), else they step by
+      one α grid step and the iso-lines staircase. Hand-made sheets (`carac/planches.py`) disable
+      the paper style's layout engine; margins then go through the **gridspec** — the placeholder
+      engine left behind makes `subplots_adjust` a no-op. Tests: `tests/test_caracteristique_modele.py`
+      (hand cases + quick end-to-end runs, skipped without the built module).
 - **`tools/cfd-doe/`** — CFD design of experiments. Phase 1 (done): reduce the input domain
   (`alpha, beta, DL, DM, DN`, degrees) to the **sub-domains actually worth computing**, from the
   trajectory type and the vehicle's symmetries; phase 2 (done): fill them — `cfd-doe remplir`. CLI `cfd-doe domaine ETUDE.yaml | --traj … --sym … --alpha

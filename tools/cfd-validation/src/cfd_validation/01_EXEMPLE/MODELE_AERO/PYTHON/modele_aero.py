@@ -5,6 +5,7 @@
     modele = ModeleAero()                              # charge aerolib, rien d'autre
     sortie = modele.calcul_aero(df)                    # paramètres standard → sorties (tirage neutre)
     sortie = modele.calcul_aero(df, n_tirage=300)      # 300 tirages × chaque ligne de df
+    sortie = modele.calcul_aero(df, 300, i_disp=1)     # idem, la dispersion demandée explicitement
     modele.calcul_aero(df, csv="resultats.csv")        # idem, et écrit en CSV
     brut = modele.calcul_aero_elementaire(df_f)        # arguments Fortran tels quels → sorties + sondes
     plat = modele.vers_cfd_dispersion(sortie)          # la sortie au format de cfd-dispersion
@@ -19,10 +20,28 @@ Deux niveaux :
   d'init sont facultatifs : absents, ou vides sur une ligne, ils prennent
   ``defauts_init()`` ; ceux de AERCAL restent obligatoires.
 - ``calcul_aero(df)`` : les paramètres tels qu'on les donne d'habitude
-  (``PARAMETRES``), convertis en arguments élémentaires par
-  ``vers_elementaire``, puis les sorties complétées par ``completer_sorties``
-  (nom et version du modèle, état lisible de IERR…). C'est là qu'on ajoute
-  toute grandeur à retrouver dans le vecteur de sortie.
+  (``PARAMETRES`` : Mach, altitude, incidence, dérapage, braquages, propulsion,
+  paramètres propulsifs, vitesses angulaires, CDG), convertis en arguments
+  élémentaires par ``vers_elementaire``, puis les sorties complétées par
+  ``completer_sorties`` : atmosphère standard, vitesse et pression dynamique,
+  amortissement, coefficients totaux, **efforts** (forces et moments, N et N·m),
+  domaine ``idomai``, nom et version du modèle, état lisible de IERR. C'est là
+  qu'on ajoute toute grandeur à retrouver dans le vecteur de sortie.
+
+**Ce que la surcouche ajoute au Fortran**, et qui est donc à elle :
+
+- l'atmosphère standard (``atmosphere_isa``), pour passer du Mach et de
+  l'altitude à la vitesse et à la pression dynamique ;
+- l'amortissement (``amortissement.yaml``, ``FICHIER_AMORTISSEMENT``) : le
+  Fortran n'a pas de dérivées dynamiques, la surcouche ajoute
+  ``clp·p* ; cmq·q* + cmap·α̇* ; cnr·r* + cnbp·β̇*`` à ses moments ;
+- les efforts dimensionnels, avec ``SREF`` et la longueur de référence ``lref`` ;
+- le **domaine** du point (``DOMAINES``, ``BORNES_PARAMETRES``) : ``idomai`` = 1
+  subsonique, 2 transsonique, 3 supersonique, 0 hors domaine de validité.
+
+``dl``, ``pp1``, ``pp2``, ``pp3`` sont acceptés (l'interface standard les a)
+mais ce code ne les utilise pas : une valeur non nulle donne un avertissement
+(``PARAMETRES_IGNORES``).
 
 **Valeurs par défaut** : celles de AERINI et AERCFG sont dans
 ``defauts_init.yaml`` (``FICHIER_DEFAUTS``, une section par phase) ; celles de
@@ -64,11 +83,14 @@ OUTILS/generer_yaml_lois.py).
 from __future__ import annotations
 
 import importlib
+import math
+import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any, ClassVar, NamedTuple
 
+import numpy as np
 import pandas as pd
 from modele_f2py import ErreurModele, ModeleF2py, ecrire_csv
 
@@ -83,6 +105,56 @@ ETATS = {
     IERR_HORS_DOMAINE: "hors grille (saturé ou extrapolé)",
     IERR_IPROPU: "ipropu invalide",
 }
+
+#: Domaine d'un point hors de ``BORNES_PARAMETRES``, ou que le code n'a pas calculé nominalement.
+IDOMAI_HORS = 0
+NOM_HORS_DOMAINE = "hors domaine"
+
+# Atmosphère standard (ISA 1976, altitude géopotentielle) : constantes et couches jusqu'à 47 km
+G0 = 9.80665  # m/s²
+R_AIR = 287.05287  # J/(kg·K)
+GAMMA = 1.4
+#: (base de la couche (m), gradient de température (K/m)), de bas en haut
+COUCHES_ISA = ((0.0, -0.0065), (11000.0, 0.0), (20000.0, 0.001), (32000.0, 0.0028), (47000.0, 0.0))
+T_SOL, P_SOL = 288.15, 101325.0
+
+
+def _bases_isa() -> tuple[tuple[float, float, float, float], ...]:
+    """(base, gradient, température, pression) de chaque couche, en remontant depuis le sol."""
+    bases = []
+    t, p = T_SOL, P_SOL
+    for i, (h0, a) in enumerate(COUCHES_ISA):
+        bases.append((h0, a, t, p))
+        if i + 1 < len(COUCHES_ISA):
+            h1 = COUCHES_ISA[i + 1][0]
+            t1 = t + a * (h1 - h0)
+            p = p * (t1 / t) ** (-G0 / (a * R_AIR)) if a != 0.0 else p * math.exp(-G0 * (h1 - h0) / (R_AIR * t))
+            t = t1
+    return tuple(bases)
+
+
+BASES_ISA = _bases_isa()
+
+
+def atmosphere_isa(altitude: Any) -> dict[str, np.ndarray]:
+    """Atmosphère standard à l'altitude géopotentielle ``altitude`` (m, de 0 à 51 km).
+
+    Rend ``temperature`` (K), ``pression`` (Pa), ``rho`` (kg/m³) et ``son`` (vitesse du
+    son, m/s), en tableaux. Hors de [0, 51 000 m] : erreur, jamais une extrapolation.
+    """
+    h = np.atleast_1d(np.asarray(altitude, dtype=float))
+    if not np.all(np.isfinite(h)) or h.min() < 0.0 or h.max() > 51000.0:
+        raise ErreurModele(f"altitude hors de [0, 51 000] m (atmosphère standard) : {h.min():g} … {h.max():g}")
+    bases = np.array([b[0] for b in BASES_ISA])
+    i = np.clip(np.searchsorted(bases, h, side="right") - 1, 0, len(BASES_ISA) - 1)
+    h0, a, t0, p0 = (np.array([b[k] for b in BASES_ISA])[i] for k in range(4))
+    t = t0 + a * (h - h0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        gradient = p0 * (t / t0) ** (-G0 / (np.where(a == 0.0, 1.0, a) * R_AIR))
+    isotherme = p0 * np.exp(-G0 * (h - h0) / (R_AIR * t0))
+    p = np.where(a == 0.0, isotherme, gradient)
+    return {"temperature": t, "pression": p, "rho": p / (R_AIR * t), "son": np.sqrt(GAMMA * R_AIR * t)}
+
 
 #: Colonne du numéro de tirage, celle qu'attend cfd-dispersion (``COLONNE_NUMERO``).
 COLONNE_TIRAGE = "tirage"
@@ -118,32 +190,98 @@ class ModeleAero(ModeleF2py):
     NOM: ClassVar[str] = "MODELE_AERO"
     VERSION: ClassVar[str] = "1.0"
 
-    #: Paramètres de ``calcul_aero`` et leur sens.
+    #: Paramètres de ``calcul_aero`` et leur sens : l'interface standard, toutes obligatoires.
     PARAMETRES: ClassVar[dict[str, str]] = {
-        "mach":       "nombre de Mach",
-        "alpha":      "incidence (deg)",
-        "beta":       "dérapage (deg)",
-        "xg_mm":      "CDG, axes corps FLU : x vers l'avant (mm)",
-        "yg_mm":      "CDG, axes corps FLU : y vers la gauche (mm)",
-        "zg_mm":      "CDG, axes corps FLU : z vers le haut (mm)",
-        "propulsion": "propulsion allumée (booléen)",
-        "dm":         "braquage de profondeur (deg)",
-        "dn":         "braquage de direction (deg)",
+        "mach":        "nombre de Mach",
+        "alpha":       "incidence (deg)",
+        "beta":        "dérapage (deg)",
+        "altitude":    "altitude géopotentielle, atmosphère standard (m)",
+        "dl":          "braquage en roulis (deg)",
+        "dm":          "braquage en tangage (deg)",
+        "dn":          "braquage en lacet (deg)",
+        "ipropu":      "propulsion : 0 éteinte, 1 allumée",
+        "pp1":         "paramètre propulsif 1",
+        "pp2":         "paramètre propulsif 2",
+        "pp3":         "paramètre propulsif 3",
+        "p":           "vitesse de roulis, axes corps FRD (deg/s)",
+        "q":           "vitesse de tangage, axes corps FRD (deg/s)",
+        "r":           "vitesse de lacet, axes corps FRD (deg/s)",
+        "alpha_point": "dérivée de l'incidence (deg/s)",
+        "beta_point":  "dérivée du dérapage (deg/s)",
+        "xg_mm":       "CDG, axes corps FLU : x vers l'avant (mm)",
+        "yg_mm":       "CDG, axes corps FLU : y vers la gauche (mm)",
+        "zg_mm":       "CDG, axes corps FLU : z vers le haut (mm)",
     }
+    #: Paramètres de l'interface standard que ce code n'utilise pas : acceptés, et une valeur
+    #: non nulle donne un avertissement (le résultat ne dépend pas d'eux).
+    PARAMETRES_IGNORES: ClassVar[tuple[str, ...]] = ("dl", "pp1", "pp2", "pp3")
     #: Les ``PARAMETRES`` au point de ``DEFAUTS_CALCUL`` (``vers_elementaire`` les y
     #: ramène, OUTILS/generer_yaml_calcul_aero.py le vérifie) : **jamais utilisées pour
     #: calculer**, c'est le point de référence du YAML de ``calcul_aero`` (exemple_pdv.yaml).
     DEFAUTS_PARAMETRES: ClassVar[dict[str, Any]] = {
-        "mach":       0.8,
-        "alpha":      0.0,
-        "beta":       0.0,
-        "xg_mm":      1200.0,
-        "yg_mm":      0.0,
-        "zg_mm":      0.0,
-        "propulsion": False,
-        "dm":         0.0,
-        "dn":         0.0,
+        "mach":        0.8,
+        "alpha":       0.0,
+        "beta":        0.0,
+        "altitude":    0.0,
+        "dl":          0.0,
+        "dm":          0.0,
+        "dn":          0.0,
+        "ipropu":      0,
+        "pp1":         0.0,
+        "pp2":         0.0,
+        "pp3":         0.0,
+        "p":           0.0,
+        "q":           0.0,
+        "r":           0.0,
+        "alpha_point": 0.0,
+        "beta_point":  0.0,
+        "xg_mm":       1200.0,
+        "yg_mm":       0.0,
+        "zg_mm":       0.0,
     }
+    #: Domaine de validité de chaque paramètre standard, (min, max) bornes comprises, ``None`` :
+    #: pas de borne. Un point hors de ces bornes a ``idomai`` = 0 (``IDOMAI_HORS``).
+    BORNES_PARAMETRES: ClassVar[dict[str, tuple[float | None, float | None]]] = {
+        "mach":        (   0.3,     2.0),
+        "alpha":       ( -20.0,    20.0),
+        "beta":        ( -10.0,    10.0),
+        "altitude":    (   0.0, 20000.0),
+        "dl":          ( -20.0,    20.0),
+        "dm":          ( -20.0,    20.0),
+        "dn":          ( -20.0,    20.0),
+        "ipropu":      (     0,       1),
+        "pp1":         (  None,    None),
+        "pp2":         (  None,    None),
+        "pp3":         (  None,    None),
+        "p":           (-360.0,   360.0),
+        "q":           (-360.0,   360.0),
+        "r":           (-360.0,   360.0),
+        "alpha_point": (-180.0,   180.0),
+        "beta_point":  (-180.0,   180.0),
+        "xg_mm":       (1000.0,  1400.0),
+        "yg_mm":       ( -50.0,    50.0),
+        "zg_mm":       ( -50.0,    50.0),
+    }
+    #: Les domaines du modèle, ``idomai → (nom, {paramètre: (min, max)})`` : un point est dans
+    #: un domaine si chaque paramètre nommé vérifie min ≤ x < max (``None`` : pas de borne). Un
+    #: point dans aucun, ou hors de ``BORNES_PARAMETRES``, ou que le code n'a pas calculé
+    #: nominalement (``ierr`` ≠ 0) : ``idomai`` = 0. Deux domaines qui se recouvrent : erreur.
+    DOMAINES: ClassVar[dict[int, tuple[str, dict[str, tuple[float | None, float | None]]]]] = {
+        1: ("subsonique",   {"mach": (None, 0.8)}),
+        2: ("transsonique", {"mach": (0.8,  1.2)}),
+        3: ("supersonique", {"mach": (1.2,  None)}),
+    }
+    #: Section de référence des coefficients (m²) : le maître-couple d'un diamètre de 0,2 m, la
+    #: longueur de référence ``lref`` de AERINI (``defauts_init.yaml``).
+    SREF: ClassVar[float] = math.pi * 0.2**2 / 4.0
+    #: Dérivées d'amortissement, par radian, en fonction du Mach ; ``None`` : pas d'amortissement
+    #: (des vitesses angulaires non nulles sont alors refusées).
+    FICHIER_AMORTISSEMENT: ClassVar[str | Path | None] = "amortissement.yaml"
+    #: Les dérivées d'amortissement, dans l'ordre du YAML : (nom, moment, vitesse réduite).
+    DERIVEES_AMORTISSEMENT: ClassVar[tuple[tuple[str, str, str], ...]] = (
+        ("clp", "cl", "p"), ("cmq", "cm", "q"), ("cmap", "cm", "alpha_point"),
+        ("cnr", "cn", "r"), ("cnbp", "cn", "beta_point"),
+    )
     #: Valeurs par défaut des phases d'init AERINI et AERCFG (une section par phase) : le
     #: point de référence des moments des tables (m, FRD), leur longueur de référence (m),
     #: le biais de configuration sur CX. AERDSP n'y est pas : tirage neutre (voir FICHIER_LOIS).
@@ -205,6 +343,7 @@ class ModeleAero(ModeleF2py):
         # exigés, False = aucun lu (ModeleF2py). /PRBDSP/ absent ne gêne donc aucun calcul.
         super().__init__(bibliotheque, dossier, sondes=sondes)
         self._verifier_dispersion()
+        self.verifier_surcouche()
 
     def _verifier_dispersion(self) -> None:
         """Les arguments des lois contre ceux des phases d'init du module."""
@@ -414,9 +553,95 @@ class ModeleAero(ModeleF2py):
 
     # -- niveau standard : conversions, puis sorties en plus -----------------
 
+    @classmethod
+    def verifier_surcouche(cls) -> None:
+        """Les déclarations de la surcouche, entre elles : bornes, domaines, amortissement.
+
+        Appelée à la construction : une faute de frappe dans ``DOMAINES`` ou
+        ``BORNES_PARAMETRES`` arrête tout de suite plutôt que de classer tous les
+        points « hors domaine ».
+
+        Sans ``PARAMETRES`` (classe générée pour un code neuf, pas encore de surcouche),
+        rien à vérifier : bornes, domaines et amortissement n'ont pas de sens.
+        """
+        if not cls.PARAMETRES:
+            return
+        inconnus = sorted(set(cls.BORNES_PARAMETRES) - set(cls.PARAMETRES))
+        sans = sorted(set(cls.PARAMETRES) - set(cls.BORNES_PARAMETRES))
+        if inconnus or sans:
+            raise ErreurModele(f"{cls.__name__}.BORNES_PARAMETRES : " + " ; ".join(
+                m for m in (f"{', '.join(inconnus)} hors de PARAMETRES" if inconnus else "",
+                            f"pas de bornes pour {', '.join(sans)} ((None, None) : aucune)" if sans else "") if m))
+        for nom, (lo, hi) in cls.BORNES_PARAMETRES.items():
+            if lo is not None and hi is not None and lo > hi:
+                raise ErreurModele(f"{cls.__name__}.BORNES_PARAMETRES[{nom!r}] : min {lo} > max {hi}")
+        for numero, (nom, conditions) in cls.DOMAINES.items():
+            if isinstance(numero, bool) or not isinstance(numero, int) or numero == IDOMAI_HORS:
+                raise ErreurModele(f"{cls.__name__}.DOMAINES : {numero!r} — un entier ≠ {IDOMAI_HORS} est attendu "
+                                   f"({IDOMAI_HORS} est réservé au point hors domaine)")
+            hors = sorted(set(conditions) - set(cls.PARAMETRES))
+            if hors:
+                raise ErreurModele(f"{cls.__name__}.DOMAINES[{numero}] ({nom}) : {', '.join(hors)} hors de PARAMETRES")
+        # deux domaines se recouvrent si, sur chaque paramètre que l'un ou l'autre borne, leurs
+        # intervalles [min, max[ se coupent (un paramètre non borné couvre tout) — vérifié sur la
+        # déclaration, sans attendre qu'un point tombe dans l'intersection
+        domaines = list(cls.DOMAINES.values())
+        for i, (nom_a, cond_a) in enumerate(domaines):
+            for nom_b, cond_b in domaines[i + 1:]:
+                coupe = True
+                for param in set(cond_a) | set(cond_b):
+                    lo_a, hi_a = cond_a.get(param, (None, None))
+                    lo_b, hi_b = cond_b.get(param, (None, None))
+                    lo = max((v for v in (lo_a, lo_b) if v is not None), default=-math.inf)
+                    hi = min((v for v in (hi_a, hi_b) if v is not None), default=math.inf)
+                    coupe &= lo < hi
+                if coupe:
+                    raise ErreurModele(f"{cls.__name__}.DOMAINES : {nom_a} et {nom_b} se recouvrent")
+        cls.lire_amortissement()
+
+    @classmethod
+    def lire_amortissement(cls) -> dict[str, np.ndarray] | None:
+        """Le YAML ``FICHIER_AMORTISSEMENT`` : ``{mach: grille, clp: valeurs, …}`` ; ``None`` sans fichier."""
+        if not cls.FICHIER_AMORTISSEMENT:
+            return None
+        chemin = cls.chemin_fichier(cls.FICHIER_AMORTISSEMENT)
+        if not chemin.is_file():
+            raise ErreurModele(f"{cls.__name__}.FICHIER_AMORTISSEMENT : {chemin} introuvable "
+                               "(None : pas d'amortissement)")
+        texte = chemin.read_text(encoding="utf-8")
+        cle = (cls.__qualname__, str(chemin), texte)
+        if cle not in _AMORTISSEMENTS:
+            _AMORTISSEMENTS[cle] = _lire_amortissement(texte, chemin, [d[0] for d in cls.DERIVEES_AMORTISSEMENT])
+        return _AMORTISSEMENTS[cle]
+
     def vers_elementaire(self, entrees: pd.DataFrame) -> pd.DataFrame:
-        """Paramètres standard → arguments de AERINI / AERCAL (les autres colonnes suivent)."""
-        melange = sorted({"xg", "yg", "zg", "ipropu"} & set(entrees.columns))
+        """Paramètres standard → arguments de AERINI / AERCAL (les autres colonnes suivent).
+
+        CDG : mm en axes FLU → m en axes FRD (y et z changent de signe) ; ``ipropu``
+        passe tel quel (0 ou 1, entier). ``xg``, ``yg``, ``zg`` sont refusés : ce sont
+        les arguments Fortran, en m et en FRD — les mêler aux paramètres standard
+        donnerait un CDG faux sans erreur.
+        """
+        self.verifier_parametres(entrees)
+        df = self.completer_init(entrees)  # arguments d'init : le défaut s'ils manquent
+        # FLU (mm) → FRD (m) : y et z changent de signe
+        df["xg"] = df["xg_mm"] / 1000.0
+        df["yg"] = 0.0 - df["yg_mm"] / 1000.0  # 0.0 − x et non −x : pas de −0 dans le CSV
+        df["zg"] = 0.0 - df["zg_mm"] / 1000.0
+        ipropu = pd.to_numeric(df["ipropu"], errors="coerce")
+        if ipropu.isna().any() or (ipropu != ipropu.round()).any():
+            mauvais = sorted({repr(v) for v, e in zip(df["ipropu"], ipropu) if pd.isna(e) or e != round(e)})
+            raise ErreurModele(f"ipropu : un entier est attendu (0 éteinte, 1 allumée), reçu {', '.join(mauvais)}")
+        df["ipropu"] = ipropu.astype("int64")
+        return df
+
+    def verifier_parametres(self, entrees: pd.DataFrame) -> None:
+        """Les colonnes d'un DataFrame de paramètres standard : anciens noms, arguments Fortran, manquants."""
+        anciens = {"propulsion": "ipropu (0 ou 1)"}
+        renommes = [f"{a} → {n}" for a, n in anciens.items() if a in entrees.columns]
+        if renommes:
+            raise ErreurModele(f"paramètre(s) renommé(s) : {', '.join(renommes)}")
+        melange = sorted({"xg", "yg", "zg"} & set(entrees.columns))
         if melange:
             raise ErreurModele(
                 f"{', '.join(melange)} : argument(s) Fortran dans les paramètres standard — "
@@ -425,36 +650,160 @@ class ModeleAero(ModeleF2py):
         manquants = [p for p in self.PARAMETRES if p not in entrees.columns]
         if manquants:
             raise ErreurModele(f"paramètre(s) absent(s) : {', '.join(manquants)}")
-        df = self.completer_init(entrees)  # arguments d'init : le défaut s'ils manquent
-        # FLU (mm) → FRD (m) : y et z changent de signe
-        df["xg"] = df["xg_mm"] / 1000.0
-        df["yg"] = 0.0 - df["yg_mm"] / 1000.0  # 0.0 − x et non −x : pas de −0 dans le CSV
-        df["zg"] = 0.0 - df["zg_mm"] / 1000.0
-        df["ipropu"] = df["propulsion"].astype(bool).astype("int64")
-        return df
+
+    def _avertir_ignores(self, entrees: pd.DataFrame) -> None:
+        """Un avertissement par paramètre ignoré qui vaut autre chose que 0 sur au moins une ligne."""
+        for nom in self.PARAMETRES_IGNORES:
+            valeurs = pd.to_numeric(entrees[nom], errors="coerce")
+            if (valeurs.fillna(1.0) != 0.0).any():
+                warnings.warn(f"{self.NOM} : {nom} ({self.PARAMETRES[nom]}) n'est pas pris en compte par ce "
+                              f"code — le résultat est celui de {nom} = 0", stacklevel=3)
+
+    def domaines(self, entrees: pd.DataFrame, ierr: pd.Series | None = None) -> pd.Series:
+        """``idomai`` de chaque ligne (paramètres standard), d'après ``BORNES_PARAMETRES`` et ``DOMAINES``."""
+        dans_bornes = pd.Series(True, index=entrees.index)
+        for nom, (lo, hi) in self.BORNES_PARAMETRES.items():
+            x = pd.to_numeric(entrees[nom], errors="coerce")
+            if lo is not None:
+                dans_bornes &= x >= lo
+            if hi is not None:
+                dans_bornes &= x <= hi
+        if ierr is not None:
+            dans_bornes &= ierr == IERR_NOMINAL
+        idomai = pd.Series(IDOMAI_HORS, index=entrees.index, dtype="int64")
+        pris = pd.Series(False, index=entrees.index)
+        for numero, (nom_domaine, conditions) in self.DOMAINES.items():
+            dedans = dans_bornes.copy()
+            for nom, (lo, hi) in conditions.items():
+                x = pd.to_numeric(entrees[nom], errors="coerce")
+                if lo is not None:
+                    dedans &= x >= lo
+                if hi is not None:
+                    dedans &= x < hi
+            doubles = dedans & pris
+            if doubles.any():
+                ligne = entrees.loc[doubles].iloc[0]
+                autre = self.DOMAINES[int(idomai[doubles].iloc[0])][0]
+                raise ErreurModele(f"DOMAINES : {autre} et {nom_domaine} se recouvrent (ligne "
+                                   f"{', '.join(f'{c} = {ligne[c]}' for c in conditions)})")
+            idomai[dedans] = numero
+            pris |= dedans
+        return idomai
+
+    def nom_domaine(self, idomai: int) -> str:
+        """Le nom d'un domaine ; ``hors domaine`` pour 0."""
+        return NOM_HORS_DOMAINE if idomai == IDOMAI_HORS else self.DOMAINES[idomai][0]
 
     def completer_sorties(self, sortie: pd.DataFrame) -> pd.DataFrame:
-        """Ce qu'on veut retrouver en plus des sorties du code et des sondes."""
+        """Ce qu'on veut retrouver en plus des sorties du code et des sondes.
+
+        Atmosphère, vitesse et pression dynamique ; amortissement et coefficients
+        totaux (``cl_tot``, ``cm_tot``, ``cn_tot``) ; efforts au CDG en axes corps
+        FRD (``fx`` … ``fz`` en N, ``mx`` … ``mz`` en N·m, depuis ``cx`` … ``cz`` et
+        les moments totaux) ; ``idomai`` et ``domaine`` ; état lisible de ``ierr``.
+        """
         sortie = sortie.copy()
+        atm = atmosphere_isa(sortie["altitude"].to_numpy(dtype=float))
+        for nom, valeurs in atm.items():
+            sortie[nom] = valeurs
+        sortie["vitesse"] = sortie["mach"] * sortie["son"]
+        sortie["pdyn"] = 0.5 * sortie["rho"] * sortie["vitesse"] ** 2
+        # Amortissement : vitesses angulaires en rad/s, réduites par Lref / (2 V)
+        amortissement = self.lire_amortissement()
+        increments = {"cl": 0.0, "cm": 0.0, "cn": 0.0}
+        vitesses = sorted({v for _, _, v in self.DERIVEES_AMORTISSEMENT})
+        if amortissement is None:
+            actives = [v for v in vitesses if (sortie[v] != 0.0).any()]
+            if actives:
+                raise ErreurModele(f"{', '.join(actives)} non nul(s), mais {type(self).__name__} n'a pas "
+                                   "d'amortissement (FICHIER_AMORTISSEMENT = None)")
+        else:
+            mach = sortie["mach"].to_numpy(dtype=float)
+            demi_l_sur_v = sortie["lref"].to_numpy(dtype=float) / (2.0 * sortie["vitesse"].to_numpy(dtype=float))
+            for derivee, moment, vitesse in self.DERIVEES_AMORTISSEMENT:
+                coeff = np.interp(mach, amortissement["mach"], amortissement[derivee])
+                sortie[derivee] = coeff
+                increments[moment] = increments[moment] + coeff * np.radians(sortie[vitesse]) * demi_l_sur_v
+        for moment, increment in increments.items():
+            sortie[f"d{moment}_amort"] = increment
+            sortie[f"{moment}_tot"] = sortie[moment] + sortie[f"d{moment}_amort"]
+        # Efforts au CDG, axes corps FRD
+        q_s = sortie["pdyn"] * self.SREF
+        for axe, force, moment in (("x", "cx", "cl"), ("y", "cy", "cm"), ("z", "cz", "cn")):
+            sortie[f"f{axe}"] = q_s * sortie[force]
+            sortie[f"m{axe}"] = q_s * sortie["lref"] * sortie[f"{moment}_tot"]
+        sortie["idomai"] = self.domaines(sortie, sortie["ierr"])
+        sortie["domaine"] = sortie["idomai"].map(self.nom_domaine)
         sortie["etat"] = sortie["ierr"].map(ETATS).fillna("code inconnu")
         sortie["modele"] = self.NOM
         sortie["version"] = self.VERSION
         sortie["bibliotheque"] = self.bibliotheque.__name__
         return sortie
 
-    def calcul_aero(self, entrees: pd.DataFrame, n_tirage: int | None = None, *,
+    @staticmethod
+    def nombre_de_tirages(i_disp: int | None, n_tirage: int | None) -> int | None:
+        """``i_disp`` et ``n_tirage`` → le nombre de tirages à faire (``None`` : tirage neutre).
+
+        ``i_disp`` = 0 : nominal (``n_tirage`` refusé, il serait sans effet) ; 1 : dispersé
+        (``n_tirage`` obligatoire) ; ``None`` : dispersé si et seulement si ``n_tirage`` est donné.
+        """
+        if i_disp is None:
+            return n_tirage
+        if isinstance(i_disp, bool) or i_disp not in (0, 1):
+            raise ErreurModele(f"i_disp = {i_disp!r} : 0 (nominal) ou 1 (dispersé) est attendu")
+        if i_disp == 0 and n_tirage is not None:
+            raise ErreurModele(f"i_disp = 0 (nominal) et n_tirage = {n_tirage!r} : contradictoires")
+        if i_disp == 1 and n_tirage is None:
+            raise ErreurModele("i_disp = 1 (dispersé) : n_tirage, le nombre de tirages, est obligatoire")
+        return n_tirage
+
+    def calcul_aero(self, entrees: pd.DataFrame, n_tirage: int | None = None, *, i_disp: int | None = None,
                     graine: int | None = None, methode: str = "mc",
                     csv: str | Path | None = None) -> pd.DataFrame:
         """Paramètres standard (``PARAMETRES``, init facultatifs) → sorties complètes.
 
-        ``n_tirage``, ``graine``, ``methode`` : comme ``calcul_aero_elementaire``
-        (6 lignes × 300 tirages = 1 800 lignes). ``csv`` : aussi en fichier.
+        ``i_disp`` : 0 nominal, 1 dispersé ; ``n_tirage`` : le nombre de tirages
+        (6 lignes × 300 tirages = 1 800 lignes) ; ``graine``, ``methode`` : comme
+        ``calcul_aero_elementaire``. Colonne ``i_disp`` en sortie. ``csv`` : aussi en fichier.
         """
-        df = self._avec_tirages(entrees, n_tirage, graine, methode)
+        n = self.nombre_de_tirages(i_disp, n_tirage)
+        self.verifier_parametres(entrees)
+        self._avertir_ignores(entrees)
+        df = self._avec_tirages(entrees, n, graine, methode)
         sortie = self.completer_sorties(self.calcul_aero_elementaire(self.vers_elementaire(df)))
+        sortie["i_disp"] = 0 if n is None else 1
         if csv is not None:
             ecrire_csv(sortie, csv)
         return sortie
+
+
+# Fichiers d'amortissement déjà lus.
+_AMORTISSEMENTS: dict[tuple[str, str, str], dict[str, np.ndarray]] = {}
+
+
+def _lire_amortissement(texte: str, chemin: Path, derivees: list[str]) -> dict[str, np.ndarray]:
+    """``mach`` (strictement croissante) et une liste de même longueur par dérivée, rien d'autre."""
+    import yaml
+
+    try:
+        contenu = yaml.safe_load(texte) or {}
+    except yaml.YAMLError as erreur:
+        raise ErreurModele(f"{chemin} : YAML illisible — {erreur}") from erreur
+    attendues = ["mach", *derivees]
+    if not isinstance(contenu, Mapping) or set(contenu) != set(attendues):
+        cles = sorted(contenu) if isinstance(contenu, Mapping) else []
+        raise ErreurModele(f"{chemin} : clés attendues {', '.join(attendues)} ; lues : {', '.join(cles) or 'aucune'}")
+    tables: dict[str, np.ndarray] = {}
+    for nom in attendues:
+        try:
+            tables[nom] = np.asarray(contenu[nom], dtype=float)
+        except (TypeError, ValueError) as erreur:
+            raise ErreurModele(f"{chemin} : {nom} n'est pas une liste de nombres") from erreur
+        if tables[nom].ndim != 1 or len(tables[nom]) != len(contenu["mach"]) or not np.all(np.isfinite(tables[nom])):
+            raise ErreurModele(f"{chemin} : {nom} — {len(contenu['mach'])} nombres finis attendus, comme mach")
+    if len(tables["mach"]) < 2 or not np.all(np.diff(tables["mach"]) > 0):
+        raise ErreurModele(f"{chemin} : mach doit être strictement croissante, deux valeurs au moins")
+    return tables
 
 
 # Fichiers de lois déjà lus, et tirages neutres déjà calculés (cfd-dispersion n'est pas gratuit).

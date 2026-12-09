@@ -44,13 +44,23 @@ ALPHAS = np.arange(-10.0, 10.0 + 0.5, 1.0)
 #: Le reste du point : dérapage et braquages non nuls, propulsion allumée, pour que
 #: CY, CN, ΔCX propulsion et ΔCm gouvernes soient tous lus, donc tous dispersés.
 POINT = {
-    "beta":       2.0,
-    "xg_mm":      1150.0,
-    "yg_mm":      0.0,
-    "zg_mm":      0.0,
-    "propulsion": True,
-    "dm":         5.0,
-    "dn":         0.0,
+    "altitude":    0.0,
+    "beta":        2.0,
+    "dl":          0.0,
+    "dm":          5.0,
+    "dn":          0.0,
+    "ipropu":      1,
+    "pp1":         0.0,
+    "pp2":         0.0,
+    "pp3":         0.0,
+    "p":           0.0,
+    "q":           0.0,
+    "r":           0.0,
+    "alpha_point": 0.0,
+    "beta_point":  0.0,
+    "xg_mm":       1150.0,
+    "yg_mm":       0.0,
+    "zg_mm":       0.0,
 }
 #: Libellé de la courbe nominale : le hook retrouve la courbe à décorer par lui.
 SERIE = "Modèle nominal"

@@ -1,0 +1,154 @@
+"""Les dictionnaires de batch_plot : grandeurs, abscisses, points de vol — déclarés une fois.
+
+Une grandeur = ``Y(colonne, nom, symbole, unité)`` ; ``CARTE`` donne aux cartes leur palette :
+``Spectral_r`` pour un champ (clair au milieu : les iso-lignes noires restent lisibles),
+``coolwarm`` pour un champ signé autour de zéro.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+#: Palette des configurations (Okabe-Ito, lisible par les daltoniens et en niveaux de gris).
+COULEURS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9")
+MARQUEURS = ("", "", "", "", "", "")
+TRAITS = ("-", (0, (6, 2)), (0, (2, 1.5)), "-.", (0, (8, 2, 2, 2)), ":")
+
+
+def Y(colonne: str, nom: str, symbole: str, unite: str = "-", *, carte: dict[str, Any] | None = None,
+      save: str | None = None) -> dict[str, Any]:
+    spec: dict[str, Any] = {"col_name": colonne, "literal_name": nom, "symbol": symbole, "unit": unite,
+            "y_save_name": save or colonne}
+    if carte:
+        spec["CARTO"] = carte
+    return spec
+
+
+def X(colonne: str, nom: str, symbole: str, unite: str, prefixe: str, save: str, **extra: Any) -> dict[str, Any]:
+    return {"col_name": colonne, "literal_name": nom, "symbol": symbole, "unit": unite, "x_save_name": colonne,
+            "polar_prefix": prefixe, "label": symbole, "save_name": save, **extra}
+
+
+def PDV(label: str, save: str, unite: str, valeurs: Any = ()) -> dict[str, Any]:
+    return {"values": list(valeurs), "label": label, "save_name": save, "unit": unite}
+
+
+def etiquette(x: float) -> str:
+    """Étiquette d'iso-ligne : 0.25 ; −1.5 ; 0 (jamais « 2.22e-16 »).
+
+    Point décimal, comme les graduations et la barre de couleurs juste à côté ;
+    vrai signe moins.
+    """
+    if abs(x) < 1e-12:
+        return "0"
+    return f"{x:.4g}".replace("-", "\u2212")
+
+
+def niveaux(valeurs: Any, *, symetrique: bool = False, n: int = 10) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """(niveaux de remplissage, niveaux d'iso-lignes) « ronds » couvrant ``valeurs``.
+
+    Les iso-lignes tombent sur des valeurs rondes (pas 1, 2, 2,5 ou 5 × 10ⁿ), le
+    remplissage a deux bandes par intervalle ; ``symetrique`` : échelle centrée sur 0,
+    zéro étant une iso-ligne.
+    """
+    import numpy as np
+    from matplotlib.ticker import MaxNLocator
+
+    v = np.asarray(valeurs, dtype=float)
+    v = v[np.isfinite(v)]
+    if v.size == 0:
+        return (0.0, 1.0), (0.0, 1.0)
+    lo, hi = float(v.min()), float(v.max())
+    if symetrique:
+        m = max(abs(lo), abs(hi)) or 1.0
+        lo, hi = -m, m
+    if hi - lo < 1e-12 * max(1.0, abs(hi)):
+        lo, hi = lo - 0.5, hi + 0.5
+    lignes = np.round(np.asarray(MaxNLocator(nbins=n, steps=[1, 2, 2.5, 5, 10], symmetric=symetrique)
+                                 .tick_values(lo, hi), dtype=float), 12)
+    # le locator déborde parfois de plus d'un pas : on garde le plus petit encadrement de [lo, hi]
+    bas = lignes[lignes <= lo + 1e-12]
+    haut = lignes[lignes >= hi - 1e-12]
+    lignes = lignes[(lignes >= (bas.max() if bas.size else lignes[0])) & (lignes <= (haut.min() if haut.size else lignes[-1]))]
+    remplissage = np.round(np.linspace(lignes[0], lignes[-1], 2 * (len(lignes) - 1) + 1), 12)
+    return tuple(float(x) for x in remplissage), tuple(float(x) for x in lignes)
+
+
+CHAMP = {"cmap": "Spectral_r", "levels": 21, "line_levels": 11, "clabel_fontsize": 7,
+         "panel_size": (4.4, 3.6), "extend": "neither"}
+SIGNE = {**CHAMP, "cmap": "coolwarm"}
+
+# -- abscisses ----------------------------------------------------------------
+ALPHA = X("alpha", "Incidence", r"$\alpha$", "°", "ALPHA", "ALPHA")
+BETA = X("beta", "Dérapage", r"$\beta$", "°", "BETA", "BETA")
+MACH = X("mach", "Nombre de Mach", r"$M$", "-", "MACH", "M")
+ALTITUDE = X("altitude", "Altitude", r"$Z$", "m", "ALTITUDE", "Z")
+DM = X("dm", "Braquage en tangage", r"$\delta_m$", "°", "DM", "DM")
+DN = X("dn", "Braquage en lacet", r"$\delta_n$", "°", "DN", "DN")
+ALPHA_EQ_SWEEP = X("alpha", "Incidence d'équilibre", r"$\alpha_{eq}$", "°", "ALPHA_EQ", "ALPHA_EQ")
+DM_EQ_X = X("dm_eq", "Braquage en tangage à l'équilibre", r"$\delta_{m,eq}$", "°", "DM_EQ", "DM_EQ")
+CX_EQ = X("Cx_eq", "Coefficient de traînée équilibré", r"$C_{x,eq}$", "-", "POLAIRE_EQ", "CX_EQ")
+
+# -- points de vol ------------------------------------------------------------
+FP_MACH = PDV("M", "M", "-")
+FP_ALTITUDE = PDV("Z", "Z", "m")
+FP_ALPHA = PDV(r"$\alpha$", "ALPHA", "°")
+FP_DM = PDV(r"$\delta_m$", "DM", "°")
+
+# -- grandeurs ----------------------------------------------------------------
+CA = Y("CA", "Coefficient de force axiale", r"$C_A$", carte=CHAMP)
+CA0 = Y("CA", "Coefficient de force axiale à incidence nulle", r"$C_{A0}$", save="CA0")
+CN = Y("CN", "Coefficient de force normale", r"$C_N$", carte=SIGNE)
+CY = Y("CY", "Coefficient de force latérale", r"$C_Y$")
+CM = Y("Cm", "Coefficient de moment de tangage", r"$C_m$", carte=SIGNE)
+CNL = Y("Cn", "Coefficient de moment de lacet", r"$C_n$")
+CL_ROULIS = Y("Cl", "Coefficient de moment de roulis", r"$C_l$")
+CZ_AERO = Y("Cz", "Coefficient de portance", r"$C_z$")
+CX_AERO = Y("Cx", "Coefficient de traînée", r"$C_x$")
+FINESSE = Y("finesse", "Finesse", r"$f = C_z / C_x$")
+DCM_DM = Y("dCm_dm", "Incrément de moment de tangage du braquage", r"$\Delta C_m$", carte=SIGNE)
+XCP = Y("x_cp", "Position du centre de poussée", r"$x_{CP}$", "m")
+
+# dérivées (par degré, sauf mention)
+CNA = Y("CNa", "Gradient de force normale", r"$C_{N_\alpha}$", "1/°")
+CMA = Y("Cma", "Gradient de moment de tangage au CDG", r"$C_{m_\alpha}$", "1/°")
+CYB = Y("CYb", "Gradient de force latérale", r"$C_{Y_\beta}$", "1/°")
+CNB = Y("Cnb", "Gradient de moment de lacet au CDG", r"$C_{n_\beta}$", "1/°")
+CLB = Y("Clb", "Effet dièdre", r"$C_{l_\beta}$", "1/°")
+CMDM = Y("Cmdm", "Efficacité en tangage", r"$C_{m_{\delta m}}$", "1/°")
+CNDN = Y("Cndn", "Efficacité en lacet", r"$C_{n_{\delta n}}$", "1/°")
+CNDM = Y("CNdm", "Force normale du braquage en tangage", r"$C_{N_{\delta m}}$", "1/°")
+X_FOYER = Y("x_foyer", "Position du foyer", r"$x_F$", "m")
+MARGE = Y("marge", "Marge statique", r"$(x_G - x_F)/L_{ref}$", "cal")
+MARGE_ROUTE = Y("marge_route", "Marge de stabilité de route", r"$(x_G - x_{F\beta})/L_{ref}$", "cal")
+CMQ = Y("Cmq_tot", "Amortissement en tangage", r"$C_{m_q} + C_{m_{\dot\alpha}}$", "1/rad")
+
+# équilibre
+DM_EQ = Y("dm_eq", "Braquage d'équilibre", r"$\delta_{m,eq}$", "°", carte=SIGNE)
+CN_EQ = Y("CN_eq", "Force normale équilibrée", r"$C_{N,eq}$")
+CZ_EQ = Y("Cz_eq", "Portance équilibrée", r"$C_{z,eq}$")
+CX_EQ_Y = Y("Cx_eq", "Traînée équilibrée", r"$C_{x,eq}$")
+FINESSE_EQ = Y("finesse_eq", "Finesse équilibrée", r"$f_{eq}$")
+NZ_EQ = Y("nz_eq", "Facteur de charge équilibré", r"$n_{z,eq}$", "g")
+NZ_EQ_MAX = Y("nz_eq_max", "Facteur de charge équilibré maximal", r"$n_{z,eq,max}$", "g", carte=CHAMP)
+ALPHA_EQ_MAX = Y("alpha_eq_max", "Incidence d'équilibre maximale", r"$\alpha_{eq,max}$", "°")
+GAIN_ALPHA = Y("dalpha_ddm", "Gain d'incidence", r"$\partial\alpha_{eq}/\partial\delta_m$", "-")
+GAIN_NZ = Y("dnz_ddm", "Gain de facteur de charge", r"$\partial n_z/\partial\delta_m$", "g/°")
+ALPHA_PALIER = Y("alpha_palier", "Incidence de vol en palier", r"$\alpha_{palier}$", "°", carte=CHAMP)
+DM_PALIER = Y("dm_palier", "Braquage de vol en palier", r"$\delta_{m,palier}$", "°", carte=CHAMP)
+
+# dynamique
+WN_T = Y("tangage_wn", "Pulsation propre, oscillation d'incidence", r"$\omega_{n,\alpha}$", "rad/s", carte=CHAMP)
+ZETA_T = Y("tangage_zeta", "Amortissement réduit, oscillation d'incidence", r"$\zeta_\alpha$", "-", carte=CHAMP)
+PERIODE_T = Y("tangage_periode", "Période, oscillation d'incidence", r"$T_\alpha$", "s")
+WN_L = Y("lacet_wn", "Pulsation propre, oscillation de lacet", r"$\omega_{n,\beta}$", "rad/s")
+ZETA_L = Y("lacet_zeta", "Amortissement réduit, oscillation de lacet", r"$\zeta_\beta$", "-")
+TAU_R = Y("roulis_tau", "Constante de temps de roulis", r"$\tau_p$", "s")
+
+# performances
+TRAINEE = Y("trainee", "Traînée à incidence nulle", r"$D_0$", "N")
+EXCES = Y("exces", "Excès de poussée", r"$(T - D_0)/(m\,g_0)$", "g", carte=SIGNE)
+FMAX = Y("finesse_max", "Finesse maximale équilibrée", r"$f_{max}$")
+ALPHA_FMAX = Y("alpha_finesse_max", "Incidence de finesse maximale", r"$\alpha_{f_{max}}$", "°")
+BREGUET = Y("portee_breguet_km", "Portée de Breguet", r"$R_{Breguet}$", "km", carte=CHAMP)
+PLANEE = Y("distance_planee_km", "Distance de planée", r"$d_{planée}$", "km")
