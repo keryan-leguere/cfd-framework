@@ -3,9 +3,9 @@
 
     cd ../../PYTHON && bash construire.sh     # une fois : le module instrumenté (sondes /PROBE/)
     cd ../VALIDATION_PRODUCTION/01_LECTURE_TABLES
-    python 01_lecture_tables.py                # les 10 tables, entrées libres aux défauts
+    python 01_lecture_tables.py                # les 15 tables, entrées libres aux défauts
     python 01_lecture_tables.py --combinaisons # + invariance : toutes les combinaisons des autres entrées
-    python 01_lecture_tables.py --combinaisons 3            # chaque entrée bornée en 3 valeurs (BORNES)
+    python 01_lecture_tables.py --combinaisons 3            # chaque entrée bornée en 3 valeurs
     python 01_lecture_tables.py --combinaisons alpha=5 dm=0 # les défauts, alpha en 5, sans dm
 
 Les tables sont déclarées dans ``../tables_modele.py`` : valeurs et grilles lues
@@ -36,13 +36,13 @@ from tables_modele import (  # noqa: E402
     option_combinaisons,
 )
 
-from cfd_validation import valider_lecture_tables  # noqa: E402
+from cfd_validation import ErreurTable, valider_lecture_tables  # noqa: E402
 
 
 def main() -> int:
     p = analyseur(__doc__.splitlines()[0])
     option_combinaisons(p)
-    p.add_argument("--module", default="aerolib", help="module f2py à tester (défaut aerolib)")
+    p.add_argument("--module", default=None, help="module f2py à tester (défaut : celui de la classe)")
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
     p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/<scénario>)")
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer la figure de synthèse")
@@ -57,17 +57,21 @@ def main() -> int:
     if modele is None:
         return 1
     scenario = scenario_comb or "nominal"
-    res = valider_lecture_tables(
-        declarer_tables(modele),
-        evaluer=modele.calcul_aero_elementaire,
-        defauts=DEFAUTS,
-        combinaisons=valeurs,
-        identifiant="VAL-TAB-01",
-        metadonnees=metadonnees(modele, scenario),
-        sortie=args.sortie or ICI / "SORTIE" / scenario,
-        figures=not args.sans_figures,
-        nettoyer=True,
-    )
+    try:
+        res = valider_lecture_tables(
+            declarer_tables(modele),
+            evaluer=modele.calcul_aero_elementaire,
+            defauts=DEFAUTS,
+            combinaisons=valeurs,
+            identifiant="VAL-TAB-01",
+            metadonnees=metadonnees(modele, scenario),
+            sortie=args.sortie or ICI / "SORTIE" / scenario,
+            figures=not args.sans_figures,
+            nettoyer=True,
+        )
+    except ErreurTable as erreur:  # rien n'a été jugé : une erreur d'appel ou de déclaration
+        print(f"erreur : {erreur}", file=sys.stderr)
+        return 1
     return 0 if res.conforme else 2
 
 

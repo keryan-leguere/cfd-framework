@@ -5,18 +5,23 @@
 #
 # Chaque section est facultative : absente ou incomplète, le script l'annonce par un
 # avertissement et saute les figures qui en dépendent, puis va au bout.
-# Repère du modèle : axes corps, x vers le NEZ, origine au CULOT (x = 0), longueurs en mm
-# pour le CDG (comme les paramètres standard xg_mm, yg_mm, zg_mm de calcul_aero, axes FLU).
+# REPÈRE DE CE FICHIER, et de toutes les figures : origine au NEZ, axes corps FRD — x vers
+# l'avant (donc x < 0 le long du corps), y vers la droite, z vers le bas. CDG en mm.
 # Valeurs FICTIVES : une fusée académique d'environ 4,9 m pour 0,2 m de diamètre.
 
 nom: "Fusée académique FA-1"
+
+# Le modèle aéro a son propre repère (xg_mm, yg_mm, zg_mm de calcul_aero : axes FLU, origine
+# au culot pour celui-ci). Une seule donnée pour passer de l'un à l'autre : où est le nez.
+repere:
+  nez_modele_mm: 4900.0    # abscisse du nez dans le repère du modèle aéro (mm, x vers l'avant)
 
 # États de masse. Un par configuration ; chacun devient une courbe (ou une vignette de carte).
 configurations:
   PLEIN:
     libelle: "Décollage (plein)"
     masse: 62.0            # kg
-    xg_mm: 1250.0          # CDG, mm depuis le culot, vers le nez
+    xg_mm: -3650.0         # CDG, mm depuis le nez, axes FRD : négatif, derrière le nez
     yg_mm: 0.0
     zg_mm: 0.0
     ixx: 0.32              # inerties au CDG, axes corps (kg·m²)
@@ -26,7 +31,7 @@ configurations:
   VIDE:
     libelle: "Fin de combustion (vide)"
     masse: 54.35
-    xg_mm: 1370.0          # l'ergol brûlé est à l'arrière : le CDG avance
+    xg_mm: -3530.0         # l'ergol brûlé est à l'arrière : le CDG avance
     yg_mm: 0.0
     zg_mm: 0.0
     ixx: 0.29
@@ -51,14 +56,13 @@ propulsion:
   isp: 200.0               # s
 
 # CAO de la fusée, lue avec les conventions de cfd-trajcast (00_DOC/02_CONFIGURATION.md,
-# section « maquette ») : STEP (unité lue dans le fichier) ou STL/OBJ/PLY/GLB (unite obligatoire).
+# section « maquette ») ; sa pointe avant est posée sur l'origine, le nez.
+# STEP (unité lue dans le fichier) ou STL/OBJ/PLY/GLB (unite obligatoire).
 maquette:
   fichier: MAQUETTE/Aim9.stl     # relatif à ce fichier
   unite: mm
   axe_nez: "-X"                  # axe CAO vers le nez : le dôme est en x = 0, le culot en x = 38,1 mm
   axe_haut: "+Z"
-  origine: base                  # le point de la CAO qui est...
-  x_modele: 0.0                  # ... en x = x_modele (m) dans le repère du modèle : ici le culot
   longueur_imposee: 4.9          # m : la maquette fait 38,1 mm ; mise à l'échelle de la fusée
 
 # Grilles de l'étude : ce que le script balaie.

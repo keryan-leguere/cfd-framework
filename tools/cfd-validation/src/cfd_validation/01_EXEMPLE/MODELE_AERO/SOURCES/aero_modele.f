@@ -3,7 +3,7 @@ C     AERO_MODELE.F -- modele aerodynamique factice, quatre phases
 C
 C     Une seule unite de programme, quatre points d'entree (ENTRY) :
 C
-C       CALL AERINI(XREF, YREF, ZREF, LREF)
+C       CALL AERINI(XREF, YREF, ZREF, LREF, SREF)
 C            initialisation : constantes du calcul, controle des tables.
 C            A appeler avant tout calcul ; un rappel remplace les
 C            constantes precedentes. Pas de code de retour : une
@@ -22,13 +22,19 @@ C            Neutre (B = 0, F = 1) tant que AERDSP n'a pas ete
 C            appele. Pas de code de retour.
 C
 C       CALL AERCAL(MACH, ALPHA, BETA, XG, YG, ZG, IPROPU, DM, DN,
-C                   CX, CY, CZ, CL, CM, CN, IERR)
-C            calcul des 6 coefficients en un point de vol.
+C                   P, Q, R, ALPHAP, BETAP, VIT, PDYN,
+C                   CX, CY, CZ, CL, CM, CN,
+C                   CLP, CMQ, CMAP, CNR, CNBP,
+C                   FX, FY, FZ, MX, MY, MZ, IDOMAI, IERR)
+C            calcul des 6 coefficients, des 5 derivees
+C            d'amortissement, des efforts et du domaine en un point
+C            de vol.
 C
 C     Entrees de AERINI
 C       XREF, YREF, ZREF  point de reference des moments des tables,
 C                         axes corps FRD                         (m)
 C       LREF              longueur de reference des moments       (m)
+C       SREF              surface de reference des efforts       (m2)
 C     Entree de AERCFG
 C       BIAICX            biais additif sur CX, applique apres la
 C                         propulsion et avant le transport          (-)
@@ -55,20 +61,43 @@ C       BETA        derapage                                    (deg)
 C       XG, YG, ZG  centre de gravite, axes corps FRD            (m)
 C       IPROPU      0 propulsion eteinte, 1 allumee              (-)
 C       DM, DN      braquages de tangage et de lacet             (deg)
+C       P, Q, R     vitesses de roulis, tangage, lacet, axes
+C                   corps FRD                                  (deg/s)
+C       ALPHAP      derivee de l'incidence                     (deg/s)
+C       BETAP       derivee du derapage                        (deg/s)
+C       VIT         vitesse air                                  (m/s)
+C       PDYN        pression dynamique                            (Pa)
 C     Sorties de AERCAL
 C       CX, CY, CZ  coefficients de force, axes corps FRD
 C       CL, CM, CN  coefficients de moment au centre de gravite,
-C                   adimensionnes par LREF
+C                   adimensionnes par LREF : STATIQUES, sans
+C                   l'amortissement
+C       CLP         derivee de CL par la vitesse de roulis     (1/rad)
+C       CMQ, CMAP   derivees de CM par la vitesse de tangage et
+C                   par la derivee de l'incidence              (1/rad)
+C       CNR, CNBP   derivees de CN par la vitesse de lacet et
+C                   par la derivee du derapage                 (1/rad)
+C                   (toutes par rapport aux vitesses reduites, voir
+C                   Amortissement ci-dessous)
+C       FX, FY, FZ  forces, axes corps FRD                         (N)
+C       MX, MY, MZ  moments au centre de gravite, TOTAUX, avec
+C                   l'amortissement                              (N.m)
+C       IDOMAI      domaine du point (fonction IDOMF) :
+C                   1 subsonique, 2 transsonique, 3 supersonique,
+C                   0 hors du domaine de validite, ou IERR non nul
 C       IERR        0  calcul nominal
 C                   1  modele non initialise : AERINI pas appele,
 C                      ou refuse (grille non strictement croissante,
-C                      table N/TX/T mal dimensionnee, LREF <= 0)
+C                      table N/TX/T mal dimensionnee, LREF <= 0,
+C                      SREF <= 0)
 C                                                    (sorties = 0)
 C                   2  point hors des tables : sorties calculees
 C                      selon la consigne de chaque axe (ci-dessous)
 C                   3  IPROPU ni 0 ni 1               (sorties = 0)
+C                   4  VIT <= 0 : vitesses reduites impossibles
+C                                                    (sorties = 0)
 C     Consignes hors grille (aero_interp.f, ISATU / IEXTR) :
-C       Mach, braquages DM et DN, propulsion   saturation au bord
+C       Mach (toutes les tables), DM, DN       saturation au bord
 C       alpha, beta, alphaT, |beta|            extrapolation lineaire
 C       phiA                                   saturation (jamais hors
 C                                              de [-180, 180] : atan2)
@@ -83,14 +112,23 @@ C     n'est pas ecrite.
 C     Une table au format N/TX/T (aero_dim.inc) : TDCMG, 5D, lue par
 C     INTETX (aero_interp.f).
 C
+C     Amortissement : cinq derivees en fonction du Mach, appliquees
+C     aux vitesses angulaires reduites x* = x (rad/s) LREF / (2 VIT) :
+C       DCL = CLP P*   DCM = CMQ Q* + CMAP ALPHAP*
+C       DCN = CNR R* + CNBP BETAP*
+C     Les cinq derivees sortent telles quelles ; DCL, DCM et DCN
+C     n'entrent que dans les efforts :
+C       FX = PDYN SREF CX            MX = PDYN SREF LREF (CL + DCL)
+C     et de meme pour Y et Z.
+C
 C     Les variables locales en SAVE gardent leur valeur d'un appel a
 C     l'autre : c'est ce qui lie les phases.
 C
 C     Les lignes "Cf2py" sont des commentaires pour un compilateur
 C     Fortran ; f2py les lit pour savoir quels arguments sont des
 C     entrees et lesquels des sorties (fonctions Python rendues :
-C     aerini(xref, yref, zref, lref), aercfg(biaicx), aerdsp(...),
-C     cx, cy, cz, cl, cm, cn, ierr = aercal(mach, ..., dn)).
+C     aerini(xref, yref, zref, lref, sref), aercfg(biaicx),
+C     aerdsp(...), cx, ..., idomai, ierr = aercal(mach, ..., pdyn)).
 C
 C     Sondes de validation : chaque valeur lue dans une table est
 C     recopiee dans COMMON /PROBE/ (aero_probe.inc) juste apres sa
@@ -104,17 +142,22 @@ C----------------------------------------------------------------------
       INCLUDE 'aero_probe.inc'
 C
 C     Arguments des points d'entree
-      INTEGER IERR, IPROPU
-      DOUBLE PRECISION XREF, YREF, ZREF, LREF, BIAICX
+      INTEGER IERR, IPROPU, IDOMAI
+      DOUBLE PRECISION XREF, YREF, ZREF, LREF, SREF, BIAICX
       DOUBLE PRECISION BCX, FCX, FCY, BCZ, FCZ, FCL, BCM, FCM, BCN, FCN
       DOUBLE PRECISION FDCXP, FDCMG
       DOUBLE PRECISION MACH, ALPHA, BETA, XG, YG, ZG, DM, DN
+      DOUBLE PRECISION P, Q, R, ALPHAP, BETAP, VIT, PDYN
       DOUBLE PRECISION CX, CY, CZ, CL, CM, CN
+      DOUBLE PRECISION CLP, CMQ, CMAP, CNR, CNBP
+      DOUBLE PRECISION FX, FY, FZ, MX, MY, MZ
 C
 C     Etat conserve entre les phases
       LOGICAL INIT
       DOUBLE PRECISION SXREF, SYREF, SZREF, ULREF, SBIACX
       SAVE INIT, SXREF, SYREF, SZREF, ULREF, SBIACX
+      DOUBLE PRECISION SLREF, SSREF
+      SAVE SLREF, SSREF
       DOUBLE PRECISION SBCX, SFCX, SFCY, SBCZ, SFCZ, SFCL
       DOUBLE PRECISION SBCM, SFCM, SBCN, SFCN, SFDCXP, SFDCMG
       SAVE SBCX, SFCX, SFCY, SBCZ, SFCZ, SFCL
@@ -125,12 +168,16 @@ C     Locales
       DOUBLE PRECISION RX, RY, RZ, DCMG, DCZR, DCXB, DCXP, VG(5)
       INTEGER IEXG(5)
       DOUBLE PRECISION DEG, ARAD, BRAD, CALFT, ALFT, PHIA
+      DOUBLE PRECISION XRED, QS, QSL
+      DOUBLE PRECISION DCL, DCM, DCN
       PARAMETER (DEG = 57.295779513082321D0)
       LOGICAL CROISS, CROISL
 C
 C     Fonctions
       DOUBLE PRECISION INTE1D, INTE2D, INTETX
       EXTERNAL INTE1D, INTE2D, INTETX
+      INTEGER IDOMF
+      EXTERNAL IDOMF
       INTEGER K
 C     Force l'edition de liens du BLOCK DATA (sinon les tables
 C     restent a zero quand le modele est pris dans une bibliotheque)
@@ -140,6 +187,7 @@ C
 C     Consignes de la table des gouvernes : Mach, alphaT, phiA, DM, DN
       DATA IEXG / ISATU, IEXTR, ISATU, ISATU, ISATU /
       DATA SXREF, SYREF, SZREF, ULREF, SBIACX / 5 * 0.0D0 /
+      DATA SLREF, SSREF / 2 * 0.0D0 /
 C     Dispersions neutres par defaut
       DATA SBCX, SBCZ, SBCM, SBCN / 4 * 0.0D0 /
       DATA SFCX, SFCY, SFCZ, SFCL, SFCM, SFCN / 6 * 1.0D0 /
@@ -152,8 +200,8 @@ C
 C======================================================================
 C     Phase 1 : initialisation
 C======================================================================
-      ENTRY AERINI(XREF, YREF, ZREF, LREF)
-Cf2py intent(in) XREF, YREF, ZREF, LREF
+      ENTRY AERINI(XREF, YREF, ZREF, LREF, SREF)
+Cf2py intent(in) XREF, YREF, ZREF, LREF, SREF
 C
       INIT = .FALSE.
       IF (.NOT. CROISS(TMACH,  NM)) RETURN
@@ -162,6 +210,7 @@ C
       IF (.NOT. CROISS(TMACHP, NP)) RETURN
       IF (.NOT. CROISS(TALFR,  NAR)) RETURN
       IF (.NOT. CROISS(TABETA, NBA)) RETURN
+      IF (.NOT. CROISS(TMACHA, NAM)) RETURN
 C     Table N/TX/T : chaque parametre a le nombre de points declare
 C     pour TDCMG, et sa grille (premiers points de la ligne de TXDCMG)
 C     est strictement croissante
@@ -173,10 +222,13 @@ C     est strictement croissante
          IF (.NOT. CROISL(TXDCMG, 5, K, NTDCMG(K))) RETURN
    10 CONTINUE
       IF (LREF .LE. 0.0D0) RETURN
+      IF (SREF .LE. 0.0D0) RETURN
       SXREF = XREF
       SYREF = YREF
       SZREF = ZREF
       ULREF = 1.0D0 / LREF
+      SLREF = LREF
+      SSREF = SREF
       INIT  = .TRUE.
       RETURN
 C
@@ -215,9 +267,15 @@ C======================================================================
 C     Phase 4 : calcul
 C======================================================================
       ENTRY AERCAL(MACH, ALPHA, BETA, XG, YG, ZG, IPROPU, DM, DN,
-     &             CX, CY, CZ, CL, CM, CN, IERR)
+     &             P, Q, R, ALPHAP, BETAP, VIT, PDYN,
+     &             CX, CY, CZ, CL, CM, CN,
+     &             CLP, CMQ, CMAP, CNR, CNBP,
+     &             FX, FY, FZ, MX, MY, MZ, IDOMAI, IERR)
 Cf2py intent(in) MACH, ALPHA, BETA, XG, YG, ZG, IPROPU, DM, DN
-Cf2py intent(out) CX, CY, CZ, CL, CM, CN, IERR
+Cf2py intent(in) P, Q, R, ALPHAP, BETAP, VIT, PDYN
+Cf2py intent(out) CX, CY, CZ, CL, CM, CN
+Cf2py intent(out) CLP, CMQ, CMAP, CNR, CNBP
+Cf2py intent(out) FX, FY, FZ, MX, MY, MZ, IDOMAI, IERR
 C
       CX = 0.0D0
       CY = 0.0D0
@@ -225,12 +283,28 @@ C
       CL = 0.0D0
       CM = 0.0D0
       CN = 0.0D0
+      CLP = 0.0D0
+      CMQ = 0.0D0
+      CMAP = 0.0D0
+      CNR = 0.0D0
+      CNBP = 0.0D0
+      FX = 0.0D0
+      FY = 0.0D0
+      FZ = 0.0D0
+      MX = 0.0D0
+      MY = 0.0D0
+      MZ = 0.0D0
+      IDOMAI = 0
       IF (.NOT. INIT) THEN
          IERR = 1
          RETURN
       END IF
       IF (IPROPU .NE. 0 .AND. IPROPU .NE. 1) THEN
          IERR = 3
+         RETURN
+      END IF
+      IF (VIT .LE. 0.0D0) THEN
+         IERR = 4
          RETURN
       END IF
 C
@@ -348,8 +422,44 @@ C        M(G) = M(R) + (R - G) x F, adimensionne par LREF
       CM = CM + RZ * CX - RX * CZ
       CN = CN + RX * CY - RY * CX
 C
+C     6. Amortissement : derivees en fonction du Mach, appliquees aux
+C        vitesses angulaires reduites ; DCL, DCM, DCN n'entrent que
+C        dans les moments dimensionnels
+      CLP = INTE1D(TMACHA, TCLP, NAM, MACH, ISATU, IS)
+      VALID_TAB_CLP = CLP
+      ISAT = MAX(ISAT, IS)
+      CMQ = INTE1D(TMACHA, TCMQ, NAM, MACH, ISATU, IS)
+      VALID_TAB_CMQ = CMQ
+      ISAT = MAX(ISAT, IS)
+      CMAP = INTE1D(TMACHA, TCMAP, NAM, MACH, ISATU, IS)
+      VALID_TAB_CMAP = CMAP
+      ISAT = MAX(ISAT, IS)
+      CNR = INTE1D(TMACHA, TCNR, NAM, MACH, ISATU, IS)
+      VALID_TAB_CNR = CNR
+      ISAT = MAX(ISAT, IS)
+      CNBP = INTE1D(TMACHA, TCNBP, NAM, MACH, ISATU, IS)
+      VALID_TAB_CNBP = CNBP
+      ISAT = MAX(ISAT, IS)
+      XRED = SLREF / (2.0D0 * VIT)
+      DCL = CLP * (P / DEG) * XRED
+      DCM = CMQ * (Q / DEG) * XRED + CMAP * (ALPHAP / DEG) * XRED
+      DCN = CNR * (R / DEG) * XRED + CNBP * (BETAP / DEG) * XRED
+C
+C     7. Efforts au CDG, axes corps FRD : forces, puis moments totaux
+      QS = PDYN * SSREF
+      QSL = QS * SLREF
+      FX = QS * CX
+      FY = QS * CY
+      FZ = QS * CZ
+      MX = QSL * (CL + DCL)
+      MY = QSL * (CM + DCM)
+      MZ = QSL * (CN + DCN)
+C
+C     8. Code de retour et domaine
       IERR = 0
       IF (ISAT .NE. 0) IERR = 2
+      IF (IERR .EQ. 0) IDOMAI = IDOMF(MACH, ALPHA, BETA, XG, YG, ZG,
+     &                                DM, DN, P, Q, R, ALPHAP, BETAP)
       RETURN
       END
 C
@@ -385,5 +495,38 @@ C
       DO 10 J = 1, N - 1
          IF (TX(K,J+1) .LE. TX(K,J)) CROISL = .FALSE.
    10 CONTINUE
+      RETURN
+      END
+C
+C----------------------------------------------------------------------
+      INTEGER FUNCTION IDOMF(MACH, ALPHA, BETA, XG, YG, ZG, DM, DN,
+     &                       P, Q, R, ALPHAP, BETAP)
+C
+C     Domaine d'un point de vol :
+C       1 subsonique     MACH <  0.8
+C       2 transsonique   0.8 <= MACH < 1.2
+C       3 supersonique   1.2 <= MACH
+C       0 hors du domaine de validite (bornes comprises) :
+C         MACH [0.3, 2]       ALPHA +-20 deg       BETA +-10 deg
+C         XG [1.0, 1.4] m     YG, ZG +-0.05 m      DM, DN +-20 deg
+C         P, Q, R +-360 deg/s                ALPHAP, BETAP +-180 deg/s
+C
+      IMPLICIT NONE
+      DOUBLE PRECISION MACH, ALPHA, BETA, XG, YG, ZG, DM, DN
+      DOUBLE PRECISION P, Q, R, ALPHAP, BETAP
+C
+      IDOMF = 0
+      IF (MACH .LT. 0.3D0 .OR. MACH .GT. 2.0D0) RETURN
+      IF (ABS(ALPHA) .GT. 20.0D0 .OR. ABS(BETA) .GT. 10.0D0) RETURN
+      IF (XG .LT. 1.0D0 .OR. XG .GT. 1.4D0) RETURN
+      IF (ABS(YG) .GT. 0.05D0 .OR. ABS(ZG) .GT. 0.05D0) RETURN
+      IF (ABS(DM) .GT. 20.0D0 .OR. ABS(DN) .GT. 20.0D0) RETURN
+      IF (ABS(P) .GT. 360.0D0 .OR. ABS(Q) .GT. 360.0D0) RETURN
+      IF (ABS(R) .GT. 360.0D0) RETURN
+      IF (ABS(ALPHAP) .GT. 180.0D0) RETURN
+      IF (ABS(BETAP) .GT. 180.0D0) RETURN
+      IDOMF = 3
+      IF (MACH .LT. 1.2D0) IDOMF = 2
+      IF (MACH .LT. 0.8D0) IDOMF = 1
       RETURN
       END

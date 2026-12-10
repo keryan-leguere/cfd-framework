@@ -1,12 +1,14 @@
 """Encapsulation générique d'un code Fortran à phases (ENTRY) compilé par f2py.
 
 Rien ici ne connaît le modèle aéro. Une sous-classe désigne le module et ses
-phases (voir ``modele_aero.py``)::
+phases (voir ``1_ELEMENTAIRE/modele_aero_elementaire.py``)::
 
     class MonCode(ModeleF2py):
         BIBLIOTHEQUE = "moncode"            # module produit par construire.sh
         PHASES_INIT = ("monini", "moncfg")  # appelées dans l'ordre, avant le calcul (sans code de retour)
         PHASE_CALCUL = "moncal"             # appelée à chaque point
+        FICHIER_DEFAUTS = "3_DONNEES/defauts_init.yaml"    # valeurs par défaut des phases d'init
+        FICHIER_CALCUL = "3_DONNEES/defauts_calcul.yaml"   # défaut, bornes, combinaisons du calcul
 
 et ajoute par-dessus ce qui est propre au code (conversions, sorties en plus).
 
@@ -45,7 +47,7 @@ phase ::
 ``defauts_init()`` le rend à plat (``{argument: valeur}``), sans charger le
 module ; une sous-classe peut l'étendre (valeurs calculées). Un dictionnaire
 ``DEFAUTS`` dans la classe est encore accepté, mais pas les deux à la fois.
-``DEFAUTS_CALCUL`` donne ceux de la phase de calcul, **jamais utilisés pour
+``DEFAUTS_CALCUL`` (rempli par ``FICHIER_CALCUL``, plus bas) donne ceux de la phase de calcul, **jamais utilisés pour
 calculer** : un point de référence (« là où une table ne pilote pas
 l'argument ») que la validation reprend par ``defauts_complets()``. Une
 section qui n'est pas une phase d'init, un argument qui n'est pas de sa phase,
@@ -59,9 +61,19 @@ des bornes entières désignant un argument entier ; ``COMBINAISONS = {argument:
 ``--combinaisons``). ``combinaisons()`` rend ces dernières, ``combinaisons(3)``
 discrétise **chaque** argument borné en 3 valeurs régulières bornes comprises
 (alpha dans [-5, 5] → -5, 0, 5), ``combinaisons(par_variable={"alpha": 5})``
-n'en change qu'un (0 le retire). À la construction : clés qui ne sont pas des
-arguments, min > max, défaut ou combinaison hors bornes, valeur non entière
-pour un argument entier, tout est refusé.
+n'en change qu'un (0 le retire). Un argument de ``NON_COMBINES`` n'est jamais
+discrétisé par ``combinaisons(3)``, seulement si on le nomme : le produit est en
+3^k, et un argument qu'aucune table ne lit n'a pas à le multiplier. À la
+construction : clés qui ne sont pas des arguments, min > max, défaut ou
+combinaison hors bornes, valeur non entière pour un argument entier, tout est refusé.
+
+**Un seul fichier pour la phase de calcul** : ``FICHIER_CALCUL`` (relatif à
+``DOSSIER``), une ligne par argument, remplit ``DEFAUTS_CALCUL``, ``BORNES``,
+``COMBINAISONS`` et ``NON_COMBINES`` à la définition de la classe ::
+
+    mach:   {defaut: 0.8, min:   0.3, max:  2.0}
+    alpha:  {defaut: 0.0, min: -20.0, max: 20.0, combinaisons: [-5.0, 0.0, 5.0]}
+    vit:    {defaut: 272.0, min: 1.0, max: 900.0, combinaisons: non}
 
 L'état Fortran (variables SAVE, COMMON) est **global au processus** : deux
 objets sur la même bibliothèque partagent le même état. La dernière
@@ -97,6 +109,7 @@ __all__ = [
     "discretiser",
     "ecrire_csv",
     "importer_bibliotheque",
+    "lire_fichier_calcul",
 ]
 
 
@@ -276,6 +289,22 @@ class ModeleF2py:
     # Domaine de chaque entrée, (min, max), et combinaisons par défaut de la validation.
     BORNES: ClassVar[Mapping[str, tuple[Any, Any]]] = {}
     COMBINAISONS: ClassVar[Mapping[str, Sequence[Any]]] = {}
+    # Arguments bornés que combinaisons(N) laisse à leur défaut.
+    NON_COMBINES: ClassVar[tuple[str, ...]] = ()
+    # Le YAML qui remplit les quatre attributs de la phase de calcul (voir le module).
+    FICHIER_CALCUL: ClassVar[str | Path | None] = None
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        fichier = cls.__dict__.get("FICHIER_CALCUL")
+        if not fichier:
+            return
+        ecrits = [a for a in ATTRIBUTS_CALCUL if a in cls.__dict__]
+        if ecrits:
+            raise ErreurModele(f"{cls.__name__} : {', '.join(ecrits)} dans la classe et dans FICHIER_CALCUL — "
+                               "une seule source")
+        for attribut, valeur in zip(ATTRIBUTS_CALCUL, lire_fichier_calcul(cls.chemin_fichier(fichier))):
+            setattr(cls, attribut, valeur)
 
     def __init__(
         self,
@@ -322,7 +351,7 @@ class ModeleF2py:
     def _verifier_domaine(self) -> None:
         """BORNES et COMBINAISONS contre les arguments du module et contre les défauts."""
         classe, admis = type(self).__name__, self.colonnes_entree
-        for attribut in ("BORNES", "COMBINAISONS"):
+        for attribut in ("BORNES", "COMBINAISONS", "NON_COMBINES"):
             intrus = sorted(set(getattr(self, attribut)) - set(admis))
             if intrus:
                 raise ErreurModele(f"{classe}.{attribut} : {', '.join(intrus)} n'est pas un argument "
@@ -357,13 +386,13 @@ class ModeleF2py:
         """Les valeurs à combiner, sans charger le module.
 
         ``niveaux`` absent : ``COMBINAISONS`` ; donné : chaque argument de ``BORNES``
-        discrétisé en ``niveaux`` valeurs. ``par_variable`` remplace ensuite, argument
+        discrétisé en ``niveaux`` valeurs, sauf ceux de ``NON_COMBINES``. ``par_variable`` remplace ensuite, argument
         par argument, par la discrétisation demandée (il faut ses ``BORNES``) ; 0 le retire.
         """
         if niveaux is None:
             sortie = {k: list(v) for k, v in cls.COMBINAISONS.items()}
         else:
-            sortie = {k: discretiser(b, niveaux, k) for k, b in cls.BORNES.items()}
+            sortie = {k: discretiser(b, niveaux, k) for k, b in cls.BORNES.items() if k not in cls.NON_COMBINES}
         for nom, n in (par_variable or {}).items():
             if n == 0:
                 sortie.pop(nom, None)
@@ -538,7 +567,7 @@ class ModeleF2py:
         if manquants:
             raise ErreurModele(
                 f"{type(self).__name__} : pas de valeur par défaut pour {', '.join(manquants)} "
-                "(FICHIER_DEFAUTS ou DEFAUTS pour l'init, DEFAUTS_CALCUL pour le calcul)"
+                "(FICHIER_DEFAUTS pour l'init, FICHIER_CALCUL pour le calcul)"
             )
         return {n: complets[n] for n in self.colonnes_entree if n in complets}
 
@@ -700,6 +729,56 @@ def _lire_defauts(texte: str, chemin: Path, phases: Sequence[str]) -> dict[str, 
             vus[nom] = str(phase)
         sortie[str(phase)] = {str(k): v for k, v in valeurs.items()}
     return sortie
+
+
+#: Ce que FICHIER_CALCUL remplit, dans l'ordre où lire_fichier_calcul le rend.
+ATTRIBUTS_CALCUL = ("DEFAUTS_CALCUL", "BORNES", "COMBINAISONS", "NON_COMBINES")
+#: Clés d'une ligne de FICHIER_CALCUL ; seule « defaut » est obligatoire.
+CLES_CALCUL = ("defaut", "min", "max", "combinaisons")
+
+
+def lire_fichier_calcul(
+    chemin: Path,
+) -> tuple[dict[str, Any], dict[str, tuple[Any, Any]], dict[str, list[Any]], tuple[str, ...]]:
+    """Le YAML de la phase de calcul → défauts, bornes, combinaisons, arguments jamais combinés."""
+    import yaml
+
+    if not chemin.is_file():
+        raise ErreurModele(f"FICHIER_CALCUL : {chemin} introuvable (OUTILS/generer_yaml_calcul.py l'écrit)")
+    try:
+        contenu = yaml.safe_load(chemin.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as erreur:
+        raise ErreurModele(f"{chemin} : YAML illisible — {erreur}") from erreur
+    if not isinstance(contenu, Mapping):
+        raise ErreurModele(f"{chemin} : une ligne « argument: {{defaut: …}} » par argument est attendue")
+    defauts: dict[str, Any] = {}
+    bornes: dict[str, tuple[Any, Any]] = {}
+    combinaisons: dict[str, list[Any]] = {}
+    jamais: list[str] = []
+    for nom, ligne in contenu.items():
+        ou = f"{chemin} : {nom}"
+        if not isinstance(ligne, Mapping) or "defaut" not in ligne:
+            raise ErreurModele(f"{ou} — écrire {{defaut: …}}, avec min, max et combinaisons au besoin")
+        inconnues = sorted(str(c) for c in set(ligne) - set(CLES_CALCUL))
+        if inconnues:
+            raise ErreurModele(f"{ou} : clé(s) inconnue(s) {', '.join(inconnues)} (attendues : {', '.join(CLES_CALCUL)})")
+        valeurs = ligne.get("combinaisons", [])
+        if valeurs is False or valeurs == "non":  # « non » n'est pas un booléen YAML, « no » en est un
+            jamais.append(str(nom))
+            valeurs = []
+        elif not isinstance(valeurs, list) or ("combinaisons" in ligne and not valeurs):
+            raise ErreurModele(f"{ou}.combinaisons = {valeurs!r} : une liste de valeurs, ou non")
+        nombres = [ligne["defaut"], *(ligne[c] for c in ("min", "max") if c in ligne), *valeurs]
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in nombres):
+            raise ErreurModele(f"{ou} : des valeurs numériques sont attendues, lu {dict(ligne)!r}")
+        if ("min" in ligne) != ("max" in ligne):
+            raise ErreurModele(f"{ou} : min et max vont ensemble")
+        defauts[str(nom)] = ligne["defaut"]
+        if "min" in ligne:
+            bornes[str(nom)] = (ligne["min"], ligne["max"])
+        if valeurs:
+            combinaisons[str(nom)] = list(valeurs)
+    return defauts, bornes, combinaisons, tuple(jamais)
 
 
 def ecrire_csv(df: pd.DataFrame, chemin: str | Path) -> Path:

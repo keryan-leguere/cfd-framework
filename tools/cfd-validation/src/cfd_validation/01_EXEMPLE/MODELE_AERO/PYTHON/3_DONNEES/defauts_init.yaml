@@ -6,13 +6,14 @@
 # (généré par OUTILS/generer_yaml_defauts.py — valeurs à ajuster)
 
 aerini:
-  xref:   1.2  # float
-  yref:   0.0  # float
-  zref:   0.0  # float
-  lref:   0.2  # float
+  xref:   1.2                   # float
+  yref:   0.0                   # float
+  zref:   0.0                   # float
+  lref:   0.2                   # float
+  sref:   0.031415926535897934  # float
 
 aercfg:
-  biaicx: 0.0  # float
+  biaicx: 0.0                   # float
 
 # aerdsp : rien à écrire — bcx, fcx, fcy, bcz, fcz, fcl, bcm, fcm, bcn, fcn, fdcxp, fdcmg
 # prennent le tirage neutre de cfd-dispersion (lois_dispersion.yaml), selon la convention

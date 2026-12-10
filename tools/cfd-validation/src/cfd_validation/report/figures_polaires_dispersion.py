@@ -1,210 +1,32 @@
-"""Polaires dispersées du test 05 : les polaires du test 03, avec le faisceau des tirages.
+"""Le faisceau des tirages sur les polaires des tables (``cfd_plot.batch_plot``, cfd-dispersion).
 
-Les contrôles C1 à C6 jugent la dispersion en quatre points de vol. Les
-polaires la **montrent** sur tout le domaine des tables : pour chaque table
-dispersée, les mêmes polaires que le test 03 (``tables_modele.POLAIRES``, une
-courbe par nœud des autres axes, prolongée au-delà des bornes), et, sur chacune :
-
-- le **faisceau** : la valeur dispersée que sonde le code (``valid_dsp_<c>``), une
-  courbe par tirage du lot ;
-- la **loi** : l'enveloppe min–max de ``B + F·c`` le long de la courbe nominale
-  et ses repères ±1σ, ±2σ, ±3σ, calculés depuis les lois du modèle
-  (cfd-dispersion) — ce qui était **prescrit** ;
-- la **courbe nominale** (tirage neutre) et les nœuds de la table, comme au
-  test 03.
-
-Un faisceau qui déborde de l'enveloppe, qui ne s'ouvre pas là où la loi
-s'ouvre (un facteur seul s'annule avec le coefficient), ou qui n'est pas centré
-sur la courbe nominale, se voit au premier coup d'œil. Les chiffres qui vont
-avec — valeurs hors du support exact de la loi, ``|z|`` maximal, part dans
-±1σ et ±2σ contre la part attendue — sont dans le rapport et dans
-``RESULTATS/polaires_faisceaux.csv``. Ils sont **indicatifs**, sans verdict :
-les tirages d'une même courbe sont un même (B, F), si bien que l'effectif
-statistique est le nombre de tirages, pas le nombre de points.
-
-Les tables que le modèle ne disperse pas (DCZR, DCXB) n'ont pas de polaire ici ;
-``dispersion_modele.TABLES`` dit quelle table chaque loi disperse. La courbe
-« code » est la nominale (``valid_dsp_<c>_nom``, tirage neutre) : elle tombe sur
-les nœuds de la table tant que rien ne s'intercale entre la lecture et la
-dispersion — sinon l'écart se voit, et c'est le test 01 qui juge la lecture.
+Les polaires sont celles du test d'interpolation
+(:func:`~cfd_validation.report.figures_polaires.tracer_polaires`), avec un crochet
+de plus, :class:`Faisceau`, qui pose par-dessus l'habillage le faisceau des
+tirages, l'enveloppe min – max de la loi et ses repères ±1σ, ±2σ, ±3σ. Une courbe
+hors du support de la loi est en rouge : aucune ne le peut.
 """
 
 from __future__ import annotations
 
-import dataclasses
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import dispersion_modele as cfg
 import numpy as np
 import pandas as pd
-from tables_modele import DEFAUTS, LIBELLES, POLAIRES, declarer_tables
 
-from cfd_validation.engine.polaires import COLONNE_VALEUR, Polaire, calculer_polaires
+from cfd_validation.engine.dispersion import COLONNE_TIRAGE
+from cfd_validation.engine.polaires import COLONNE_VALEUR
+from cfd_validation.engine.polaires_dispersion import PolaireDispersee, hors_support, moments
+from cfd_validation.report.figures import VERMILLON
+from cfd_validation.report.figures_polaires import Libelles, tracer_polaires
 
-#: Colonne du numéro de tirage dans le tableau d'un faisceau.
-COLONNE_TIRAGE = "tirage"
+__all__ = ["Faisceau", "etendue", "fractions_sigma", "tracer_polaires_dispersees"]
+
 #: Les repères tracés sur l'enveloppe de la loi, en multiples de σ.
 SIGMAS = (1, 2, 3)
-#: Tirages de cfd-dispersion pour la part attendue dans ±kσ (par table et abscisse).
-N_ATTENDU = 4000
-#: Teinte du faisceau : celle du code (vermillon) éclaircie, sous la courbe nominale.
-VERMILLON = "#D55E00"
-
-
-# --------------------------------------------------------------------------
-# Calcul
-# --------------------------------------------------------------------------
-
-
-class _Evaluateur:
-    """Chaque point demandé, appelé pour le tirage neutre puis pour chaque tirage du lot.
-
-    Rend à :func:`calculer_polaires` le bloc du tirage neutre (la courbe
-    nominale) et garde la sortie entière, tirage par tirage, pour les faisceaux.
-    """
-
-    def __init__(self, modele: Any, tirages: Sequence[Mapping[str, float]],
-                 alterer: Callable[[pd.DataFrame], pd.DataFrame] | None = None) -> None:
-        self.modele = modele
-        self.tirages = list(tirages)
-        self.alterer = alterer
-        self.sorties: list[pd.DataFrame] = []
-
-    def __call__(self, entrees: pd.DataFrame) -> pd.DataFrame:
-        plan = pd.concat([entrees.assign(**t) for t in self.tirages], ignore_index=True)  # tirage en boucle externe
-        sortie: pd.DataFrame = self.modele.calcul_aero_elementaire(plan)
-        if self.alterer is not None:
-            sortie = self.alterer(sortie)
-        self.sorties.append(sortie)
-        return sortie.iloc[: len(entrees)].reset_index(drop=True)
-
-
-@dataclass(frozen=True)
-class PolaireDispersee:
-    """Une polaire du test 03 (sonde après dispersion, tirage neutre) et son faisceau."""
-
-    polaire: Polaire
-    #: Le coefficient de la loi (clé de ``dispersion_modele.DISPERSION``).
-    coefficient: str
-    #: Une ligne par (tirage × point) : les axes de la table, ``tirage``, et ``<coefficient>``.
-    faisceau: pd.DataFrame
-    #: Les valeurs dispersées, forme (tirages, points de la polaire).
-    valeurs: np.ndarray
-
-
-def tables_dispersees(modele: Any) -> list[Any]:
-    """Les tables que les lois dispersent (``dispersion_modele.TABLES``), sondées **après** dispersion."""
-    tables = {t.nom: t for t in declarer_tables(modele)}
-    inconnues = sorted(set(cfg.TABLES.values()) - set(tables))
-    if inconnues:
-        raise ValueError(f"dispersion_modele.TABLES nomme des tables non déclarées : {', '.join(inconnues)} "
-                         f"(déclarées : {', '.join(tables)})")
-    return [dataclasses.replace(tables[nom], sonde=cfg.SONDES[coeff][1]) for coeff, nom in cfg.TABLES.items()]
-
-
-def calculer(modele: Any, lot: Sequence[Any], lois: Any, *, n_tirages: int,
-             alterer: Callable[[pd.DataFrame], pd.DataFrame] | None = None) -> list[PolaireDispersee]:
-    """Les polaires de chaque table dispersée, le faisceau des ``n_tirages`` premiers tirages du lot.
-
-    ``alterer`` : la même altération des sorties que les contrôles (démonstration ``--defaut``).
-    """
-    import cfd_dispersion as cd
-
-    choisis = list(lot)[:n_tirages]
-    neutre = modele.colonnes_du_tirage(cd.tirage_neutre(lois, convention_=cfg.CONVENTION))
-    evaluer = _Evaluateur(modele, [neutre, *(modele.colonnes_du_tirage(t) for t in choisis)], alterer)
-    tables = tables_dispersees(modele)
-    noms = {t.nom for t in tables}
-    polaires = calculer_polaires(tables, evaluer, DEFAUTS, {k: v for k, v in POLAIRES.items() if k in noms})
-    coefficient_de = {dsp: c for c, (_, dsp) in cfg.SONDES.items()}
-
-    rendu = []
-    for p, sortie in zip(polaires, evaluer.sorties):
-        coeff = coefficient_de[p.table.sonde]
-        n_points = len(sortie) // len(evaluer.tirages)
-        if len(p.code) != n_points:  # une table dispersée lue sous condition perdrait l'alignement
-            raise ValueError(f"{p.nom} : {len(p.code)} points tracés pour {n_points} appelés (condition de lecture ?)")
-        valeurs = sortie[p.table.sonde].to_numpy(dtype=float).reshape(len(evaluer.tirages), n_points)[1:]
-        axes = p.code[list(p.table.noms_axes)]
-        faisceau = pd.concat(
-            [axes.assign(**{COLONNE_TIRAGE: t.numero, coeff: valeurs[k]}) for k, t in enumerate(choisis)],
-            ignore_index=True,
-        )
-        rendu.append(PolaireDispersee(p, coeff, faisceau, valeurs))
-    return rendu
-
-
-# --------------------------------------------------------------------------
-# Chiffres (indicatifs)
-# --------------------------------------------------------------------------
-
-
-def _moments(loi: Any) -> tuple[float, float, float, float]:
-    """Moyennes et écarts-types exacts du biais et du facteur (OpenTURNS)."""
-    b, f = loi.biais.distribution, loi.fe.distribution
-    return (float(b.getMean()[0]), float(b.getStandardDeviation()[0]),
-            float(f.getMean()[0]), float(f.getStandardDeviation()[0]))
-
-
-def _fois(f: float, c: np.ndarray) -> np.ndarray:
-    """``f·c`` avec ``±inf·0 = 0`` : un support infini du facteur ne borne rien, sauf là où c est nul."""
-    with np.errstate(invalid="ignore"):
-        return np.where(c == 0.0, 0.0, f * c)
-
-
-def hors_support(pd_: PolaireDispersee, loi: Any) -> np.ndarray:
-    """``(tirages, points)`` : vrai où la valeur dispersée sort du support exact de ``B + F·c``.
-
-    Aucune ne le peut : B et F restent dans leurs supports, et c est la valeur lue
-    au tirage neutre (C6 : la table lue ne dépend pas du tirage).
-    """
-    c = pd_.polaire.code[COLONNE_VALEUR].to_numpy(dtype=float)
-    b0, b1 = loi.biais.support()
-    f0, f1 = loi.fe.support()
-    bas = b0 + np.minimum(_fois(f0, c), _fois(f1, c))
-    haut = b1 + np.maximum(_fois(f0, c), _fois(f1, c))
-    marge = 1e-12 * (np.abs(c) + 1.0)  # B + F·c et ses bornes, chacun arrondi une fois
-    return np.asarray((pd_.valeurs < bas - marge) | (pd_.valeurs > haut + marge), dtype=bool)
-
-
-def chiffres(pd_: PolaireDispersee, loi: Any) -> dict[str, Any]:
-    """Une ligne du rapport : la polaire, et son faisceau rapporté à la loi (convention linéaire)."""
-    import cfd_dispersion as cd
-    from cfd_dispersion.core.alea import vers_numpy
-
-    c = pd_.polaire.code[COLONNE_VALEUR].to_numpy(dtype=float)
-    v = pd_.valeurs
-    mb, sb, mf, sf = _moments(loi)
-    mu = mb + mf * c
-    sigma = np.sqrt(sb**2 + (c * sf) ** 2)
-    hors = int(np.count_nonzero(hors_support(pd_, loi)))
-    ouvert = sigma > 0
-    z = np.abs(v[:, ouvert] - mu[ouvert]) / sigma[ouvert]
-
-    # Part attendue dans ±kσ : B et F tirés de leurs lois (OpenTURNS), aux mêmes points.
-    with cd.graine_temporaire(cfg.GRAINE):
-        bt = vers_numpy(loi.biais.distribution.getSample(N_ATTENDU))[:, None]
-        ft = vers_numpy(loi.fe.distribution.getSample(N_ATTENDU))[:, None]
-    zt = np.abs(bt + ft * c[ouvert] - mu[ouvert]) / sigma[ouvert]
-
-    p = pd_.polaire
-    ligne: dict[str, Any] = {
-        "table": p.nom, "abscisse": p.axe, "courbes": p.n_courbes, "tirages": v.shape[0],
-        "valeurs": int(v.size), "hors_support": hors,
-        "z_max": float(z.max()) if z.size else 0.0,
-    }
-    for k in (1, 2):
-        ligne[f"dans_{k}sigma"] = float(np.mean(z <= k)) if z.size else 1.0
-        ligne[f"attendu_{k}sigma"] = float(np.mean(zt <= k)) if zt.size else 1.0
-    return ligne
-
-
-# --------------------------------------------------------------------------
-# Figures
-# --------------------------------------------------------------------------
 
 
 def _texte_loi(coefficient: str, loi: Any) -> str:
@@ -229,7 +51,7 @@ SIGMAS_ETENDUE = 4.5
 def etendue(pd_: PolaireDispersee, loi: Any) -> tuple[float, float]:
     """L'étendue verticale commune d'une polaire : code, nœuds, faisceau et enveloppe de la loi, toutes conditions."""
     c = pd_.polaire.code[COLONNE_VALEUR].to_numpy(dtype=float)
-    mb, sb, mf, sf = _moments(loi)
+    mb, sb, mf, sf = moments(loi)
     bornes = []
     for (lo, hi), m, s in ((loi.biais.support(), mb, sb), (loi.fe.support(), mf, sf)):
         bornes.append((lo if np.isfinite(lo) else m - SIGMAS_ETENDUE * s,
@@ -260,7 +82,7 @@ def fractions_sigma(pd_: PolaireDispersee, loi: Any) -> tuple[float, ...]:
     p = pd_.polaire
     c = p.code[COLONNE_VALEUR].to_numpy(dtype=float)
     n_x = len(p.code) // max(p.n_courbes, 1)
-    _, sb, _, sf = _moments(loi)
+    _, sb, _, sf = moments(loi)
     sigma = np.sqrt(sb**2 + (c * sf) ** 2).reshape(-1, n_x).mean(axis=0)
 
     def indice(f: Any) -> Any:
@@ -412,29 +234,36 @@ class Faisceau:
         del fig._legende_faisceau
 
 
-def tracer(polaires: Sequence[PolaireDispersee], lois: Any, dossier: Path, *, n_jobs: int = -1,
-           formats: Sequence[str] = ("svg",)) -> list[Path]:
-    """Les polaires dispersées sous ``dossier/<TABLE>/`` (SVG), une figure par condition et les planches côte à côte."""
+def tracer_polaires_dispersees(
+    polaires: Sequence[PolaireDispersee],
+    lois: Any,
+    convention: str,
+    dossier: Path,
+    *,
+    libelles: Libelles | None = None,
+    n_jobs: int = -1,
+    formats: Sequence[str] = ("svg",),
+) -> list[Path]:
+    """Sous ``dossier/<TABLE>/`` : une figure par condition, et les planches côte à côte."""
     from cfd_dispersion.batch import hook_dispersion_tableau
-
-    from cfd_validation.report.figures_polaires import tracer_polaires
 
     fichiers: list[Path] = []
     for pd_ in polaires:
         p = pd_.polaire
         crochet = hook_dispersion_tableau(
             pd_.faisceau, serie="code", coefficients={p.nom: pd_.coefficient}, par=(COLONNE_TIRAGE,),
-            colonnes_point_de_vol=tuple(p.conditions), lois=lois, convention_=cfg.CONVENTION,
+            colonnes_point_de_vol=tuple(p.conditions), lois=lois, convention_=convention,
             sigmas=SIGMAS, boite_parametres=False, legende_=False, chiffres_legende=False, max_tirages=None,
             alpha_tirages=ALPHA_FAISCEAU, fractions_sigma=fractions_sigma(pd_, lois[pd_.coefficient]),
         )
         loi = lois[pd_.coefficient]
         dehors = hors_support(pd_, loi)
-        tirages_dehors = np.repeat(dehors.reshape(dehors.shape[0], p.n_courbes, -1).any(axis=2), dehors.shape[1] // p.n_courbes, axis=1)
+        par_courbe = dehors.reshape(dehors.shape[0], p.n_courbes, -1).any(axis=2)
+        tirages_dehors = np.repeat(par_courbe, dehors.shape[1] // p.n_courbes, axis=1)
         hors = pd_.faisceau.loc[tirages_dehors.ravel()].reset_index(drop=True)
         faisceau = Faisceau(crochet, _texte_loi(pd_.coefficient, loi), pd_.valeurs.shape[0],
                             loi.biais.label == "Nulle", etendue(pd_, loi), hors, p.axe, tuple(p.conditions),
                             pd_.coefficient)
-        fichiers += tracer_polaires([p], dossier, libelles=LIBELLES, superposer=False, n_jobs=n_jobs, formats=formats,
+        fichiers += tracer_polaires([p], dossier, libelles=libelles, superposer=False, n_jobs=n_jobs, formats=formats,
                                     crochets=(faisceau,))
     return fichiers

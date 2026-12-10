@@ -8,7 +8,7 @@ __pycache__/
 # Sorties de l'exemple (régénérées par tests/EXEMPLE_INTEGRATION/01_test_integration.py)
 SORTIE_INTEGRATION/
 VALIDATION_INTEGRATION/
-# Module f2py du projet Fortran d'exemple (python construire.py)
+# Module f2py du projet Fortran d'exemple (bash construire.sh)
 *.so
 # Pièces des scripts de 01_EXEMPLE/MODELE_AERO/VALIDATION/
 SORTIE/

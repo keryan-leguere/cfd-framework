@@ -140,7 +140,7 @@ LOI_CX = {"Biais_Type": 5, "Biais_M": 0.0, "Biais_ET": 0.01, "FE_Type": 6, "FE_M
 
 
 def test_lois_du_modele_aero() -> None:
-    lois = lire_lois(MODELE_AERO_DIR / "PYTHON" / "lois_dispersion.yaml")
+    lois = lire_lois(MODELE_AERO_DIR / "PYTHON" / "3_DONNEES" / "lois_dispersion.yaml")
     assert lois.convention == "lineaire" and lois.formule == "biais + FE · c"
     cx = lois.par_table()["CX"]
     assert (cx.arg_biais, cx.arg_fe) == ("bcx", "fcx")

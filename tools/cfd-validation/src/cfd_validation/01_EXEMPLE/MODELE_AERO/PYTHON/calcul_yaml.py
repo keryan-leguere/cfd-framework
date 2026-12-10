@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Appeler le modèle aéro depuis un fichier YAML de points de vol ; résultat en CSV.
 
-    python calcul_yaml.py exemple_pdv.yaml
-    python calcul_yaml.py exemple_pdv.yaml --sortie /ailleurs/resultats.csv
-    python calcul_yaml.py exemple_pdv.yaml --module aerolib_o3
+    python calcul_yaml.py 2_SURCOUCHE/exemple_pdv.yaml
+    python calcul_yaml.py 1_ELEMENTAIRE/exemple_pdv_elementaire.yaml
+    python calcul_yaml.py 2_SURCOUCHE/exemple_pdv.yaml --sortie /ailleurs/resultats.csv
+    python calcul_yaml.py 2_SURCOUCHE/exemple_pdv.yaml --module aerolib_o3
 
-Le fichier (voir ``exemple_pdv.yaml``) ::
+Le fichier (voir ``2_SURCOUCHE/exemple_pdv.yaml``) ::
 
-    fonction: calcul_aero              # ou calcul_aero_elementaire (arguments Fortran)
+    fonction: calcul_aero              # la surcouche, ou calcul_aero_elementaire (arguments Fortran)
     sortie: SORTIE/exemple_pdv.csv     # relatif au fichier YAML
     sondes: false                      # true : les sorties sondées (valid_tab_*, valid_dsp_*) en plus
     commun:                            # valeurs communes à tous les blocs (facultatif)
@@ -24,9 +25,9 @@ vite) ; les blocs sont mis bout à bout. Une plage s'écrit ``{de, a, pas}``
 ``{de, a, n}`` (n valeurs régulières). Les noms de clés sont ceux de la
 fonction appelée : ``ModeleAero.PARAMETRES`` pour ``calcul_aero``, les
 arguments Fortran pour ``calcul_aero_elementaire`` — ceux des phases d'init
-(``xref`` … ``lref``, ``biaicx``, ``bcx`` … ``fdcmg``) facultatifs dans les deux
-cas : absents, ils prennent ``ModeleAero.defauts_init()`` (defauts_init.yaml, et le
-tirage neutre pour AERDSP).
+(``xref`` … ``sref``, ``biaicx``, ``bcx`` … ``fdcmg``) facultatifs dans les deux
+cas : absents, ils prennent les valeurs de ``3_DONNEES/defauts_init.yaml``, et le
+tirage neutre pour AERDSP.
 
 ``tirage`` (facultatif) : les dispersions (phase AERDSP), tirées **hors du
 modèle**, comme ``calcul_aero(df, n_tirage)`` ::
@@ -37,11 +38,11 @@ modèle**, comme ``calcul_aero(df, n_tirage)`` ::
                                            #   tirage ; methode: mc | lhs | sobol
 
 Le CSV porte le numéro du tirage (colonne ``tirage``) et ce qui a été tiré,
-dans les arguments bcx … fdcmg. Un tirage donné à la main s'écrit directement
+dans les arguments bcx … fdcmg (préfixés ``elem_`` par ``calcul_aero``). Un tirage donné à la main s'écrit directement
 dans ces arguments (dans « commun » ou dans un bloc), sans clé ``tirage``.
 
 ``sondes`` (booléen, défaut ``false``) : ``true`` ajoute au CSV les sorties
-sondées des COMMON de ``ModeleAero.SONDES`` que le code a (/PROBE/, et
+sondées des COMMON de ``ModeleAeroElementaire.SONDES`` que le code a (/PROBE/, et
 /PRBDSP/ pour les dispersions) — un bloc absent n'est qu'un avertissement, il
 en faut au moins un ; ``false`` ne les lit pas, ce qui marche aussi sur un code
 pas encore sondé.
@@ -60,10 +61,20 @@ from typing import Any, NamedTuple
 import numpy as np
 import pandas as pd
 import yaml
-from modele_aero import ModeleAero
-from modele_f2py import ErreurModele
 
-FONCTIONS = ("calcul_aero", "calcul_aero_elementaire")
+from cfd_validation import ErreurDispersion
+
+ICI = Path(__file__).resolve().parent
+for dossier in (ICI, ICI / "1_ELEMENTAIRE", ICI / "2_SURCOUCHE"):
+    if str(dossier) not in sys.path:
+        sys.path.insert(0, str(dossier))
+
+from modele_aero import ModeleAero  # noqa: E402
+from modele_aero_elementaire import ModeleAeroElementaire  # noqa: E402
+from modele_f2py import ErreurModele  # noqa: E402
+
+#: La fonction demandée par le YAML → la classe qui la porte.
+FONCTIONS: dict[str, Any] = {"calcul_aero": ModeleAero, "calcul_aero_elementaire": ModeleAeroElementaire}
 CLES = {"fonction", "sortie", "sondes", "commun", "pdv", "tirage"}
 #: Clés d'un lot de tirages (``tirage: {n, graine, methode}``).
 CLES_LOT = {"n", "graine", "methode"}
@@ -187,14 +198,15 @@ def main(argv: list[str] | None = None) -> int:
         fonction, sortie, df, sondes, tirage = lire_pdv(args.fichier)
         # sondes demandées : les COMMON de SONDES présents (un absent, /PRBDSP/ d'un code
         # sans dispersion par exemple : avertissement), au moins un ; sinon aucun lu
-        modele = ModeleAero(args.module, dossier=args.dossier, sondes=None if sondes else False)
-        if sondes and not modele.sondes:
-            raise ErreurModele(f"sondes: true, mais {modele.bibliotheque.__name__} n'a aucun des COMMON de "
-                               f"sondes {', '.join(ModeleAero.SONDES)} — sondes: false")
+        modele = FONCTIONS[fonction](args.module, args.dossier, sondes=None if sondes else False)
+        elementaire = getattr(modele, "elementaire", modele)
+        if sondes and not elementaire.sondes:
+            raise ErreurModele(f"sondes: true, mais {elementaire.bibliotheque.__name__} n'a aucun des COMMON de "
+                               f"sondes {', '.join(elementaire.SONDES)} — sondes: false")
         lot = tirage or {}
         resultat = getattr(modele, fonction)(df, lot.get("n"), graine=lot.get("graine"),
                                              methode=lot.get("methode", "mc"), csv=args.sortie or sortie)
-    except (ErreurYaml, ErreurModele, OSError, yaml.YAMLError) as erreur:
+    except (ErreurYaml, ErreurModele, ErreurDispersion, OSError, yaml.YAMLError) as erreur:
         print(f"erreur : {erreur}", file=sys.stderr)
         return 1
     except ModuleNotFoundError as erreur:
@@ -202,9 +214,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     tirages = f", {resultat['tirage'].nunique()} tirage(s)" if "tirage" in resultat else ""
     print(f"{args.fichier.name} : {len(df)} points, {len(resultat)} calculs, {df[BLOC].nunique()} bloc(s), {fonction}"
-          + (f", {len(modele.sondes)} sondes" if sondes else ", sans sondes") + tirages)
-    if "ierr" in resultat:
-        print("  ierr :", resultat["ierr"].value_counts().sort_index().to_dict())
+          + (f", {len(elementaire.sondes)} sondes" if sondes else ", sans sondes") + tirages)
+    ierr = "elem_ierr" if fonction == "calcul_aero" else "ierr"
+    if ierr in resultat:
+        print("  ierr :", resultat[ierr].value_counts().sort_index().to_dict())
     print(f"  → {args.sortie or sortie}")
     return 0
 

@@ -66,8 +66,8 @@ Une entrée à bornes entières (`(0, 1)` : `ipropu`) prend ses valeurs entière
 parts égales. La graine fixe le tirage : deux exécutions appellent le code aux
 mêmes points, et `POINTS.csv` les garde.
 
-Dans l'exemple, le domaine est `ModeleAero.BORNES` pour les arguments de calcul
-et `DOMAINE_INIT` pour ceux d'init (point de référence, longueur, biais) : une
+Dans l'exemple, le domaine est celui de `3_DONNEES/defauts_calcul.yaml` pour les arguments de calcul
+et `DOMAINE_INIT` pour ceux d'init (point de référence, longueur, surface, biais, dispersions) : une
 formule de transport qui ignorerait `xref` passerait si `xref` ne bougeait pas.
 
 Appels : un pour toutes les formules, deux par symétrie (le point, son miroir).
@@ -120,9 +120,9 @@ restent vectoriels, le SVG reste léger.
 
 ## 7. Éprouvé sur le vrai code
 
-Sur `MODELE_AERO` (2000 points, `04_FORMULES/04_formules.py`) : 18 contrôles
-conformes, les 6 formules au bit près, les 12 contrôles de symétrie dans la
-tolérance (marge ≤ 0.01). Trois fautes, chacune attrapée par le seul contrôle
+Sur `MODELE_AERO` (2000 points, `04_FORMULES/04_formules.py`) : 50 contrôles
+conformes. Les 26 formules (8 dispersions, 6 coefficients, 5 dérivées d'amortissement, 6 efforts, le domaine)
+tombent au bit près, les 24 contrôles de symétrie dans la tolérance. Trois fautes, chacune attrapée par le seul contrôle
 qui la concerne (`tests/test_modele_aero.py`) :
 
 | Faute | Attrapée par | Pourquoi les autres passent |

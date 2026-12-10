@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="cfd-validation @VERSION@">
+<title>@TITRE@</title>
+<style>
+@CSS@
+</style>
+</head>
+<body>
+<header><h1>@TITRE@</h1><span class="sous-titre">@SOUS_TITRE@ · @DATE@</span></header>
+<div id="app">
+  <nav id="menu"></nav>
+  <main id="vue"><noscript>Cette page a besoin de JavaScript (aucun accès réseau : tout est dans le fichier).</noscript></main>
+</div>
+<div id="infobulle"></div>
+<script type="application/json" id="donnees">@DONNEES@</script>
+@SCRIPTS@
+<script>CFDI.demarrerSite();</script>
+</body>
+</html>

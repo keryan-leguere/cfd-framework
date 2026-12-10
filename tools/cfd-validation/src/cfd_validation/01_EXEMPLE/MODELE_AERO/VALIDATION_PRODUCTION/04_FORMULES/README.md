@@ -4,11 +4,11 @@
 
 Les tests 01 à 03 vérifient que chaque table est bien lue. Celui-ci vérifie ce
 que le code fait des valeurs lues : comment il les disperse, comment il
-reconstruit un coefficient, comment il transporte les moments, et quelles
-symétries il respecte.
+reconstruit un coefficient, comment il transporte les moments, comment il en tire les
+efforts et le domaine de vol, et quelles symétries il respecte.
 
 ```bash
-python 04_formules.py                   # 2 000 points, 26 contrôles
+python 04_formules.py                   # 2 000 points, 50 contrôles
 python 04_formules.py --points 20000    # plus de points
 python 04_formules.py --graine 7        # un autre tirage
 ```
@@ -23,8 +23,12 @@ Tout est déclaré dans `../formules_modele.py`.
 | reconstruction | CX | `CX = CX' + [M > 0,8]·ΔCX_β + ipropu·ΔCX_prop' + biais` |
 | | CY, CZ | `CY = CY'` ; `CZ = CZ' + ΔCZ_voil` |
 | transport des moments | Cl, Cm, Cn | `M(G) = M(R) + (R − G) × F`, adimensionné par LREF |
+| efforts | fx, fy, fz | `pdyn·sref` × coefficient |
+| | mx, my, mz | `pdyn·sref·lref` × (coefficient statique + amortissement) |
+| domaine | idomai | 1, 2 ou 3 selon Mach ; 0 hors validité ou si `ierr ≠ 0` |
 | symétrie | latérale | β, yg, δn changent de signe : CY, Cl, Cn impairs ; CX, CZ, Cm, IERR pairs |
 | | longitudinale | α, zg changent de signe, gouvernes nulles : CZ, Cm impairs ; CX, CY, IERR pairs |
+| | latérale et longitudinale, efforts | les mêmes sur `fx … mz`, vitesses angulaires en miroir aussi |
 
 Les termes d'une formule sont les **sondes** : la valeur que le code a
 réellement lue (`valid_tab_*`) ou dispersée (`valid_dsp_*`). La formule juge
@@ -34,7 +38,7 @@ pas vaut NaN, et la formule le dit explicitement : ΔCX_prop propulsion éteinte
 table, mais pas la formule de CX.
 
 **Points.** Un hypercube latin de 2 000 points, à graine fixe, dans
-`ModeleAero.BORNES`. Les arguments d'initialisation et de dispersion sont tirés
+les domaines de `../../PYTHON/3_DONNEES/defauts_calcul.yaml`. Les arguments d'initialisation et de dispersion sont tirés
 dans `DOMAINE_INIT` : un point de référence fixe laisserait passer un transport
 qui l'ignore.
 
@@ -45,7 +49,8 @@ qui l'ignore.
 - Les symétries admettent `|Δ| ≤ 1e-14 + 1e-12·|réf|`. Au point miroir, chaque
   table est interpolée dans la maille symétrique, avec un poids `1 − t` calculé
   autrement. L'écart mesuré est ≤ 4,4e-16 ; la justification est dans
-  `formules_modele.py`.
+  `formules_modele.py`. Pour les efforts, l'absolu est 1e-10 : le même écart multiplié
+  par `pdyn·sref`, au plus 12 000 N.
 
 ## Lire le rapport
 

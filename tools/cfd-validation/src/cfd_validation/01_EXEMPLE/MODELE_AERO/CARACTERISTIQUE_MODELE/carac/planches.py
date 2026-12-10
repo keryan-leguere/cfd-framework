@@ -86,6 +86,52 @@ def _regrouper_ca0(chiffres: list[tuple[str, str]]) -> list[tuple[str, str]]:
     return [(f"CA0 {nom} (M {' · '.join(machs)})", " · ".join(valeurs)) for nom, (machs, valeurs) in groupes.items()]
 
 
+def blocs_identite(at: Any) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Les trois blocs de la carte d'identité, (titre, lignes) : la planche et le site les partagent."""
+    v, aero = at.v, at.aero
+    # géométrie et références
+    geo = [("Longueur de référence L", f"{en.nombre(aero.l_ref)} m"),
+           ("Surface de référence S", f"{aero.s_ref * 1e4:.1f} cm²".replace(".", ",")),
+           ("Point de référence des moments", f"x = {en.nombre(aero.x_ref)} m"),
+           ("Origine du repère", "nez, axes FRD")]
+    if at.sil is not None:
+        geo[:0] = [("Longueur hors tout (CAO)", f"{en.nombre(at.sil.longueur)} m"),
+                   ("Diamètre du corps (CAO)", f"{en.nombre(at.sil.diametre)} m"),
+                   ("Envergure (CAO)", f"{en.nombre(at.sil.envergure)} m")]
+    plages = aero.plages_mach()
+    geo += [(f"Domaine {n}", _texte_domaine(aero, n, plages)) for n in sorted(aero.domaines)]
+
+    masses = []
+    for c in at.confs:
+        masses.append((f"{c.libelle}", f"{en.nombre(c.masse)} kg"))
+        masses.append(("    CDG", f"x = {en.nombre(c.xg)} m"))
+        if c.inerties:
+            masses.append(("    Ixx · Iyy · Izz", f"{en.nombre(c.ixx)} · {en.nombre(c.iyy)} · {en.nombre(c.izz)} kg·m²"))
+        masses.append(("    Propulsion", "allumée" if c.ipropu else "éteinte"))
+    plans = {"dm": "tangage", "dn": "lacet", "dl": "roulis"}
+    butees = [f"{plans.get(k, k)} ±{en.nombre(b)}°" for k, b in v.butees.items() if b is not None]
+    masses.append(("Butées des gouvernes", ", ".join(butees) or "non déclarées"))
+    masses.append(("Facteur de charge admissible", f"{en.nombre(v.nz_max)} g" if v.nz_max else "non déclaré"))
+    if v.propulsion is not None:
+        p = v.propulsion
+        masses.append(("Poussée · durée · Isp", f"{en.nombre(p.poussee)} N · {en.nombre(p.duree)} s · "
+                                               f"{en.nombre(p.isp)} s"))
+
+    aeroc = []
+    d = at.derivees(at.confs[0])  # CNα ne dépend pas du CDG
+    machs_cna = [m for m in (0.5, 1.5) if d["mach"].min() <= m <= d["mach"].max()]
+    if machs_cna:
+        valeurs = " · ".join(f"{float(np.interp(m, d['mach'], d['CNa_rad'])):.2f}" for m in machs_cna)
+        aeroc.append((f"CNα (M {' · '.join(en.nombre(m) for m in machs_cna)})", f"{valeurs} /rad"))
+    for section, debut in (("D_STABILITE", "Marge"), ("D_STABILITE", "Foyer"), ("B_POLAIRES", "CA0"),
+                           ("E_EQUILIBRE", "α équilibré"), ("F_MANOEUVRABILITE", "nz"),
+                           ("G_DYNAMIQUE", "Oscillation"), ("H_PERFORMANCES", "Δv"), ("H_PERFORMANCES", "Portée")):
+        trouves = _chiffre(at, section, debut)
+        aeroc += _regrouper_ca0(trouves) if debut == "CA0" else trouves
+    aeroc = [(k, v.replace(".", ",") if any(ch.isdigit() for ch in v) else v) for k, v in aeroc]
+    return [("Géométrie et modèle", geo), ("Masses, gouvernes, propulsion", masses), ("Chiffres clés", aeroc[:16])]
+
+
 def carte_identite(at: Any) -> Any:
     import matplotlib.pyplot as plt
 
@@ -94,7 +140,7 @@ def carte_identite(at: Any) -> Any:
     fig = plt.figure(figsize=(11.69, 8.27))
     _sans_moteur(fig)
     _entete(fig, f"Carte d'identité aérodynamique — {v.nom}",
-            f"Modèle {aero.modele.NOM} {aero.modele.VERSION} · bibliothèque {aero.modele.bibliotheque.__name__}"
+            f"Modèle {aero.modele.elementaire.NOM} {aero.modele.elementaire.VERSION} · bibliothèque {aero.modele.elementaire.bibliotheque.__name__}"
             f" · {len(v.configurations)} configuration(s) de masse")
     grille = fig.add_gridspec(2, 3, height_ratios=[1.05, 1.6], left=0.04, right=0.96, top=0.87, bottom=0.04,
                               hspace=0.12, wspace=0.10)
@@ -118,62 +164,18 @@ def carte_identite(at: Any) -> Any:
         ax.text(0.5, 0.5, "CAO non déclarée (vehicule.yaml, section maquette)", ha="center", va="center",
                 transform=ax.transAxes, color="0.5", fontsize=10)
 
-    # géométrie et références
-    geo = [("Longueur de référence L", f"{en.nombre(aero.l_ref)} m"),
-           ("Surface de référence S", f"{aero.s_ref * 1e4:.1f} cm²".replace(".", ",")),
-           ("Point de référence des moments", f"x = {en.nombre(aero.x_ref)} m"),
-           ("Origine du repère", "culot, x vers le nez")]
-    if at.sil is not None:
-        geo[:0] = [("Longueur hors tout (CAO)", f"{en.nombre(at.sil.longueur)} m"),
-                   ("Diamètre du corps (CAO)", f"{en.nombre(at.sil.diametre)} m"),
-                   ("Envergure (CAO)", f"{en.nombre(at.sil.envergure)} m")]
-    geo += [(f"Domaine {n}", _texte_domaine(aero, n)) for n in sorted(aero.domaines)]
-    _bloc(fig.add_subplot(grille[1, 0]), "Géométrie et modèle", geo)
-
-    masses = []
-    for c in at.confs:
-        masses.append((f"{c.libelle}", f"{en.nombre(c.masse)} kg"))
-        masses.append(("    CDG", f"x = {en.nombre(c.xg)} m"))
-        if c.inerties:
-            masses.append(("    Ixx · Iyy · Izz", f"{en.nombre(c.ixx)} · {en.nombre(c.iyy)} · {en.nombre(c.izz)} kg·m²"))
-        masses.append(("    Propulsion", "allumée" if c.ipropu else "éteinte"))
-    plans = {"dm": "tangage", "dn": "lacet", "dl": "roulis"}
-    butees = [f"{plans.get(k, k)} ±{en.nombre(b)}°" for k, b in v.butees.items() if b is not None]
-    masses.append(("Butées des gouvernes", ", ".join(butees) or "non déclarées"))
-    masses.append(("Facteur de charge admissible", f"{en.nombre(v.nz_max)} g" if v.nz_max else "non déclaré"))
-    if v.propulsion is not None:
-        p = v.propulsion
-        masses.append(("Poussée · durée · Isp", f"{en.nombre(p.poussee)} N · {en.nombre(p.duree)} s · "
-                                               f"{en.nombre(p.isp)} s"))
-    _bloc(fig.add_subplot(grille[1, 1]), "Masses, gouvernes, propulsion", masses)
-
-    aeroc = []
-    d = at.derivees(at.confs[0])  # CNα ne dépend pas du CDG
-    machs_cna = [m for m in (0.5, 1.5) if d["mach"].min() <= m <= d["mach"].max()]
-    if machs_cna:
-        valeurs = " · ".join(f"{float(np.interp(m, d['mach'], d['CNa_rad'])):.2f}" for m in machs_cna)
-        aeroc.append((f"CNα (M {' · '.join(en.nombre(m) for m in machs_cna)})", f"{valeurs} /rad"))
-    for section, debut in (("D_STABILITE", "Marge"), ("D_STABILITE", "Foyer"), ("B_POLAIRES", "CA0"),
-                           ("E_EQUILIBRE", "α équilibré"), ("F_MANOEUVRABILITE", "nz"),
-                           ("G_DYNAMIQUE", "Oscillation"), ("H_PERFORMANCES", "Δv"), ("H_PERFORMANCES", "Portée")):
-        trouves = _chiffre(at, section, debut)
-        aeroc += _regrouper_ca0(trouves) if debut == "CA0" else trouves
-    aeroc = [(k, v.replace(".", ",") if any(ch.isdigit() for ch in v) else v) for k, v in aeroc]
-    _bloc(fig.add_subplot(grille[1, 2]), "Chiffres clés", aeroc[:16], taille=7.8)
+    for colonne, (titre, lignes) in enumerate(blocs_identite(at)):
+        _bloc(fig.add_subplot(grille[1, colonne]), titre, lignes, taille=7.8 if colonne == 2 else 8.5)
     return fig
 
 
-def _texte_domaine(aero: Any, numero: int) -> str:
-    nom, conditions = aero.modele.DOMAINES[numero]
-    morceaux = []
-    for param, (lo, hi) in conditions.items():
-        if lo is None:
-            morceaux.append(f"{param} < {en.nombre(hi)}")
-        elif hi is None:
-            morceaux.append(f"{param} ≥ {en.nombre(lo)}")
-        else:
-            morceaux.append(f"{en.nombre(lo)} ≤ {param} < {en.nombre(hi)}")
-    return f"{nom} : {', '.join(morceaux)}".replace("mach", "M")
+def _texte_domaine(aero: Any, numero: int, plages: dict[int, tuple[float, float]]) -> str:
+    """``subsonique : 0,3 ≤ M < 0,8`` : les limites observées sur le modèle (``Aero.plages_mach``)."""
+    if numero not in plages:
+        return f"{aero.domaines[numero]} : non rencontré"
+    bas, haut = plages[numero]
+    signe = "≤" if haut >= aero.bornes["mach"][1] else "<"
+    return f"{aero.domaines[numero]} : {en.nombre(bas)} ≤ M {signe} {en.nombre(haut)}"
 
 
 def _cotation(ax: Any, sil: Any) -> None:
@@ -240,9 +242,9 @@ def domaine_modele(at: Any) -> Any:
     lignes = []
     for nom in aero.parametres:
         lo, hi = aero.bornes[nom]
-        unite = aero.modele.PARAMETRES.get(nom, "") if isinstance(aero.modele.PARAMETRES, dict) else ""
+        sens = aero.modele.PARAMETRES[nom][-1]
         lignes.append((nom, "—" if lo is None else en.nombre(lo), "—" if hi is None else en.nombre(hi),
-                       "ignoré par ce code" if nom in ignores else "", str(unite)))
+                       "ignoré par ce code" if nom in ignores else "", sens))
     entetes = ("Paramètre", "min", "max", "", "Sens")
     colonnes = (0.0, 0.17, 0.27, 0.37, 0.52)
     n = len(lignes) + 1
@@ -323,7 +325,7 @@ def diagramme_stabilite(at: Any) -> Any:
                     color=couleur, bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.6, "alpha": 0.85})
     ax.set_xlim(hi, lo)  # nez à gauche, comme la silhouette
     ax.set_ylim(machs.min(), machs.max())
-    ax.set_xlabel(r"Position depuis le culot, $x$ (m)")
+    ax.set_xlabel(r"Position depuis le nez, $x$ (m)")
     ax.set_ylabel(r"Nombre de Mach, $M$ (-)")
     ax.minorticks_on()
     ax.grid(True, which="major", color="0.85", lw=0.5)

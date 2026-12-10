@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-__all__ = ["DOSSIER_WEB", "SCRIPTS", "mathtext_vers_html", "rendre_inspection"]
+__all__ = ["DOSSIER_WEB", "SCRIPTS", "json_sur", "mathtext_vers_html", "rendre_inspection"]
 
 #: Gabarit, style et scripts de la page.
 DOSSIER_WEB = Path(__file__).resolve().parent / "inspection_web"
@@ -35,6 +35,7 @@ _GRECQUES = {
 
 
 def _math(texte: str) -> str:
+    texte = re.sub(r"\\dot\s*(?:\{([^{}]*)\}|(\\[A-Za-z]+|[A-Za-z]))", lambda m: (m.group(1) or m.group(2)) + " \u0307", texte)
     t = re.sub(r"\\(?:mathrm|mathit|mathbf|text|operatorname)\{([^{}]*)\}", r"\1", texte)
     t = re.sub(r"\\([A-Za-z]+)", lambda m: _GRECQUES.get(m.group(1), m.group(1)), t)
     t = re.sub(r"(?<!\\) ", "", t)  # en mode math, l'espace ne compte pas (« \, » en ajoute un)
@@ -60,7 +61,7 @@ def mathtext_vers_html(texte: str) -> str:
     return "".join(sortie)
 
 
-def _json_sur(donnees: Any) -> str:
+def json_sur(donnees: Any) -> str:
     """JSON strict (pas de NaN), chaque ``<`` écrit ``\\u003c`` : rien ne peut fermer la balise qui le contient.
 
     ``<`` n'apparaît que dans des chaînes JSON, où ``\\u003c`` relit le même caractère.
@@ -95,4 +96,4 @@ def rendre_inspection(donnees: dict[str, Any], *, version: str = "") -> str:
     for cle, valeur in remplacements.items():
         gabarit = gabarit.replace(cle, valeur)
     # les données en dernier : elles ne doivent pas être relues comme des marqueurs
-    return gabarit.replace("@DONNEES@", _json_sur(donnees))
+    return gabarit.replace("@DONNEES@", json_sur(donnees))

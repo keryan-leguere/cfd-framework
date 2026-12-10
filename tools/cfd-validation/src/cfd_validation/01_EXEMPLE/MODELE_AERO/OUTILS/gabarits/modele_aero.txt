@@ -1,0 +1,162 @@
+"""Surcouche du modèle aéro : des paramètres d'usage en entrée, des grandeurs d'usage en sortie.
+
+    sys.path.insert(0, "PYTHON/2_SURCOUCHE")
+    from modele_aero import ModeleAero
+
+    modele = ModeleAero()
+    modele.calcul_aero(df)                             # nominal
+    modele.calcul_aero(df, n_tirage=300, graine=1)     # dispersé
+
+Colonnes rendues, dans l'ordre :
+
+1. les colonnes de ``df`` : les ``PARAMETRES``, et celles qu'on a ajoutées (nom de cas…) ;
+2. les ``SORTIES`` ;
+3. les arguments du Fortran, préfixés ``elem_`` ;
+4. ses sorties et ses sondes, préfixées ``elem_``.
+
+Rien n'est modélisé ici : convertir (``vers_elementaire``), renommer et enrichir
+(``vers_sorties``). La physique est calculée par le Fortran, l'atmosphère par
+cfd-atm. C'est cette classe que ``CARACTERISTIQUE_MODELE/`` utilise.
+
+Squelette de OUTILS/generer_surcouche.py. Quatre choses à adapter : ``PARAMETRES``,
+``SORTIES``, ``vers_elementaire`` et ``vers_sorties``.
+"""
+
+from __future__ import annotations
+
+import sys
+import warnings
+from pathlib import Path
+from types import ModuleType
+from typing import Any, ClassVar
+
+import numpy as np
+import pandas as pd
+from cfd_atm import AtmosphereModel
+from cfd_atm.core.constants import GAMMA, H_TOP, R_AIR
+
+PYTHON = Path(__file__).resolve().parents[1]
+for dossier in (PYTHON, PYTHON / "1_ELEMENTAIRE"):
+    if str(dossier) not in sys.path:
+        sys.path.insert(0, str(dossier))
+
+from modele_aero_elementaire import ModeleAeroElementaire  # noqa: E402
+from modele_f2py import ErreurModele, ecrire_csv  # noqa: E402
+
+#: Préfixe des colonnes du Fortran dans la sortie.
+PREFIXE = "elem_"
+#: L'atmosphère standard ; ISA + 10 °C : ``AtmosphereModel.isa_offset(10.0)``.
+ATMOSPHERE = AtmosphereModel.isa()
+
+
+def atmosphere(altitude: pd.Series) -> dict[str, Any]:
+    """Température (K), pression (Pa), masse volumique (kg/m³) et vitesse du son (m/s), par cfd-atm."""
+    h = altitude.to_numpy(dtype=float)
+    if not np.all((h >= 0.0) & (h <= H_TOP)):
+        raise ErreurModele(f"altitude hors de [0, {H_TOP:g}] m (cfd-atm)")
+    t, p = ATMOSPHERE.temperature(h), ATMOSPHERE.pressure_geopotential(h)
+    return {"temperature": t, "pression": p, "rho": p / (R_AIR * t), "son": np.sqrt(GAMMA * R_AIR * t)}
+
+
+class ModeleAero:
+    """``calcul_aero`` : ``PARAMETRES`` → ``SORTIES``, à travers ``ModeleAeroElementaire``."""
+
+    #: Les paramètres de ``calcul_aero``, tous obligatoires : (référence, min, max, sens).
+    #: Ni la référence ni les bornes ne servent à calculer : la première est le point des
+    #: exemples, les secondes l'affichage du domaine. C'est le Fortran qui juge (``idomai``).
+    PARAMETRES: ClassVar[dict[str, tuple[Any, Any, Any, str]]] = {
+@PARAMETRES@
+    }
+    #: Paramètres que ce code n'utilise pas : une valeur non nulle donne un avertissement.
+    PARAMETRES_IGNORES: ClassVar[tuple[str, ...]] = ()
+
+    #: Les sorties de ``calcul_aero``, dans l'ordre des colonnes.
+    SORTIES: ClassVar[dict[str, str]] = {
+@SORTIES@
+    }
+    #: Numéros rendus par le code, en clair : ``elem["ierr"].map(self.ETATS)``. La carte
+    #: d'identité lit ``DOMAINES`` (0 : hors domaine) et une sortie ``idomai``.
+    DOMAINES: ClassVar[dict[int, str]] = {0: "hors domaine", 1: "nominal"}
+    ETATS: ClassVar[dict[int, str]] = {0: "nominal"}
+
+    def __init__(self, bibliotheque: ModuleType | str | None = None, dossier: str | Path | None = None, *,
+                 sondes: bool | None = None) -> None:
+        self.elementaire = ModeleAeroElementaire(bibliotheque, dossier, sondes=sondes)
+
+    # -- à réécrire pour un autre code -----------------------------------------
+
+    def vers_elementaire(self, entrees: pd.DataFrame) -> pd.DataFrame:
+        """``PARAMETRES`` → arguments de @CALCUL@ : ici se changent les unités et les axes.
+
+        Altitude → vitesse et pression dynamique : ``atm = atmosphere(entrees["altitude"])``,
+        ``vitesse = entrees["mach"] * atm["son"]``, ``pdyn = 0.5 * atm["rho"] * vitesse**2``.
+        """
+        return pd.DataFrame({
+@VERS_ELEMENTAIRE@
+        })
+
+    def vers_sorties(self, entrees: pd.DataFrame, elem: pd.DataFrame) -> pd.DataFrame:
+        """``SORTIES`` : sorties du Fortran (``elem``) renommées, changées de signe, enrichies."""
+        return pd.DataFrame({
+@VERS_SORTIES@
+            "modele": self.elementaire.NOM, "version": self.elementaire.VERSION,
+            "bibliotheque": self.elementaire.bibliotheque.__name__,
+        })
+
+    # -- commun à tous les codes -------------------------------------------------
+
+    def verifier(self, entrees: pd.DataFrame) -> None:
+        """Refuse un paramètre absent, un argument Fortran ou une sortie en entrée ; avertit d'un paramètre ignoré."""
+        absents = [p for p in self.PARAMETRES if p not in entrees.columns]
+        if absents:
+            raise ErreurModele(f"paramètre(s) absent(s) : {', '.join(absents)}")
+        fortran = [a for a in self.elementaire.arguments_calcul if a in entrees.columns and a not in self.PARAMETRES]
+        if fortran:
+            raise ErreurModele(f"{', '.join(fortran)} : argument(s) du Fortran, calculés par vers_elementaire — "
+                               "les retirer, ou appeler calcul_aero_elementaire")
+        sorties = [c for c in entrees.columns if c in (*self.SORTIES, "i_disp") or str(c).startswith(PREFIXE)]
+        if sorties:
+            raise ErreurModele(f"colonne(s) de sortie déjà présente(s) en entrée : {', '.join(sorties)}")
+        for nom in self.PARAMETRES_IGNORES:
+            if (entrees[nom] != 0).any():
+                warnings.warn(f"{nom} ({self.PARAMETRES[nom][-1]}) n'est pas pris en compte par ce code : le résultat "
+                              f"est celui de {nom} = 0", stacklevel=3)
+
+    def calcul_aero(self, entrees: pd.DataFrame, n_tirage: int | None = None, *, i_disp: int | None = None,
+                    graine: int | None = None, methode: str = "mc", csv: str | Path | None = None) -> pd.DataFrame:
+        """``PARAMETRES`` (arguments d'init facultatifs) → entrées, ``SORTIES``, puis le Fortran préfixé ``elem_``.
+
+        ``i_disp`` : 0 nominal, 1 dispersé (déduit de ``n_tirage`` s'il est absent) ;
+        ``n_tirage`` : chaque ligne rejouée pour ``n_tirage`` tirages des lois (``graine``,
+        ``methode`` : mc | lhs | sobol). ``csv`` : aussi en fichier.
+        """
+        disperse = int(n_tirage is not None)
+        if i_disp is not None and i_disp != disperse:
+            raise ErreurModele(f"i_disp = {i_disp!r} et n_tirage = {n_tirage!r} : écrire 0 (nominal) sans n_tirage, "
+                               "ou 1 (dispersé) avec")
+        self.verifier(entrees)
+        modele = self.elementaire
+        df = modele.DISPERSIONS.croiser(entrees, n_tirage, graine=graine, methode=methode)
+        transmis = [c for c in df.columns if c in modele.arguments_init]  # dont les tirages
+        elem = modele.calcul_aero_elementaire(self.vers_elementaire(df).assign(**df[transmis]))
+        elem = elem.drop(columns="tirage", errors="ignore")  # déjà dans df
+        arguments = [c for c in modele.colonnes_entree if c in elem.columns]
+        resultats = [c for c in elem.columns if c not in arguments]
+        tirage = {} if "tirage" in entrees.columns or "tirage" not in df.columns else {"tirage": df["tirage"]}
+        sortie = pd.concat([
+            df[list(entrees.columns)],
+            pd.DataFrame(tirage, index=df.index).assign(i_disp=disperse),
+            self.vers_sorties(df, elem),
+            elem[arguments + resultats].add_prefix(PREFIXE),
+        ], axis=1)
+        if csv is not None:
+            ecrire_csv(sortie, csv)
+        return sortie
+
+    def vers_cfd_dispersion(self, sortie: pd.DataFrame, *, sondes: bool | None = None) -> pd.DataFrame:
+        """Une sortie de ``calcul_aero`` au format de cfd-dispersion (``valider_lot``, figures) :
+        les paramètres, puis les colonnes ``elem_`` sans leur préfixe, tirages nommés ``CX_Biais``, ``CX_FE``…"""
+        elem = sortie.loc[:, sortie.columns.str.startswith(PREFIXE)]
+        elem = elem.rename(columns=lambda c: c[len(PREFIXE):])
+        autres = [c for c in (*self.PARAMETRES, "tirage") if c in sortie.columns and c not in elem.columns]
+        return self.elementaire.DISPERSIONS.vers_cfd_dispersion(pd.concat([sortie[autres], elem], axis=1), sondes=sondes)

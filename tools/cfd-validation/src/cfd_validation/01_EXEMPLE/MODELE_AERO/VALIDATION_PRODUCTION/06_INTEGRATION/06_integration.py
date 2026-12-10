@@ -22,7 +22,7 @@ en-têtes de l'outil qui les a écrits. Le script :
    compris et sans case vide : la référence dit à quel point d'init elle a été
    obtenue, le test ne lui prête jamais un ``DEFAUTS`` ;
 2. rejoue chaque ligne avec le code d'ici
-   (``ModeleAero.calcul_aero_elementaire``, entrées de la référence) ;
+   (``ModeleAeroElementaire.calcul_aero_elementaire``, entrées de la référence) ;
 3. compare, ligne à ligne et sortie par sortie (``valider_integration``) :
    lignes appariées sur leurs entrées, campagne comprise — un échec se
    rattache donc aussi à son fichier.
@@ -47,7 +47,7 @@ import pandas as pd
 ICI = Path(__file__).resolve().parent
 sys.path.insert(0, str(ICI.parent))  # VALIDATION_PRODUCTION/ : tables_modele
 
-from tables_modele import PYTHON, ModeleAero, analyseur, charger_modele, metadonnees  # noqa: E402
+from tables_modele import PYTHON, ModeleAeroElementaire, analyseur, charger_modele, metadonnees  # noqa: E402
 
 from cfd_validation import ErreurLecture, lire_table, valider_integration  # noqa: E402
 
@@ -55,18 +55,19 @@ from cfd_validation import ErreurLecture, lire_table, valider_integration  # noq
 CAMPAGNE = "campagne"
 
 
-def colonnes_modele(modele: ModeleAero) -> tuple[list[str], list[str]]:
+def colonnes_modele(modele: ModeleAeroElementaire) -> tuple[list[str], list[str]]:
     """(entrées, sorties) de ``calcul_aero_elementaire``, lues dans le module f2py.
 
-    Entrées : les arguments des phases d'init (xref … lref, biaicx), puis ceux
-    de AERCAL. Sorties : celles de AERCAL (cx … cn, ierr), sans les sondes.
+    Entrées : les arguments des phases d'init (xref … sref, biaicx), puis ceux
+    de AERCAL. Sorties : celles de AERCAL (cx … cn, fx … mz, idomai, ierr), sans les sondes.
     """
     return list(modele.colonnes_entree), list(modele.signature_calcul.noms_sorties)
 
 # -- le helper : en-têtes d'ailleurs → noms du modèle ------------------------------
 
 #: Nom normalisé (sans unité, minuscules, « _ ») → nom du modèle, quand ils diffèrent.
-ALIAS = {"propulsion": "ipropu", "biais_cx": "biaicx", "delta_m": "dm", "delta_n": "dn"}
+ALIAS = {"propulsion": "ipropu", "biais_cx": "biaicx", "delta_m": "dm", "delta_n": "dn",
+         "alpha_point": "alphap", "beta_point": "betap", "vitesse": "vit", "domaine": "idomai"}
 #: Valeurs textuelles de la propulsion → l'entier attendu par AERCAL.
 PROPULSION = {"ON": 1, "OFF": 0, "1": 1, "0": 0}
 
@@ -139,10 +140,14 @@ JUSTIFICATION = (
 )
 #: Figures en SVG seul, comme celles des tests de table (le paquet sort PNG + PDF par défaut).
 FORMATS = ("svg",)
-TOLERANCES = {"ierr": {"rtol": 0.0, "atol": 0.0, "justification": "code de retour : identique ou rien"}}
+EXACT = {"rtol": 0.0, "atol": 0.0, "justification": "entier : identique ou rien"}
+#: Les efforts sont des coefficients fois pdyn·sref (12 000 N au plus) : l'absolu suit la même échelle.
+EFFORT = {"rtol": RTOL, "atol": 1e-10, "justification": (
+    "Effort = coefficient × pdyn·sref (× lref), au plus 12 000 N : l'absolu 1e-14 des coefficients devient 1e-10 ; écart relatif mesuré ≤ 1.7e-15.")}
+TOLERANCES = {"ierr": EXACT, "idomai": EXACT, **dict.fromkeys(("fx", "fy", "fz", "mx", "my", "mz"), EFFORT)}
 
 
-def rejouer(modele: ModeleAero) -> Callable[[pd.DataFrame], pd.DataFrame]:
+def rejouer(modele: ModeleAeroElementaire) -> Callable[[pd.DataFrame], pd.DataFrame]:
     """L'évaluateur : les entrées de la référence → les sorties du code d'ici, telles quelles."""
     def evaluer(reference: pd.DataFrame) -> pd.DataFrame:
         entrees, sorties = colonnes_modele(modele)
@@ -155,7 +160,7 @@ def rejouer(modele: ModeleAero) -> Callable[[pd.DataFrame], pd.DataFrame]:
 def main() -> int:
     p = analyseur(__doc__.splitlines()[0])
     p.add_argument("--reference", type=Path, default=ICI / "REFERENCE", help="dossier des CSV de référence")
-    p.add_argument("--module", default="aerolib", help="module f2py à tester (défaut aerolib)")
+    p.add_argument("--module", default=None, help="module f2py à tester (défaut : celui de la classe)")
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
     p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/nominal)")
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer les figures")

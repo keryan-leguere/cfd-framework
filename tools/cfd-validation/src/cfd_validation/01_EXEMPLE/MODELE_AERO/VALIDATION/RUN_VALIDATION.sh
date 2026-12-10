@@ -26,8 +26,8 @@ PIECES="SORTIE/RUN_VALIDATION"   # relatif au répertoire du test
 # Un test par ligne : répertoire | script | options propres au test.
 # Contrat d'un script de test : il accepte --sortie DIR, y écrit resume.json, et
 # rend 0 (conforme), 2 (non conforme) ou autre chose (il a échoué).
-# --combinaisons : les COMBINAISONS de ModeleAero (PYTHON/modele_aero.py) ;
-# « --combinaisons 3 » discrétise chaque entrée de ModeleAero.BORNES en 3 valeurs.
+# --combinaisons : les valeurs de PYTHON/3_DONNEES/defauts_calcul.yaml ;
+# « --combinaisons 3 » discrétise chaque entrée bornée en 3 valeurs.
 TESTS=(
     "01_LECTURE_TABLES|01_lecture_tables.py|--combinaisons"
     "02_BORNES_TABLES|02_bornes_tables.py|--combinaisons"

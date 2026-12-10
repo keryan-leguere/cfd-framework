@@ -5,7 +5,7 @@ modèle, et le code les applique-t-il comme prévu ?
 
 Le modèle reçoit, par sa phase d'initialisation AERDSP, des biais `B` et des
 facteurs `F` **tirés hors de lui** par cfd-dispersion, selon les lois de
-`../../PYTHON/lois_dispersion.yaml`. Il les applique à chaque valeur lue dans
+`../../PYTHON/3_DONNEES/lois_dispersion.yaml`. Il les applique à chaque valeur lue dans
 une table, en convention linéaire :
 
 ```
@@ -20,7 +20,7 @@ la **nominale**, juste avant (`valid_dsp_<c>_nom`), puis la **dispersée**
 dispersion, et c'est la nominale qui sert de référence. Ici les deux sont
 égales ; un code où elles diffèrent reste conforme
 (`test_modele_aero.py::test_dispersion_calcul_entre_table_et_dispersion`).
-Les noms viennent de `ModeleAero.SONDE_NOMINALE` / `SONDE_DISPERSEE` ; une
+Les noms des sondes sont ceux de `ModeleAeroElementaire.DISPERSIONS` ; une
 sonde que le code ne rend pas est refusée en tête du test, nommée, avec la
 liste des sondes présentes (code 1).
 
@@ -52,13 +52,11 @@ C1 juge le tirage, C4 le code ; C2, C3 et C5 jugent la chaîne entière.
 
 ## Ce qu'on règle : `../dispersion_modele.py`
 
-Les lois ne sont **pas recopiées** : `DICT_LAW`, `CONVENTION` et `DISPERSION`
-(les arguments d'AERDSP que remplit chaque loi) sont lus dans le YAML du modèle.
-On déclare :
+Les lois ne sont **pas recopiées** : lois, convention, arguments d'AERDSP et sondes sont
+ceux du modèle (`DISPERSIONS`). On déclare :
 
 | Nom | Rôle |
 |---|---|
-| `SONDES` | coefficient → (sonde nominale juste avant la dispersion, sonde dispersée), lues après le calcul ; par défaut `ModeleAero.sondes_dispersion()` |
 | `TABLES` | coefficient → table déclarée que sa loi disperse (ses polaires reçoivent le faisceau) |
 | `POINTS_DE_VOL` | où appeler ; chaque coefficient doit y être lu, non nul, et changer d'un point à l'autre |
 | `N_POLAIRES` | tirages par faisceau des polaires dispersées (50, `--polaires`) |
@@ -98,8 +96,8 @@ bornes), pour chaque table dispersée, avec par-dessus :
 Ce qu'on y lit : le faisceau remplit la bande sans la déborder, il se resserre
 là où un facteur seul agit sur une valeur faible (CY à β = 0, ΔCm à δm = 0, où
 la figure le dit plutôt que d'empiler les étiquettes), et rien ne change à la
-traversée d'une borne de table. DCZR et DCXB ne sont pas dispersées et n'ont pas
-de polaire. Ces figures ne portent pas de verdict.
+traversée d'une borne de table. DCZR, DCXB et les dérivées d'amortissement ne sont pas
+dispersées et n'ont pas de polaire. Ces figures ne portent pas de verdict.
 
 Le rapport ajoute un tableau par polaire (`RESULTATS/polaires_faisceaux.csv`) :
 valeurs hors support (attendu : 0), |z| max et part des valeurs à ±1σ et ±2σ,

@@ -1,10 +1,10 @@
 """La silhouette de la fusée, vue de côté, à partir de sa CAO — et le CDG et le foyer dessus.
 
 La CAO est lue par **cfd-trajcast** (``Maquette``), avec ses conventions : ``axe_nez``,
-``axe_haut``, ``unite``, ``origine``, ``longueur_imposee`` (voir
+``axe_haut``, ``unite``, ``longueur_imposee`` (voir
 ``tools/cfd-trajcast/00_DOC/02_CONFIGURATION.md``). Elle sort en axes corps FRD, en
-mètres, origine au point ``origine`` ; ``x_modele`` place ce point dans le repère du
-modèle aéro (x vers le nez). Sans cfd-trajcast, ou sans CAO : un avertissement, et les
+mètres, et sa pointe avant est posée sur l'origine : le **nez**, comme dans
+``vehicule.yaml``. Sans cfd-trajcast, ou sans CAO : un avertissement, et les
 figures se font sans silhouette.
 
 Vue de côté, **nez à gauche** (la convention des planches) : l'axe x du modèle est
@@ -33,7 +33,7 @@ GRIS_CORPS = np.array([0.80, 0.82, 0.85])
 
 @dataclass(frozen=True)
 class Silhouette:
-    """Triangles projetés (n, 3, 2) en m dans le repère du modèle, teintes (n,), dimensions."""
+    """Triangles projetés (n, 3, 2) en m depuis le nez, x vers l'avant, teintes (n,), dimensions."""
 
     triangles: np.ndarray
     teintes: np.ndarray
@@ -63,13 +63,12 @@ def charger(decl: Any, avertir: Any) -> Silhouette | None:
     try:
         maquette = Maquette.depuis_declaration(DeclarationMaquette(
             fichier=decl.fichier, axe_nez=decl.axe_nez, axe_haut=decl.axe_haut, unite=decl.unite,
-            origine=tuple(decl.origine) if isinstance(decl.origine, list) else decl.origine,
             longueur_imposee=decl.longueur_imposee, longueur_attendue=decl.longueur_attendue))
     except (ErreurMaquette, ImportError, ValueError) as erreur:
         avertir("maquette", f"CAO illisible ({erreur}) : pas de silhouette")
         return None
     s = maquette.sommets.copy()
-    s[:, 0] += decl.x_modele
+    s[:, 0] -= s[:, 0].max()  # la pointe avant, x = 0
     tri = s[maquette.faces]  # (n, 3, 3)
     normales = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     norme = np.linalg.norm(normales, axis=1)

@@ -3,10 +3,10 @@
 
     cd ../../PYTHON && bash construire.sh     # une fois
     cd ../VALIDATION_PRODUCTION/02_BORNES_TABLES
-    python 02_bornes_tables.py                 # les 10 tables, à 10 % de l'étendue au-delà de chaque borne
+    python 02_bornes_tables.py                 # les 15 tables, à 10 % de l'étendue au-delà de chaque borne
     python 02_bornes_tables.py --ecart 0.25    # plus loin
-    python 02_bornes_tables.py --combinaisons  # + chaque point rejoué pour les COMBINAISONS de la classe
-    python 02_bornes_tables.py --combinaisons 3 dn=0  # chaque entrée de BORNES en 3 valeurs, sans dn
+    python 02_bornes_tables.py --combinaisons  # + chaque point rejoué pour les valeurs de defauts_calcul.yaml
+    python 02_bornes_tables.py --combinaisons 3 dn=0  # chaque entrée bornée en 3 valeurs, sans dn
 
 Les tables et leur consigne hors bornes, axe par axe, sont déclarées dans
 ``../tables_modele.py``. Aucune option ne change une consigne déclarée : ce qui
@@ -35,7 +35,7 @@ from tables_modele import (  # noqa: E402
     option_combinaisons,
 )
 
-from cfd_validation import valider_bornes_tables  # noqa: E402
+from cfd_validation import ErreurTable, valider_bornes_tables  # noqa: E402
 
 
 def main() -> int:
@@ -43,7 +43,7 @@ def main() -> int:
     p.add_argument("--ecart", type=float, default=0.10,
                    help="distance hors bornes, en fraction de l'étendue de l'axe (défaut 0.10)")
     option_combinaisons(p)
-    p.add_argument("--module", default="aerolib", help="module f2py à tester (défaut aerolib)")
+    p.add_argument("--module", default=None, help="module f2py à tester (défaut : celui de la classe)")
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
     p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/<scénario>)")
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer la figure de synthèse")
@@ -58,18 +58,22 @@ def main() -> int:
     if modele is None:
         return 1
     scenario = scenario_comb or "nominal"
-    res = valider_bornes_tables(
-        declarer_tables(modele),
-        evaluer=modele.calcul_aero_elementaire,
-        defauts=DEFAUTS,
-        ecart=args.ecart,
-        combinaisons=valeurs,
-        identifiant="VAL-TAB-02",
-        metadonnees={**metadonnees(modele, scenario), "écart": f"{args.ecart * 100:g} % de l'étendue"},
-        sortie=args.sortie or ICI / "SORTIE" / scenario,
-        figures=not args.sans_figures,
-        nettoyer=True,
-    )
+    try:
+        res = valider_bornes_tables(
+            declarer_tables(modele),
+            evaluer=modele.calcul_aero_elementaire,
+            defauts=DEFAUTS,
+            ecart=args.ecart,
+            combinaisons=valeurs,
+            identifiant="VAL-TAB-02",
+            metadonnees={**metadonnees(modele, scenario), "écart": f"{args.ecart * 100:g} % de l'étendue"},
+            sortie=args.sortie or ICI / "SORTIE" / scenario,
+            figures=not args.sans_figures,
+            nettoyer=True,
+        )
+    except ErreurTable as erreur:  # rien n'a été jugé : une erreur d'appel ou de déclaration
+        print(f"erreur : {erreur}", file=sys.stderr)
+        return 1
     return 0 if res.conforme else 2
 
 

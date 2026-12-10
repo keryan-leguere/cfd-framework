@@ -7,7 +7,7 @@
 
 Tout vient de ce qui est déjà déclaré : les tables de ``declarer_tables(modele)``
 (grilles lues dans le COMMON, consignes hors bornes, ``fixes``, relation inverse
-``vers_entrees``), les ``BORNES`` de ``ModeleAero`` et les ``LIBELLES``. Chaque axe
+``vers_entrees``), les bornes de ``defauts_calcul.yaml`` et les ``LIBELLES``. Chaque axe
 de table est ramené aux arguments du calcul :
 
 - **direct** : l'axe porte le nom d'un argument (``mach``, ``alpha``, ``dm``…) ;
@@ -655,7 +655,7 @@ def figure_plan(a: str, b: str, tables: Sequence[Any], doms: Mapping[str, Domain
 
 
 def charger_tables(chemin: Path) -> ModuleType:
-    """``tables_modele.py`` importé depuis son chemin (il importe lui-même ModeleAero)."""
+    """``tables_modele.py`` importé depuis son chemin (il importe lui-même la classe du modèle)."""
     spec = importlib.util.spec_from_file_location(f"_tables_{abs(hash(str(chemin)))}", chemin)
     if spec is None or spec.loader is None:
         raise SystemExit(f"erreur : {chemin} n'est pas importable")
@@ -667,7 +667,7 @@ def charger_tables(chemin: Path) -> ModuleType:
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--tables", type=Path, default=TABLES, help="tables_modele.py à lire (défaut VALIDATION/)")
-    p.add_argument("--module", default=None, help="module f2py (défaut ModeleAero.BIBLIOTHEQUE)")
+    p.add_argument("--module", default=None, help="module f2py (défaut : celui de la classe)")
     p.add_argument("--dossier", type=Path, default=None, help="où chercher le module (défaut PYTHON/)")
     p.add_argument("--sortie", type=Path, default=SORTIE, help="dossier des pièces (défaut MODELE_AERO/SORTIE/DOMAINES)")
     p.add_argument("--formats", nargs="+", default=["svg"], help="formats des figures (défaut svg)")
@@ -675,7 +675,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     tm = charger_tables(args.tables.resolve())
-    modele = tm.charger_modele(args.module or tm.ModeleAero.BIBLIOTHEQUE, args.dossier or tm.PYTHON)
+    modele = tm.charger_modele(args.module, args.dossier or tm.PYTHON)
     if modele is None:
         return 1
     tables = tm.declarer_tables(modele)

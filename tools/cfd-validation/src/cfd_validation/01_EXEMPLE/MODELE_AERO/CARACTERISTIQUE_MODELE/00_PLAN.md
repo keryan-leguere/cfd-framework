@@ -1,6 +1,8 @@
 # CARACTERISTIQUE_MODELE — plan
 
-> Plan initial, gardé pour mémoire. Ce qui est produit est décrit dans `README.md`.
+> Plan initial, gardé pour mémoire. Depuis, l'amortissement, les efforts et le domaine de vol
+> sont passés de la surcouche au Fortran, la surcouche est dans `PYTHON/2_SURCOUCHE/`, et
+> `vehicule.yaml` est en FRD, origine au nez. Ce qui est produit est décrit dans `README.md`.
 
 La **carte d'identité aérodynamique** de la fusée : un script qui appelle le modèle
 aéro *depuis l'extérieur* (la surcouche `calcul_aero` de `PYTHON/modele_aero.py`,

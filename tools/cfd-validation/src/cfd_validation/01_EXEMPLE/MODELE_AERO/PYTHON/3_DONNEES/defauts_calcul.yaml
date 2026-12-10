@@ -1,0 +1,27 @@
+# Arguments de la phase de calcul (AERCAL) de MODELE_AERO (FICHIER_CALCUL)
+#
+# Une ligne par argument, dans les unités et conventions du Fortran :
+#   defaut        la valeur de l'argument quand une table ne le pilote pas (validation).
+#                 Jamais utilisée pour calculer : un point de vol s'écrit en entier.
+#   min, max      son domaine ; bornes entières pour un argument entier.
+#                 C'est ce que « --combinaisons N » discrétise.
+#   combinaisons  les valeurs de « --combinaisons » sans nombre (liste) ;
+#                 non : jamais discrétisé par « --combinaisons N », sauf VAR=N.
+# (généré par OUTILS/generer_yaml_calcul.py — valeurs à ajuster)
+
+mach:   {defaut: 0.8,     min: 0.3,    max: 2.0}
+alpha:  {defaut: 0.0,     min: -20.0,  max: 20.0,     combinaisons: [-5.0, 0.0, 5.0]}
+beta:   {defaut: 0.0,     min: -10.0,  max: 10.0,     combinaisons: [-5.0, 0.0, 5.0]}
+xg:     {defaut: 1.2,     min: 1.0,    max: 1.4,      combinaisons: [1.0, 1.4]}
+yg:     {defaut: 0.0,     min: -0.05,  max: 0.05}
+zg:     {defaut: 0.0,     min: -0.05,  max: 0.05}
+ipropu: {defaut: 0,       min: 0,      max: 1,        combinaisons: [0, 1]}
+dm:     {defaut: 0.0,     min: -20.0,  max: 20.0,     combinaisons: [-10.0, 0.0, 10.0]}
+dn:     {defaut: 0.0,     min: -20.0,  max: 20.0}
+p:      {defaut: 0.0,     min: -360.0, max: 360.0,    combinaisons: non}
+q:      {defaut: 0.0,     min: -360.0, max: 360.0,    combinaisons: non}
+r:      {defaut: 0.0,     min: -360.0, max: 360.0,    combinaisons: non}
+alphap: {defaut: 0.0,     min: -180.0, max: 180.0,    combinaisons: non}
+betap:  {defaut: 0.0,     min: -180.0, max: 180.0,    combinaisons: non}
+vit:    {defaut: 272.0,   min: 50.0,   max: 700.0,    combinaisons: non}
+pdyn:   {defaut: 45000.0, min: 100.0,  max: 300000.0, combinaisons: non}

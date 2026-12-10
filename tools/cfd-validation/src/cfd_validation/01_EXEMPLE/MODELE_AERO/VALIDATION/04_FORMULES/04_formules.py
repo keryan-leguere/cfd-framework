@@ -3,7 +3,7 @@
 
     cd ../../PYTHON && bash construire.sh     # une fois
     cd ../VALIDATION/04_FORMULES
-    python 04_formules.py                      # 2000 points tirés dans BORNES (et le domaine d'init)
+    python 04_formules.py                      # 2000 points tirés dans les bornes (et le domaine d'init)
     python 04_formules.py --points 20000       # plus de points
     python 04_formules.py --graine 7           # un autre tirage
     python 04_formules.py --defaut             # ΔCX_prop ajouté deux fois propulsion allumée : NON CONFORME
@@ -11,9 +11,9 @@
 Les formules et les symétries sont déclarées dans ``../formules_modele.py`` :
 dispersion de chaque valeur lue (AERDSP, B + F·table), reconstruction des
 coefficients (somme des tables lues et dispersées, d'après les sondes, et
-des incréments), transport des moments au CDG, symétries latérale et
-longitudinale. Le code est appelé une fois sur des points tirés en hypercube
-latin dans les ``BORNES`` de ``ModeleAero`` (les arguments d'init dans
+des incréments), transport des moments au CDG, efforts (amortissement compris),
+domaine de vol, symétries latérale et longitudinale. Le code est appelé une fois sur des points tirés en hypercube
+latin dans les bornes de ``3_DONNEES/defauts_calcul.yaml`` (les arguments d'init dans
 ``DOMAINE_INIT``), une fois de plus par symétrie, au point miroir. Un échec
 est attribué aux entrées sur lesquelles il se concentre.
 
@@ -34,23 +34,25 @@ ICI = Path(__file__).resolve().parent
 sys.path.insert(0, str(ICI.parent))  # VALIDATION/ : tables_modele, formules_modele
 
 from formules_modele import (  # noqa: E402
+    EFFORTS,
     GRAINE,
     POINTS,
     declarer_formules,
     declarer_symetries,
     points_formules,
 )
-from tables_modele import PYTHON, ModeleAero, charger_modele, metadonnees  # noqa: E402
+from tables_modele import PYTHON, ModeleAeroElementaire, charger_modele, metadonnees  # noqa: E402
 
 from cfd_validation import valider_formules  # noqa: E402
 
 
-def propulsion_doublee(modele: ModeleAero) -> Callable[[pd.DataFrame], pd.DataFrame]:
+def propulsion_doublee(modele: ModeleAeroElementaire) -> Callable[[pd.DataFrame], pd.DataFrame]:
     """Démonstration : un CX qui ajoute ΔCX_prop deux fois quand la propulsion est allumée.
 
     Simulé en Python sur la sortie du vrai code, comme le Fortran fautif le
-    ferait : le CX faux est aussi celui que le transport voit, si bien que Cm et
-    Cn sont recalculés avec lui, dans l'ordre des opérations de AERCAL. Seule
+    ferait : le CX faux est aussi celui que voient le transport et les efforts, si
+    bien que Cm, Cn, fx, my et mz sont recalculés avec lui, dans l'ordre des
+    opérations de AERCAL. Seule
     la reconstruction de CX échoue, sur les seuls points ipropu = 1 : le
     rapport l'attribue à ipropu.
     """
@@ -61,6 +63,8 @@ def propulsion_doublee(modele: ModeleAero) -> Callable[[pd.DataFrame], pd.DataFr
         rx, ry, rz = ((s[r] - s[g]) * inverse for r, g in (("xref", "xg"), ("yref", "yg"), ("zref", "zg")))
         s["cm"] = (s["valid_dsp_cm"] + s["valid_dsp_dcmg"]) + rz * s["cx"] - rx * s["cz"]
         s["cn"] = s["valid_dsp_cn"] + rx * s["cy"] - ry * s["cx"]
+        for effort in ("fx", "my", "mz"):
+            s[effort] = EFFORTS[effort](s)
         return s
 
     return evaluer
@@ -72,7 +76,7 @@ def main() -> int:
     p.add_argument("--graine", type=int, default=GRAINE, help=f"graine du tirage (défaut {GRAINE})")
     p.add_argument("--defaut", action="store_true",
                    help="ΔCX_prop ajouté deux fois propulsion allumée, simulé (verdict NON CONFORME)")
-    p.add_argument("--module", default="aerolib", help="module f2py à tester (défaut aerolib)")
+    p.add_argument("--module", default=None, help="module f2py à tester (défaut : celui de la classe)")
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
     p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/<scénario>)")
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer les figures")
@@ -94,7 +98,8 @@ def main() -> int:
         domaine=domaine,
         identifiant="VAL-FOR-04",
         description=("Le modèle calcule ce que dit sa spécification : reconstruction des coefficients à partir "
-                     "des tables lues, transport des moments au CDG, symétries latérale et longitudinale."),
+                     "des tables lues, transport des moments au CDG, efforts et amortissement, domaine de vol, "
+                     "symétries latérale et longitudinale."),
         metadonnees={**metadonnees(modele, scenario), "constantes": "tirées avec les autres arguments (DOMAINE_INIT)",
                      "tirage": f"hypercube latin, {args.points} points, graine {args.graine}"},
         sortie=args.sortie or ICI / "SORTIE" / scenario,

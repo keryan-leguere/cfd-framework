@@ -3,7 +3,7 @@
 
     cd ../../PYTHON && bash construire.sh     # une fois
     cd ../VALIDATION_PRODUCTION/04_FORMULES
-    python 04_formules.py                      # 2000 points tirés dans BORNES (et le domaine d'init)
+    python 04_formules.py                      # 2000 points tirés dans les bornes (et le domaine d'init)
     python 04_formules.py --points 20000       # plus de points
     python 04_formules.py --graine 7           # un autre tirage
 
@@ -38,7 +38,7 @@ def main() -> int:
     p = analyseur(__doc__.splitlines()[0])
     p.add_argument("--points", type=int, default=POINTS, help=f"points tirés (défaut {POINTS})")
     p.add_argument("--graine", type=int, default=GRAINE, help=f"graine du tirage (défaut {GRAINE})")
-    p.add_argument("--module", default="aerolib", help="module f2py à tester (défaut aerolib)")
+    p.add_argument("--module", default=None, help="module f2py à tester (défaut : celui de la classe)")
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module")
     p.add_argument("--sortie", type=Path, default=None, help="dossier des pièces (défaut SORTIE/nominal)")
     p.add_argument("--sans-figures", action="store_true", help="ne pas tracer les figures")
@@ -60,7 +60,8 @@ def main() -> int:
         domaine=domaine,
         identifiant="VAL-FOR-04",
         description=("Le modèle calcule ce que dit sa spécification : reconstruction des coefficients à partir "
-                     "des tables lues, transport des moments au CDG, symétries latérale et longitudinale."),
+                     "des tables lues, transport des moments au CDG, efforts et amortissement, domaine de vol, "
+                     "symétries latérale et longitudinale."),
         metadonnees={**metadonnees(modele, scenario), "constantes": "tirées avec les autres arguments (DOMAINE_INIT)",
                      "tirage": f"hypercube latin, {args.points} points, graine {args.graine}"},
         sortie=args.sortie or ICI / "SORTIE" / scenario,

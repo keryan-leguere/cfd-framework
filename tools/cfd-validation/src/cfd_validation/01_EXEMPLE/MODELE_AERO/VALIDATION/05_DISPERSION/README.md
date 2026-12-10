@@ -1,7 +1,7 @@
 # 05 — Dispersions : les bonnes lois, et le modèle qui y répond
 
 Le modèle reçoit, par sa phase d'init AERDSP, des biais et des facteurs
-d'échelle **tirés hors de lui** (cfd-dispersion, lois de `PYTHON/lois_dispersion.yaml`).
+d'échelle **tirés hors de lui** (cfd-dispersion, lois de `PYTHON/3_DONNEES/lois_dispersion.yaml`).
 Il les applique à chaque valeur lue dans une table, en convention linéaire :
 
 ```
@@ -16,7 +16,7 @@ la **nominale**, juste avant (`valid_dsp_<c>_nom`), puis la **dispersée**
 dispersion, et c'est la nominale qui sert de référence. Ici les deux sont
 égales ; un code où elles diffèrent reste conforme
 (`test_modele_aero.py::test_dispersion_calcul_entre_table_et_dispersion`).
-Les noms viennent de `ModeleAero.SONDE_NOMINALE` / `SONDE_DISPERSEE` ; une
+Les noms des sondes sont ceux de `ModeleAeroElementaire.DISPERSIONS` ; une
 sonde que le code ne rend pas est refusée en tête du test, nommée, avec la
 liste des sondes présentes (code 1).
 
@@ -41,13 +41,12 @@ Code de retour : 0 conforme, 2 non conforme, 1 erreur. Nécessite cfd-dispersion
 
 ## Ce qu'on règle : `../dispersion_modele.py`
 
-Un seul fichier, et **aucune loi recopiée** : `DICT_LAW`, `CONVENTION` et
-`DISPERSION` (lois, convention, arguments de AERDSP) sont lus dans le YAML des
-lois du modèle (`ModeleAero.lire_lois()`). On y déclare :
+Un seul fichier, et **aucune loi recopiée** : lois, convention, arguments de AERDSP et
+sondes sont ceux du modèle (`DISPERSIONS`). Les contrôles sont dans le paquet,
+`cfd_validation.valider_dispersion`. On déclare :
 
 | nom | rôle |
 |---|---|
-| `SONDES` | coefficient → (sonde nominale juste avant la dispersion, sonde dispersée), lues après le calcul ; par défaut `ModeleAero.sondes_dispersion()` |
 | `TABLES` | coefficient → table déclarée que sa loi disperse (ses polaires reçoivent le faisceau) |
 | `POINTS_DE_VOL` | où appeler : chaque coefficient y doit être lu, non nul, et changer d'un point à l'autre |
 | `N_POLAIRES` | tirages par faisceau des polaires dispersées (`--polaires`) |
@@ -103,8 +102,8 @@ bornes), pour chaque table dispersée, avec par-dessus :
 Ce qu'on y lit : le faisceau remplit la bande sans la déborder, il se resserre
 là où un facteur seul agit sur une valeur faible (CY à β = 0, ΔCm à δm = 0, où
 la figure le dit plutôt que d'empiler les étiquettes), et rien ne change à la
-traversée d'une borne de table. DCZR et DCXB ne sont pas dispersées et n'ont pas
-de polaire. Ces figures ne portent pas de verdict.
+traversée d'une borne de table. DCZR, DCXB et les dérivées d'amortissement ne sont pas
+dispersées et n'ont pas de polaire. Ces figures ne portent pas de verdict.
 
 Le rapport ajoute un tableau par polaire (`RESULTATS/polaires_faisceaux.csv`) :
 valeurs hors support (attendu : 0), |z| max et part des valeurs à ±1σ et ±2σ,
@@ -137,6 +136,6 @@ SORTIE/<scénario>/
 
 Les figures viennent de cfd-dispersion (`figures_histogramme_par_pdv`,
 `figures_tirage_par_pdv`, `figure_synthese`), sur un tableau plat où
-`<coeff>` est la sonde après dispersion et `<coeff>_nominal` celle de la table. Les polaires viennent de
-`../polaires_dispersion.py` : `cfd_validation.tracer_polaires` (l'habillage du test 03)
+`<coeff>` est la sonde après dispersion et `<coeff>_nominal` celle juste avant. Les polaires
+sont celles de `cfd_validation.tracer_polaires` (l'habillage du test 03)
 plus le crochet `hook_dispersion_tableau` de cfd-dispersion, passé par `crochets=`.

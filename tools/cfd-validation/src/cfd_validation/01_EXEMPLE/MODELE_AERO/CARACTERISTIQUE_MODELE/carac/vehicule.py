@@ -3,8 +3,12 @@
 Toute section est facultative. Une section absente, une clé manquante ou une valeur
 illisible devient un **avertissement** (``Avertissements``) et la donnée vaut ``None`` :
 les figures qui en ont besoin sont sautées, les autres sont faites. Seule une erreur de
-syntaxe YAML, ou une grille d'étude impossible, arrête tout — sans fichier lisible il
-n'y a rien à caractériser.
+syntaxe YAML, une grille d'étude impossible, ou un CDG sans la position du nez
+(``repere.nez_modele_mm``), arrête tout : sans elle, chaque moment serait faux.
+
+**Repère du fichier** : origine au **nez**, axes corps **FRD** (x vers l'avant, y à droite,
+z vers le bas) ; un CDG est donc en ``xg_mm`` négatif. ``Aero.config`` est le seul endroit
+qui passe au repère du modèle aéro.
 """
 
 from __future__ import annotations
@@ -44,7 +48,7 @@ class Avertissements:
 
 @dataclass(frozen=True)
 class Configuration:
-    """Un état de masse : masse, CDG (mm, axes FLU depuis l'origine du modèle), inerties."""
+    """Un état de masse : masse, CDG (mm, axes FRD depuis le nez), inerties."""
 
     nom: str
     libelle: str
@@ -59,7 +63,7 @@ class Configuration:
 
     @property
     def xg(self) -> float:
-        """Position du CDG (m), le long de l'axe, depuis l'origine du modèle."""
+        """Position du CDG (m), le long de l'axe, depuis le nez : négative."""
         return self.xg_mm / 1000.0
 
     @property
@@ -91,10 +95,8 @@ class DeclarationCAO:
     axe_nez: str
     axe_haut: str
     unite: str | None
-    origine: Any
     longueur_imposee: float | None
     longueur_attendue: float | None
-    x_modele: float
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,7 @@ class Vehicule:
 
     nom: str
     chemin: Path
+    nez_modele_mm: float | None
     configurations: dict[str, Configuration]
     butees: dict[str, float | None]
     nz_max: float | None
@@ -171,14 +174,22 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         raise ErreurVehicule(f"{chemin} : YAML illisible — {erreur}") from erreur
     if not isinstance(contenu, Mapping):
         raise ErreurVehicule(f"{chemin} : un dictionnaire de sections est attendu")
-    connues = {"nom", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude"}
+    connues = {"nom", "repere", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude"}
     for cle in sorted(set(contenu) - connues):
         av.ajouter("fichier", f"section « {cle} » inconnue, ignorée (connues : {', '.join(sorted(connues))})")
     nom = str(contenu.get("nom") or chemin.stem)
+    configurations = _configurations(contenu.get("configurations"), av)
+    nez = _nez(contenu.get("repere"), av)
+    if configurations and nez is None:
+        raise ErreurVehicule(
+            f"{chemin} : repere.nez_modele_mm absent — l'abscisse du nez dans le repère du modèle aéro (mm, x vers "
+            "l'avant), par exemple la longueur de l'engin si l'origine du modèle est au culot. Les CDG sont donnés "
+            "depuis le nez : sans elle, on ne peut pas les passer à calcul_aero")
     return Vehicule(
         nom=nom,
         chemin=chemin,
-        configurations=_configurations(contenu.get("configurations"), av),
+        nez_modele_mm=nez,
+        configurations=configurations,
         butees=_butees(contenu.get("gouvernes"), av),
         nz_max=_nz_max(contenu.get("structure"), av),
         propulsion=_propulsion(contenu.get("propulsion"), contenu.get("configurations"), av),
@@ -204,6 +215,14 @@ def _nombre(section: str, nom: str, valeur: Any, av: Avertissements, *, positif:
     return x
 
 
+def _nez(bloc: Any, av: Avertissements) -> float | None:
+    if not isinstance(bloc, Mapping):
+        return None
+    for cle in sorted(set(bloc) - {"nez_modele_mm"}):
+        av.ajouter("repere", f"clé « {cle} » inconnue, ignorée (connue : nez_modele_mm)")
+    return _nombre("repere", "nez_modele_mm", bloc.get("nez_modele_mm"), av)
+
+
 def _configurations(bloc: Any, av: Avertissements) -> dict[str, Configuration]:
     if not isinstance(bloc, Mapping) or not bloc:
         av.ajouter("configurations", "aucune configuration de masse : stabilité au CDG, équilibrage, "
@@ -219,6 +238,10 @@ def _configurations(bloc: Any, av: Avertissements) -> dict[str, Configuration]:
         xg = _nombre(s, "xg_mm", c.get("xg_mm"), av)
         if masse is None or xg is None:
             av.ajouter(s, "masse et xg_mm sont indispensables : configuration ignorée")
+            continue
+        if xg > 0.0:
+            av.ajouter(s, f"xg_mm = {xg:g} > 0 : le CDG serait devant le nez (origine au nez, x vers l'avant) : "
+                          "configuration ignorée")
             continue
         yg = _nombre(s, "yg_mm", c.get("yg_mm", 0.0), av) or 0.0
         zg = _nombre(s, "zg_mm", c.get("zg_mm", 0.0), av) or 0.0
@@ -289,12 +312,13 @@ def _cao(bloc: Any, dossier: Path, av: Avertissements) -> DeclarationCAO | None:
     if not fichier.is_file():
         av.ajouter("maquette", f"{fichier} introuvable : pas de silhouette")
         return None
-    origine = bloc.get("origine", "base")
+    for cle in ("origine", "x_modele"):
+        if cle in bloc:
+            av.ajouter("maquette", f"{cle} ignoré : la pointe avant de la CAO est l'origine, le nez")
     return DeclarationCAO(
         fichier=fichier, axe_nez=str(bloc["axe_nez"]), axe_haut=str(bloc["axe_haut"]),
-        unite=bloc.get("unite"), origine=list(origine) if isinstance(origine, list) else origine,
+        unite=bloc.get("unite"),
         longueur_imposee=bloc.get("longueur_imposee"), longueur_attendue=bloc.get("longueur_attendue"),
-        x_modele=float(bloc.get("x_modele", 0.0)),
     )
 
 

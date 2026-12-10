@@ -9,7 +9,7 @@
 Tout vient de ce qui est déjà déclaré pour la validation : les tables de
 ``declarer_tables(modele)`` (valeurs et grilles lues dans le COMMON, consignes,
 conditions, axes en valeur absolue), les ``LIBELLES``, les lois de
-``ModeleAero.FICHIER_LOIS``. Rien n'est jugé : c'est le support pour **voir**.
+``lois_dispersion.yaml``. Rien n'est jugé : c'est le support pour **voir**.
 
 Par défaut, la page relit aussi les résultats de la dernière campagne
 (``VALIDATION/<TEST>/SORTIE/RUN_VALIDATION``, ceux qu'écrit RUN_VALIDATION.sh)
@@ -41,7 +41,7 @@ SORTIE = RACINE / "SORTIE" / "INSPECTION" / "inspection.html"
 
 
 def charger_tables(chemin: Path) -> ModuleType:
-    """``tables_modele.py`` importé depuis son chemin (il importe lui-même ModeleAero)."""
+    """``tables_modele.py`` importé depuis son chemin (il importe lui-même la classe du modèle)."""
     spec = importlib.util.spec_from_file_location(f"_tables_{abs(hash(str(chemin)))}", chemin)
     if spec is None or spec.loader is None:
         raise SystemExit(f"erreur : {chemin} n'est pas importable")
@@ -58,7 +58,7 @@ def resultats_par_defaut(validation: Path) -> list[Path]:
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--tables", type=Path, default=TABLES, help="tables_modele.py à lire (défaut VALIDATION/)")
-    p.add_argument("--module", default=None, help="module f2py (défaut ModeleAero.BIBLIOTHEQUE)")
+    p.add_argument("--module", default=None, help="module f2py (défaut : celui de la classe)")
     p.add_argument("--dossier", type=Path, default=None, help="où chercher le module (défaut PYTHON/)")
     p.add_argument("--sortie", type=Path, default=SORTIE, help="fichier HTML (défaut SORTIE/INSPECTION/inspection.html)")
     p.add_argument("--resultats", type=Path, nargs="+", default=None, metavar="DOSSIER",
@@ -71,14 +71,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     chemin_tables = args.tables.resolve()
     tm = charger_tables(chemin_tables)
-    modele = tm.charger_modele(args.module or tm.ModeleAero.BIBLIOTHEQUE, args.dossier or tm.PYTHON)
+    modele = tm.charger_modele(args.module, args.dossier or tm.PYTHON)
     if modele is None:
         return 1
     tables = tm.declarer_tables(modele)
     classe = type(modele)
     lois = None
-    if not args.sans_lois and getattr(classe, "FICHIER_LOIS", None):
-        lois = classe.chemin_fichier(classe.FICHIER_LOIS)
+    if not args.sans_lois and getattr(classe, "DISPERSIONS", None):
+        lois = classe.DISPERSIONS.fichier
     resultats: list[Path] = []
     if not args.sans_resultats:
         resultats = list(args.resultats) if args.resultats else resultats_par_defaut(chemin_tables.parent)

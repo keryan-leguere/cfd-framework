@@ -33,6 +33,16 @@ MACH_PROPU = [0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 1.8]  # plus étroite que MACH : vou
 ALPHA_RAD = [-0.35, -0.17, -0.09, 0.0, 0.09, 0.17, 0.35]  # radians, valeurs rondes en rad
 ABETA = [0.0, 1.0, 2.0, 4.0, 6.0, 8.0, 10.0]  # |beta|, degrés
 
+# Dérivées d'amortissement (valeurs FICTIVES, par radian de vitesse réduite), de l'ordre de
+# grandeur d'une fusée à empennage d'élancement ~ 22. Fusée axisymétrique : cnr = cmq, et
+# cnbp = −cmap (beta > 0 joue le rôle de alpha < 0).
+MACH_AMORT = [0.3, 0.8, 1.0, 1.2, 2.0]
+CLP = [-9.0, -9.5, -10.0, -8.5, -7.0]
+CMQ = [-110.0, -118.0, -125.0, -105.0, -85.0]
+CMAP = [-35.0, -38.0, -42.0, -33.0, -25.0]
+CNR = CMQ
+CNBP = [-v for v in CMAP]
+
 # Table 5D des gouvernes, en angles polaires, au format N/TX/T (DOC/01_SOURCES.md §4.5) :
 # NTDCMG(5) points par paramètre, TXDCMG(5, 7) les grilles (paramètre en premier
 # indice), TDCMG(6, 5, 5, 7, 5) les valeurs. Non carrée exprès (5 250 nœuds) : une
@@ -165,6 +175,7 @@ def generer() -> str:
         "C     coefficients au point de reference des moments (fixe par",
         "C     AERINI), axes corps FRD, angles en degres.",
         "C     Table propulsive 1D : DCX(Mach).",
+        "C     Amortissement 1D : CLP, CMQ, CMAP, CNR, CNBP (Mach).",
         "C     Table des gouvernes 5D : DCMG(Mach, alphaT, phiA, DM, DN),",
         "C     au format N/TX/T (NTDCMG, TXDCMG, TDCMG).",
         "C     DCZR(Mach, alpha) : alpha en RADIANS (table d'un autre code).",
@@ -201,6 +212,10 @@ def generer() -> str:
     lignes += _table("TDCXB", dcx_beta, ABETA, "|beta|")
     lignes += ["C", "C     Propulsion : increment de CX (effet de jet sur le culot)"]
     lignes += _data("TDCXP", [dcx_propu(m) for m in MACH_PROPU])
+    lignes += ["C", "C     Amortissement : derivees par radian de vitesse reduite"]
+    for nom, valeurs in (("TMACHA", MACH_AMORT), ("TCLP", CLP), ("TCMQ", CMQ), ("TCMAP", CMAP),
+                         ("TCNR", CNR), ("TCNBP", CNBP)):
+        lignes += _data(nom, valeurs)
     lignes += ["C", "C     Gouvernes : increment de CM, angles polaires"]
     lignes += _table_gouv()
     lignes.append("      END")

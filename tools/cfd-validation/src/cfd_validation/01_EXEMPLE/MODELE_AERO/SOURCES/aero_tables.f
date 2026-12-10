@@ -8,6 +8,7 @@ C     Tables carrees NM x NA (CX, CZ, CM) et NM x NB (CY, CL, CN),
 C     coefficients au point de reference des moments (fixe par
 C     AERINI), axes corps FRD, angles en degres.
 C     Table propulsive 1D : DCX(Mach).
+C     Amortissement 1D : CLP, CMQ, CMAP, CNR, CNBP (Mach).
 C     Table des gouvernes 5D : DCMG(Mach, alphaT, phiA, DM, DN),
 C     au format N/TX/T (NTDCMG, TXDCMG, TDCMG).
 C     DCZR(Mach, alpha) : alpha en RADIANS (table d'un autre code).
@@ -284,6 +285,26 @@ C     Propulsion : increment de CX (effet de jet sur le culot)
       DATA TDCXP /
      &    0.0853D0,   0.0984D0,   0.1189D0,   0.1300D0,
      &    0.1189D0,   0.0905D0,   0.0809D0 /
+C
+C     Amortissement : derivees par radian de vitesse reduite
+      DATA TMACHA /
+     &    0.3000D0,   0.8000D0,   1.0000D0,   1.2000D0,
+     &    2.0000D0 /
+      DATA TCLP /
+     &   -9.0000D0,  -9.5000D0, -10.0000D0,  -8.5000D0,
+     &   -7.0000D0 /
+      DATA TCMQ /
+     &  -110.0000D0, -118.0000D0, -125.0000D0, -105.0000D0,
+     &  -85.0000D0 /
+      DATA TCMAP /
+     &  -35.0000D0, -38.0000D0, -42.0000D0, -33.0000D0,
+     &  -25.0000D0 /
+      DATA TCNR /
+     &  -110.0000D0, -118.0000D0, -125.0000D0, -105.0000D0,
+     &  -85.0000D0 /
+      DATA TCNBP /
+     &   35.0000D0,  38.0000D0,  42.0000D0,  33.0000D0,
+     &   25.0000D0 /
 C
 C     Gouvernes : increment de CM, angles polaires
 C     NTDCMG : points par parametre (Mach, alphaT, phiA, DM, DN)

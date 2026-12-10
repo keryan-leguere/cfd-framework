@@ -31,6 +31,7 @@ from . import entete as en
 from . import equilibre as eqm
 from . import habillage as hb
 from . import performances as pf
+from . import site
 from . import specs as sp
 from . import stabilite as st
 
@@ -57,8 +58,8 @@ NOTES = (
     ("Cnb", "au CDG"),
     ("marge", "positive : stable"),
     ("marge_route", "positive : stable"),
-    ("x_foyer", "x depuis le culot, vers le nez"),
-    ("x_cp", "x depuis le culot, vers le nez"),
+    ("x_foyer", "x depuis le nez, vers l'avant"),
+    ("x_cp", "x depuis le nez, vers l'avant"),
     ("nz_eq", "nz = q·S·CN_eq / (m·g0)"),
     ("nz_eq_max", "dans la butée en tangage et le domaine du modèle"),
     ("dm_eq", "Cm(α, δm_eq) = 0 au CDG"),
@@ -84,19 +85,22 @@ class Bilan:
 def _virgule(texte: str) -> str:
     """« 0.56 à 0.58 » → « 0,56 à 0,58 » ; « 1.2e-05 » → « 1,2e−05 »."""
     texte = re.sub(r"(?<=\d)\.(?=\d)", ",", texte)
-    return re.sub(r"(?<=\d)e-(?=\d)", "e−", texte)
+    return re.sub(r"(?<=\d)e-(?=\d)|(?<!\S)-(?=\d)", lambda m: m.group().replace("-", "−"), texte)
 
 
 class Atelier:
     """Calcule et trace. ``v`` : le véhicule (``lire_vehicule``), ``aero`` : ``carac.aero.Aero``."""
 
     def __init__(self, v: Any, aero: Any, silhouette: Any, racine: Path, *, formats: Sequence[str] = ("svg", "png"),
-                 n_jobs: int = -1, avertir: Callable[[str, str], None] | None = None) -> None:
+                 n_jobs: int = -1, avertir: Callable[[str, str], None] | None = None, figures: bool = True) -> None:
         self.v, self.aero, self.sil, self.racine = v, aero, silhouette, Path(racine)
         self.g = v.grilles
         self.formats = tuple(dict.fromkeys((*formats, "png")))  # le PNG sert au rapport PDF et au contrôle
         self.n_jobs = (os.cpu_count() or 1) if n_jobs < 0 else max(1, n_jobs)
         self.avertir = avertir or (lambda s, m: None)
+        #: ``False`` : tout est calculé et noté pour le site, aucune figure n'est tracée
+        self.figures = figures
+        self.site = site.Registre()
         self.confs = list(v.configurations.values())
         self.bilans: dict[str, Bilan] = {}
         self._cache: dict[str, Any] = {}
@@ -107,7 +111,10 @@ class Atelier:
     # -- outils ------------------------------------------------------------------
 
     def _dossier(self, section: str) -> Path:
+        self.site.oublier(section)
         d = self.racine / section
+        if not self.figures:
+            return d
         if d.exists():
             if self.racine.resolve() not in d.resolve().parents:
                 raise RuntimeError(f"{d} n'est pas sous {self.racine}")
@@ -137,15 +144,21 @@ class Atelier:
 
     def _courbes(self, section: str, sous: str, sources: dict[str, Any], y: dict[str, Any], x: dict[str, Any],
                  fp: dict[str, Any] | None = None, *, crochets: Sequence[Any] = (), superpose: str | None = None,
-                 notes: tuple[tuple[str, str], ...] = NOTES, max_superpose: int = 6) -> list[Path]:
+                 notes: tuple[tuple[str, str], ...] = NOTES, max_superpose: int = 6,
+                 tirages: dict[str, pd.DataFrame] | None = None) -> list[Path]:
         """``batch_plot`` d'une famille ; la planche superposée (``superpose``) va au rapport.
 
-        ``max_superpose`` : courbes par planche superposée au-delà desquelles elle est paginée.
+        ``max_superpose`` : courbes par planche superposée au-delà desquelles elle est paginée ;
+        ``tirages`` : les tables dispersées, pour le site (les figures les reçoivent par leur crochet).
         """
-        from cfd_plot import FoldSpec, batch_plot
-
         if not sources:
             return []
+        famille = self.site.ajouter("courbes", section, sous, sources, y, x, fp, crochets=crochets, notes=notes,
+                                    tirages=tirages)
+        if not self.figures:
+            return []
+        from cfd_plot import FoldSpec, batch_plot
+
         fold = None
         if superpose:
             fold = FoldSpec(kind="context", layout="overlay", over=(superpose,), folder="SUPERPOSITION",
@@ -156,6 +169,7 @@ class Atelier:
                             flight_point_dict=fp if fp is not None else {},
                             output_base=self.racine / section / sous, style_profile="paper", formats=self.formats,
                             on_before_save=hooks, report=False, n_jobs=self.n_jobs, fold=fold)
+        self.site.figures(famille, y, ecrits, self.racine)
         return self._enregistrer(section, ecrits, prefere="SUPERPOSITION" if superpose else None)
 
     def _cartes(self, section: str, sous: str, sources: dict[str, Any], y: dict[str, Any], x: dict[str, Any],
@@ -163,10 +177,15 @@ class Atelier:
                 delta: bool = False, manquant: str | None = None, non_equilibre: str | None = None,
                 lignes_tous: int = 1, legende: str | None = None) -> list[Path]:
         """batch_carto avec niveaux ronds ; ``lignes_tous`` = une iso-ligne étiquetée toutes les n bandes."""
-        from cfd_plot import batch_carto
-
         if not sources:
             return []
+        famille = self.site.ajouter("carte", section, sous, sources, y, {paire[0]: x[paire[0]]}, fp,
+                                    ordonnee=(paire[1], x[paire[1]]), crochets=crochets, manquant=manquant,
+                                    non_equilibre=non_equilibre)
+        if not self.figures:
+            return []
+        from cfd_plot import batch_carto
+
         carto: dict[str, Any] = {"panel_title": "{label}", "max_cols": 2, "clabel_fmt": sp.etiquette,
                                  "suptitle": "{qoi_label} — carte {x} × {y}"}
         y = {cle: self._niveaux(spec, sources, lignes_tous) for cle, spec in y.items()}
@@ -193,6 +212,7 @@ class Atelier:
                              style_profile="paper", formats=self.formats,
                              on_before_save=[*crochets, hb.SousTitreCarte()],
                              report=False, n_jobs=self.n_jobs)
+        self.site.figures(famille, y, ecrits, self.racine)
         return self._enregistrer(section, ecrits)
 
     @staticmethod
@@ -245,10 +265,14 @@ class Atelier:
         bilan.pages.extend(png)
         return ecrits
 
-    def _sauver(self, section: str, fig: Any, nom: str) -> list[Path]:
+    def _sauver(self, section: str, dessin: Callable[[], Any], nom: str) -> list[Path]:
+        """Une planche dessinée à la main : ``dessin()`` rend la figure, appelé seulement si on trace."""
+        if not self.figures:
+            return []
         import cfd_plot as cp
         import matplotlib.pyplot as plt
 
+        fig = dessin()
         ecrits = cp.save_figure(fig, self.racine / section / nom, formats=self.formats, dpi=300)
         plt.close(fig)
         return self._enregistrer(section, ecrits)
@@ -297,10 +321,8 @@ class Atelier:
 
         s = "A_IDENTITE"
         self._dossier(s)
-        fig = carte_identite(self)
-        self._sauver(s, fig, "01_carte_identite")
-        fig = domaine_modele(self)
-        self._sauver(s, fig, "02_domaine_modele")
+        self._sauver(s, lambda: carte_identite(self), "01_carte_identite")
+        self._sauver(s, lambda: domaine_modele(self), "02_domaine_modele")
         return self._bilan(s)
 
     # -- B. polaires --------------------------------------------------------------------
@@ -449,7 +471,10 @@ class Atelier:
                       {"mach": sp.FP_MACH}, superpose="mach",
                       crochets=[hb.Reperes(tuple(("x_cp", ((c.xg, f"CDG {c.nom.lower()}"),)) for c in self.confs)),
                                 *self._encart(("x_cp",))])
-        self._sauver(s, diagramme_stabilite(self), "04_diagramme_stabilite")
+        self._sauver(s, lambda: diagramme_stabilite(self), "04_diagramme_stabilite")
+        self.site.ajouter("diagramme", s, "04_DIAGRAMME", sources,
+                          {k: sp.Y(k, k, k, "m") for k in ("x_g", "x_foyer", "x_foyer_route", "marge", "marge_route")},
+                          {"mach": sp.MACH})
         b = self._bilan(s)
         for c in self.confs:
             d = der[c.nom]
@@ -460,7 +485,7 @@ class Atelier:
                 self.avertir("stabilite", f"{c.nom} : marge statique ≤ 0 à M = "
                                           f"{', '.join(en.nombre(m) for m in dom.loc[dom['marge'] <= 0, 'mach'])}")
         d0 = der[self.confs[0].nom]
-        b.chiffre("Foyer x_F (m depuis le culot)", f"{d0['x_foyer'].min():.3f} à {d0['x_foyer'].max():.3f}")
+        b.chiffre("Foyer x_F (m depuis le nez)", f"{d0['x_foyer'].min():.3f} à {d0['x_foyer'].max():.3f}")
         return b
 
     # -- E. équilibrage ----------------------------------------------------------------------
@@ -594,7 +619,9 @@ class Atelier:
         cartes = {c.nom: dy.modes(self.derivees(c), self.q(carte=True), c, self.aero.s_ref) for c in confs}
         self._cartes(s, "02_CARTES", self._sources(cartes, confs), {"tangage_wn": sp.WN_T, "tangage_zeta": sp.ZETA_T},
                      {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"))
-        self._sauver(s, lieu_des_poles(self, modes), "03_lieu_des_poles")
+        self._sauver(s, lambda: lieu_des_poles(self, modes), "03_lieu_des_poles")
+        self.site.ajouter("poles", s, "03_POLES", self._sources({k: dy.poles(t) for k, t in modes.items()}, confs),
+                          {c: sp.Y(c, c, c) for c in dy.COLONNES_POLES}, {"mach": sp.MACH}, {"altitude": sp.FP_ALTITUDE})
         b = self._bilan(s)
         for c in confs:
             t = modes[c.nom]
@@ -660,7 +687,7 @@ class Atelier:
         s = "I_DISPERSIONS"
         self._dossier(s)
         b = self._bilan(s)
-        if getattr(self.aero.modele, "FICHIER_LOIS", None) is None:
+        if not self.aero.modele.elementaire.DISPERSIONS:
             self.avertir("dispersions", "le modèle ne déclare pas de lois de dispersion : section sautée")
             return b
         try:
@@ -678,7 +705,7 @@ class Atelier:
         hook = hook_dispersion_tableau(disperse, serie=c.libelle, absent="ignorer")
         sources = self._sources({c.nom: reference}, [c])
         self._courbes(s, "01_POLAIRES", sources, {"CA": sp.CA, "CN": sp.CN, "Cm": sp.CM}, {"alpha": sp.ALPHA},
-                      {"mach": sp.FP_MACH}, crochets=[hook],
+                      {"mach": sp.FP_MACH}, crochets=[hook], tirages={c.nom: disperse},
                       notes=(*NOTES, ("CA", f"{g.n_tirage} tirages, graine {g.graine}")))
         b.chiffre("Dispersions", f"{g.n_tirage} tirages × {len(plan)} points, {c.nom}")
         return b

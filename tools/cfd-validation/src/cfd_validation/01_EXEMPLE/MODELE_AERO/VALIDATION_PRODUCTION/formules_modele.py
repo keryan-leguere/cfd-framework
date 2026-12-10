@@ -1,13 +1,18 @@
 """Les formules du modèle aéro, déclarées une fois : ce que le code doit calculer.
 
-Le fichier à réécrire pour un autre code (avec ``tables_modele.py``). Trois familles :
+Le fichier à réécrire pour un autre code (avec ``tables_modele.py``). Familles :
 
 - **reconstruction** — chaque coefficient est la somme des tables lues (les
   sondes ``valid_tab_*``, donc ce que le code a vraiment lu) et des incréments ;
 - **transport des moments** — du point de référence au CDG :
   ``M(G) = M(R) + (R − G) × F``, adimensionné par ``LREF`` ;
+- **amortissement** — ``clp … cnbp`` : la dérivée lue dans sa table, telle quelle ;
+- **efforts** — ``fx … mz``, coefficients (moments amortissement compris) fois
+  ``pdyn·sref`` (fois ``lref`` pour les moments) ;
+- **domaine** — ``idomai``, le numéro du domaine de vol ;
 - **symétrie** — latérale (β, yg, δn changent de signe : CY, Cl, Cn impairs,
-  CX, CZ, Cm pairs) et longitudinale (α, zg, à gouvernes nulles : CZ, Cm impairs).
+  CX, CZ, Cm pairs) et longitudinale (α, zg, à gouvernes nulles : CZ, Cm impairs), et les
+  mêmes pour les efforts, les vitesses angulaires changeant aussi de signe.
 
 Une formule reçoit ``d``, le tableau rendu par ``calcul_aero_elementaire`` :
 une colonne par argument (init comprise), par sortie et par sonde. Elle s'écrit
@@ -21,15 +26,17 @@ Pour une symétrie : une ``Symetrie`` dans ``declarer_symetries``.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from tables_modele import DEFAUTS, ModeleAero
+from tables_modele import DEFAUTS, ModeleAeroElementaire
 
 from cfd_validation import Formule, Symetrie, tirer_points
 
-__all__ = ["DOMAINE_INIT", "GRAINE", "POINTS", "declarer_formules", "declarer_symetries", "points_formules"]
+__all__ = ["DOMAINE_INIT", "EFFORTS", "GRAINE", "POINTS", "declarer_formules", "declarer_symetries", "points_formules"]
 
 #: Points tirés (hypercube latin) et graine : deux exécutions appellent le code aux mêmes points.
 POINTS = 2000
@@ -44,6 +51,7 @@ DOMAINE_INIT: dict[str, tuple[Any, Any]] = {
     "yref":   (-0.02, 0.02),
     "zref":   (-0.02, 0.02),
     "lref":   ( 0.15, 0.25),
+    "sref":   ( 0.025, 0.040),
     "biaicx": (-0.01, 0.01),
     # aerdsp : biais
     "bcx":    (-0.02, 0.02),
@@ -60,10 +68,10 @@ DOMAINE_INIT: dict[str, tuple[Any, Any]] = {
     "fdcxp":  ( 0.80, 1.20),
     "fdcmg":  ( 0.80, 1.20),
 }
-#: AERDSP : coefficient → (biais | None, facteur, sonde nominale juste avant dispersion, sonde dispersée),
-#: les sondes nommées par ModeleAero (SONDE_NOMINALE, SONDE_DISPERSEE).
+_DSP = ModeleAeroElementaire.DISPERSIONS
+#: AERDSP : coefficient → (biais | None, facteur, sonde nominale juste avant dispersion, sonde dispersée).
 DISPERSIONS: dict[str, tuple[str | None, str, str, str]] = {
-    c: (b, f, *ModeleAero.sondes_dispersion()[c]) for c, (b, f) in ModeleAero.correspondance().items()
+    c: (b, f, *_DSP.sondes[c]) for c, (b, f) in _DSP.correspondance.items()
 }
 
 # -- les formules ----------------------------------------------------------------------
@@ -104,6 +112,74 @@ def _cn(d: pd.DataFrame) -> Any:
     return d["valid_dsp_cn"] + rx * d["cy"] - ry * d["cx"]
 
 
+#: ``DEG`` de AERCAL : degrés par radian, recopié pour calculer comme lui.
+DEG = 57.295779513082321
+
+
+def _reduite(d: pd.DataFrame) -> Any:
+    """LREF / (2 V) : multiplie une vitesse angulaire en rad/s."""
+    return d["lref"] / (2.0 * d["vit"])
+
+
+def _dcl(d: pd.DataFrame) -> Any:
+    return d["valid_tab_clp"] * (d["p"] / DEG) * _reduite(d)
+
+
+def _dcm(d: pd.DataFrame) -> Any:
+    return (d["valid_tab_cmq"] * (d["q"] / DEG) * _reduite(d)
+            + d["valid_tab_cmap"] * (d["alphap"] / DEG) * _reduite(d))
+
+
+def _dcn(d: pd.DataFrame) -> Any:
+    return (d["valid_tab_cnr"] * (d["r"] / DEG) * _reduite(d)
+            + d["valid_tab_cnbp"] * (d["betap"] / DEG) * _reduite(d))
+
+
+def _qs(d: pd.DataFrame) -> Any:
+    return d["pdyn"] * d["sref"]
+
+
+#: Les efforts au CDG, axes corps FRD (N, N·m) : sortie → ce qu'elle doit valoir, dans l'ordre de AERCAL.
+EFFORTS: dict[str, Callable[[pd.DataFrame], Any]] = {
+    "fx": lambda d: _qs(d) * d["cx"],
+    "fy": lambda d: _qs(d) * d["cy"],
+    "fz": lambda d: _qs(d) * d["cz"],
+    "mx": lambda d: _qs(d) * d["lref"] * (d["cl"] + _dcl(d)),
+    "my": lambda d: _qs(d) * d["lref"] * (d["cm"] + _dcm(d)),
+    "mz": lambda d: _qs(d) * d["lref"] * (d["cn"] + _dcn(d)),
+}
+_AMORTISSEMENT = {
+    "mx": "Clp·p", "my": "Cmq·q + Cmα̇·α̇", "mz": "Cnr·r + Cnβ̇·β̇",
+}
+
+#: Les dérivées d'amortissement rendues par AERCAL (1/rad) : sortie → ce qu'elle dérive, par quoi.
+AMORTISSEMENT: dict[str, str] = {
+    "clp": "roulis par la vitesse de roulis", "cmq": "tangage par la vitesse de tangage",
+    "cmap": "tangage par la dérivée de l'incidence", "cnr": "lacet par la vitesse de lacet",
+    "cnbp": "lacet par la dérivée du dérapage",
+}
+
+
+def _sonde(nom: str) -> Callable[[pd.DataFrame], Any]:
+    return lambda d: d[f"valid_tab_{nom}"]
+
+
+#: Domaine de validité des arguments de AERCAL, bornes comprises (fonction IDOMF) ; en dehors : idomai = 0.
+VALIDITE: dict[str, tuple[float, float]] = {
+    "mach": (0.3, 2.0), "alpha": (-20.0, 20.0), "beta": (-10.0, 10.0),
+    "xg": (1.0, 1.4), "yg": (-0.05, 0.05), "zg": (-0.05, 0.05), "dm": (-20.0, 20.0), "dn": (-20.0, 20.0),
+    "p": (-360.0, 360.0), "q": (-360.0, 360.0), "r": (-360.0, 360.0),
+    "alphap": (-180.0, 180.0), "betap": (-180.0, 180.0),
+}
+
+
+def _idomai(d: pd.DataFrame) -> Any:
+    """1 subsonique (M < 0.8), 2 transsonique (M < 1.2), 3 supersonique ; 0 hors validité ou calcul non nominal."""
+    dedans = np.logical_and.reduce([d[c].between(lo, hi) for c, (lo, hi) in VALIDITE.items()])
+    numero = np.where(d["mach"] < 0.8, 1, np.where(d["mach"] < 1.2, 2, 3))
+    return np.where(dedans & (d["ierr"] == 0), numero, 0)
+
+
 def _dispersee(coeff: str) -> Any:
     """La valeur dispersée attendue, B + F · nominale (facteur seul : F · nominale), dans l'ordre de AERCAL."""
     biais, facteur, nominale, _ = DISPERSIONS[coeff]
@@ -116,7 +192,7 @@ def _dispersee(coeff: str) -> Any:
 
 
 def declarer_formules() -> list[Formule]:
-    """Dispersion de chaque valeur lue (AERDSP), reconstruction des coefficients, transport des moments."""
+    """Dispersion (AERDSP), reconstruction, transport des moments, amortissement, efforts, domaine."""
     reconstruction, transport, dispersion = "reconstruction", "transport des moments", "dispersion (AERDSP)"
     formules = [
         Formule(f"{coeff} dispersé", dsp, famille=dispersion,
@@ -151,6 +227,20 @@ def declarer_formules() -> list[Formule]:
         Formule("Cn", "cn", famille=transport, expression="Cn = Cn' + (xref − xg)/lref·CY − (yref − yg)/lref·CX",
                 attendu=_cn,
                 description="Lacet transporté au CDG, composante z."),
+        *(Formule(nom.upper(), nom, famille="amortissement", attendu=_sonde(nom),
+                  expression=f"{nom.upper()} = {nom.upper()}(Mach)",
+                  description=f"Amortissement en {sens} réduite : la table, seule (non dispersée).")
+          for nom, sens in AMORTISSEMENT.items()),
+        *(Formule(nom, nom, famille="efforts", attendu=attendu,
+                  expression=(f"{nom} = pdyn·sref·lref·(C{'lmn'['xyz'.index(nom[1])]} + [{_AMORTISSEMENT[nom]}]·lref/2V)"
+                              if nom in _AMORTISSEMENT else f"{nom} = pdyn·sref·C{nom[1].upper()}"),
+                  description=("Moment au CDG (N·m), amortissement compris ; vitesses angulaires en rad/s."
+                               if nom in _AMORTISSEMENT else "Effort, axes corps FRD (N)."))
+          for nom, attendu in EFFORTS.items()),
+        Formule("idomai", "idomai", famille="domaine",
+                expression="1 si M < 0.8, 2 si M < 1.2, 3 sinon ; 0 hors validité ou si ierr ≠ 0",
+                attendu=_idomai,
+                description="Numéro du domaine de vol ; bornes de validité comprises (VALIDITE)."),
     ]
 
 
@@ -165,11 +255,46 @@ JUSTIFICATION_MIROIR = (
 )
 
 
+#: Les efforts valent les coefficients fois pdyn·sref ≤ 12 000 N (domaine tiré) : l'absolu suit.
+ATOL_MIROIR_EFFORTS = 1e-10
+JUSTIFICATION_MIROIR_EFFORTS = (
+    "Même écart d'interpolation que sur les coefficients (|Δ| ≤ 4.4e-16), multiplié par pdyn·sref, au plus "
+    "12 000 N dans le domaine tiré : 1e-14 sur un coefficient devient 1e-10 sur un effort."
+)
+
+
+#: Ce que change chaque plan miroir dans les entrées.
+MIROIR_LATERAL: dict[str, float] = {"beta": -1, "yg": -1, "dn": -1}
+MIROIR_LONGITUDINAL: dict[str, float] = {"alpha": -1, "zg": -1}
+
+
 def declarer_symetries() -> list[Symetrie]:
-    """Latérale (plan xz) et longitudinale (plan xy, gouvernes au neutre)."""
-    return [
+    """Latérale (plan xz) et longitudinale (plan xy, gouvernes au neutre), coefficients puis efforts."""
+    coefficients = _symetries_coefficients()
+    laterale, longitudinale = coefficients
+    efforts = [
+        replace(laterale, nom="latérale, efforts",
+                transformation={**MIROIR_LATERAL, "p": -1, "r": -1, "betap": -1},
+                parites={"fx": 1, "fy": -1, "fz": 1, "mx": -1, "my": 1, "mz": -1, "idomai": 1},
+                expression=f"{laterale.expression}, p → −p, r → −r, β̇ → −β̇",
+                description="La symétrie latérale des efforts : les vitesses angulaires de roulis et de lacet "
+                            "changent aussi de signe, l'amortissement avec elles.",
+                atol=ATOL_MIROIR_EFFORTS, justification=JUSTIFICATION_MIROIR_EFFORTS),
+        replace(longitudinale, nom="longitudinale, efforts",
+                transformation={**MIROIR_LONGITUDINAL, "q": -1, "alphap": -1},
+                parites={"fx": 1, "fy": 1, "fz": -1, "my": -1, "idomai": 1},
+                expression=f"{longitudinale.expression}, q → −q, α̇ → −α̇",
+                description="La symétrie longitudinale des efforts : la vitesse de tangage et la dérivée de "
+                            "l'incidence changent aussi de signe.",
+                atol=ATOL_MIROIR_EFFORTS, justification=JUSTIFICATION_MIROIR_EFFORTS),
+    ]
+    return [*coefficients, *efforts]
+
+
+def _symetries_coefficients() -> tuple[Symetrie, Symetrie]:
+    return (
         Symetrie(
-            "latérale", transformation={"beta": -1, "yg": -1, "dn": -1},
+            "latérale", transformation=MIROIR_LATERAL,
             parites={"cx": 1, "cy": -1, "cz": 1, "cl": -1, "cm": 1, "cn": -1, "ierr": 1},
             fixes={"yref": 0.0, "bcn": 0.0},
             expression="β → −β, yg → −yg, δn → −δn",
@@ -179,7 +304,7 @@ def declarer_symetries() -> list[Symetrie]:
             rtol=RTOL_MIROIR, atol=ATOL_MIROIR, justification=JUSTIFICATION_MIROIR,
         ),
         Symetrie(
-            "longitudinale", transformation={"alpha": -1, "zg": -1},
+            "longitudinale", transformation=MIROIR_LONGITUDINAL,
             parites={"cx": 1, "cy": 1, "cz": -1, "cm": -1, "ierr": 1},
             fixes={"dm": 0.0, "dn": 0.0, "zref": 0.0, "bcz": 0.0, "bcm": 0.0},
             expression="α → −α, zg → −zg",
@@ -189,13 +314,13 @@ def declarer_symetries() -> list[Symetrie]:
                         "(dissymétries, sans miroir).",
             rtol=RTOL_MIROIR, atol=ATOL_MIROIR, justification=JUSTIFICATION_MIROIR,
         ),
-    ]
+    )
 
 
 # -- les points ----------------------------------------------------------------------
 
 
-def points_formules(modele: ModeleAero, n: int = POINTS, graine: int = GRAINE) -> tuple[pd.DataFrame, dict[str, tuple[Any, Any]]]:
+def points_formules(modele: ModeleAeroElementaire, n: int = POINTS, graine: int = GRAINE) -> tuple[pd.DataFrame, dict[str, tuple[Any, Any]]]:
     """``n`` points (hypercube latin) dans ``BORNES`` et ``DOMAINE_INIT`` ; les autres arguments aux défauts.
 
     Rend les points, une colonne par argument dans l'ordre du code, et le domaine tiré.

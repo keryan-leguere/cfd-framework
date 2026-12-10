@@ -46,8 +46,10 @@ groupe des centres.
 valeurs des entrées que la table ne pilote pas ; la combinaison 0 est celle des
 défauts, et le rapport nomme l'entrée dont dépend un échec (« L'interpolation
 dépend de dn »). Les polaires, qualitatives, restent aux défauts. Dans
-l'exemple (`--combinaisons [N] [VAR=N]`, valeurs dans `ModeleAero`) : 289 514
-appels avec les combinaisons de la classe.
+l'exemple (`--combinaisons [N] [VAR=N]`, valeurs de `3_DONNEES/defauts_calcul.yaml`) :
+426 723 appels avec les combinaisons du fichier. `--combinaisons 3` en demande 7,7
+millions, à cause de la table 5D, et une dizaine de Go de mémoire ; `--combinaisons 3
+zg=0 yg=0` en demande neuf fois moins sur cette table.
 
 Chaque ligne du CSV porte la **maille** de son point, en indices de base 1
 comme le Fortran : `3-4` (entre les nœuds 3 et 4 de l'axe), et pour les centres

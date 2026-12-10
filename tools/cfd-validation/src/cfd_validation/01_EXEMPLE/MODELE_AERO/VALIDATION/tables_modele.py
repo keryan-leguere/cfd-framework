@@ -18,6 +18,7 @@ Consignes du modèle (SOURCES/aero_modele.f) :
 | DM, DN (5D)         | sature                                                |
 | alpha_rad (DCZR)    | extrapole (comme alpha : c'est le même angle)         |
 | beta (DCXB, en |beta|) | inatteignable sous 0 (valeur absolue), extrapole au-delà |
+| Mach (amortissement) | sature                                               |
 
 Deux tables à lecture **indirecte**, les cas pratiques de construction
 (``DOC/01_SOURCES.md`` §4.4) :
@@ -84,14 +85,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from cfd_validation import Dependance, Polaires, TableReference
+from cfd_validation import Dependance, ErreurDispersion, Polaires, TableReference
 
 ICI = Path(__file__).resolve().parent
-PYTHON = ICI.parent / "PYTHON"  # MODELE_AERO/PYTHON : l'encapsulation f2py
-if str(PYTHON) not in sys.path:
-    sys.path.insert(0, str(PYTHON))
+PYTHON = ICI.parent / "PYTHON"  # MODELE_AERO/PYTHON : le module f2py
+for dossier in (PYTHON, PYTHON / "1_ELEMENTAIRE"):  # la validation juge le modèle élémentaire, pas la surcouche
+    if str(dossier) not in sys.path:
+        sys.path.insert(0, str(dossier))
 
-from modele_aero import ModeleAero  # noqa: E402
+from modele_aero_elementaire import ModeleAeroElementaire  # noqa: E402
 from modele_f2py import ErreurModele  # noqa: E402
 
 __all__ = [
@@ -100,7 +102,7 @@ __all__ = [
     "POLAIRES",
     "PYTHON",
     "ErreurModele",
-    "ModeleAero",
+    "ModeleAeroElementaire",
     "alpha_rad_calcule",
     "beta_degres_vers_radians",
     "charger_modele",
@@ -115,12 +117,12 @@ __all__ = [
 ]
 
 #: Valeur de chaque argument Fortran quand la table ne le pilote pas : **celles du
-#: modèle**, rien à réécrire ici — PYTHON/defauts_init.yaml pour AERINI et AERCFG, le
-#: tirage neutre des lois (PYTHON/lois_dispersion.yaml) pour AERDSP, ModeleAero.DEFAUTS_CALCUL
-#: pour AERCAL (PYTHON/modele_aero.py).
+#: modèle**, rien à réécrire ici — PYTHON/3_DONNEES/defauts_init.yaml pour AERINI et
+#: AERCFG, le tirage neutre des lois (lois_dispersion.yaml) pour AERDSP, defauts_calcul.yaml
+#: pour AERCAL.
 #: charger_modele refuse un modèle qui n'en donne pas une par argument.
-#: Pour une valeur propre à la validation : {**ModeleAero.defauts_complets(), "biaicx": 0.005}.
-DEFAUTS: dict[str, Any] = ModeleAero.defauts_complets()
+#: Pour une valeur propre à la validation : {**ModeleAeroElementaire.defauts_complets(), "biaicx": 0.005}.
+DEFAUTS: dict[str, Any] = ModeleAeroElementaire.defauts_complets()
 
 #: Libellé (mathtext) et unité de chaque axe et de chaque table sur les figures.
 LIBELLES: dict[str, str | tuple[str, str]] = {
@@ -131,6 +133,9 @@ LIBELLES: dict[str, str | tuple[str, str]] = {
     "DCXP": r"$\Delta C_{X,\mathrm{prop}}$", "DCMG": r"$\Delta C_{m,\mathrm{gouv}}$",
     "alpha_rad": (r"$\alpha$", "rad"),
     "DCZR": r"$\Delta C_{Z,\mathrm{voil}}$", "DCXB": r"$\Delta C_{X,\beta}$",
+    "CLP": (r"$C_{l_p}$", "1/rad"), "CMQ": (r"$C_{m_q}$", "1/rad"),
+    "CMAP": (r"$C_{m_{\dot\alpha}}$", "1/rad"), "CNR": (r"$C_{n_r}$", "1/rad"),
+    "CNBP": (r"$C_{n_{\dot\beta}}$", "1/rad"),
 }
 
 #: Polaires : toutes par défaut (2D : une courbe par nœud de l'autre axe, dans les deux sens).
@@ -146,6 +151,14 @@ POLAIRES: dict[str, Polaires] = {
 
 MACH_ALPHA = {"mach": "sature", "alpha": "extrapole"}
 MACH_BETA = {"mach": "sature", "beta": "extrapole"}
+#: Dérivées d'amortissement (par radian), tabulées en Mach seul.
+AMORTISSEMENT = {
+    "CLP": "amortissement de Cl par la vitesse de roulis p",
+    "CMQ": "amortissement de Cm par la vitesse de tangage q",
+    "CMAP": "amortissement de Cm par la dérivée de l'incidence",
+    "CNR": "amortissement de Cn par la vitesse de lacet r",
+    "CNBP": "amortissement de Cn par la dérivée du dérapage",
+}
 
 
 def polaire_vers_cartesien(df: pd.DataFrame) -> dict[str, np.ndarray]:
@@ -191,7 +204,7 @@ def alpha_rad_calcule(df: pd.DataFrame) -> np.ndarray:
     return np.asarray(df["alpha"].to_numpy(dtype=float) / DEG)
 
 
-def declarer_dczr_dependance(modele: ModeleAero) -> TableReference:
+def declarer_dczr_dependance(modele: ModeleAeroElementaire) -> TableReference:
     """Exemple : DCZR déclarée par sa **dépendance** (``alpha_rad = f(alpha)``) plutôt que par l'inverse.
 
     Hors de ``declarer_tables`` (qui garde ``vers_entrees=radians_vers_degres``) ;
@@ -218,7 +231,7 @@ def declarer_dczr_dependance(modele: ModeleAero) -> TableReference:
     )
 
 
-def declarer_dcxb_radians(modele: ModeleAero) -> TableReference:
+def declarer_dcxb_radians(modele: ModeleAeroElementaire) -> TableReference:
     """Exemple : DCXB si AERCAL recevait beta **en radians** — table en |beta|, en degrés.
 
     Hors de ``declarer_tables`` : AERCAL reçoit des degrés. Pour l'essayer, appeler
@@ -254,9 +267,9 @@ def declarer_dcxb_radians(modele: ModeleAero) -> TableReference:
 
 
 def declarer_tables(
-    modele: ModeleAero, *, cm_faussee: bool = False, consigne_cx_alpha: str | None = None
+    modele: ModeleAeroElementaire, *, cm_faussee: bool = False, consigne_cx_alpha: str | None = None
 ) -> list[TableReference]:
-    """Les 10 tables du modèle.
+    """Les 15 tables du modèle.
 
     ``cm_faussee`` : une valeur de CM modifiée côté référence (test 1, ``--defaut``) ;
     ``consigne_cx_alpha`` : remplace la consigne d'alpha de CX (test 2, ``--defaut``).
@@ -322,23 +335,27 @@ def declarer_tables(
             ),
             description="incrément de Cm des gouvernes, tabulé en (Mach, alphaT, phiA, DM, DN)",
         ),
+        # Amortissement : cinq dérivées sur la même grille de Mach, sonde et table du même nom.
+        *(TableReference(nom, lire(f"aertab.t{nom.lower()}"), {"mach": lire("aertab.tmacha")},
+                         sonde=f"valid_tab_{nom.lower()}", bornes={"mach": "sature"}, description=description)
+          for nom, description in AMORTISSEMENT.items()),
     ]
 
 
-def charger_modele(module: str, dossier: Path) -> ModeleAero | None:
+def charger_modele(module: str | None, dossier: Path | None) -> ModeleAeroElementaire | None:
     """Le modèle, ou ``None`` après avoir dit comment construire le module."""
     try:
-        modele = ModeleAero(module, dossier=dossier, sondes=True)  # les tests de tables lisent les sondes
+        modele = ModeleAeroElementaire(module, dossier=dossier, sondes=True)  # les tests de tables lisent les sondes
     except ModuleNotFoundError as erreur:
         print(f"{erreur}\n  → cd {PYTHON} && bash construire.sh", file=sys.stderr)
         return None
-    except ErreurModele as erreur:
+    except (ErreurModele, ErreurDispersion) as erreur:
         print(f"erreur : {erreur}", file=sys.stderr)
         return None
     manquants = [n for n in modele.colonnes_obligatoires if n not in DEFAUTS]
     if manquants:  # chaque test pilote les arguments que ses tables ne pilotent pas
         print(f"erreur : pas de valeur par défaut pour {', '.join(manquants)} — à déclarer dans "
-              "PYTHON/defauts_init.yaml (init) ou ModeleAero.DEFAUTS_CALCUL (calcul, PYTHON/modele_aero.py)",
+              "PYTHON/3_DONNEES : defauts_init.yaml (init) ou defauts_calcul.yaml (calcul)",
               file=sys.stderr)
         return None
     return modele
@@ -348,25 +365,27 @@ def option_combinaisons(p: argparse.ArgumentParser) -> None:
     """``--combinaisons [N] [VARIABLE=N …]``, la même option pour les trois tests de table."""
     p.add_argument("--combinaisons", nargs="*", default=None, metavar="N|VAR=N",
                    help="rejouer chaque point pour toutes les combinaisons des entrées que la table ne pilote "
-                        "pas : seul, les COMBINAISONS de la classe ; N, chaque entrée de BORNES en N valeurs "
-                        "(bornes comprises) ; VAR=N, celle-là seule (0 la retire)")
+                        "pas : seul, celles de PYTHON/3_DONNEES/defauts_calcul.yaml ; N, chaque entrée bornée en N "
+                        "valeurs (bornes comprises) ; VAR=N, celle-là seule (0 la retire). Tous les appels "
+                        "sont gardés en mémoire : 1 à 2 Go par million")
 
 
 def lire_combinaisons(args: argparse.Namespace) -> tuple[dict[str, list[Any]] | None, str | None]:
-    """``(valeurs, scénario)`` de ``--combinaisons``, **prises dans la classe** ; ``(None, None)`` sans l'option.
+    """``(valeurs, scénario)`` de ``--combinaisons``, prises dans ``defauts_calcul.yaml`` ; ``(None, None)`` sans l'option.
 
-    ``[]`` : ``ModeleAero.COMBINAISONS`` ; ``N`` : chaque argument de ``ModeleAero.BORNES``
-    en N valeurs régulières, bornes comprises ; ``VARIABLE=N`` ne change que celui-là
+    ``[]`` : la clé ``combinaisons`` de chaque argument ; ``N`` : chaque argument borné en N
+    valeurs régulières, bornes comprises, sauf ``combinaisons: non`` (vitesses angulaires,
+    vitesse, pression dynamique : aucune table n'en dépend) ; ``VARIABLE=N`` ne change que celui-là
     (0 le retire). Le scénario nomme le dossier de sortie : ``combinaisons``,
     ``combinaisons_3_alpha5``… Lève ErreurModele sur une spécification mal écrite.
     """
     specs = getattr(args, "combinaisons", None)
     if specs is None:
         return None, None
-    return ModeleAero.combinaisons_depuis(specs), "_".join(["combinaisons", *(s.replace("=", "") for s in specs)])
+    return ModeleAeroElementaire.combinaisons_depuis(specs), "_".join(["combinaisons", *(s.replace("=", "") for s in specs)])
 
 
-def metadonnees(modele: ModeleAero, scenario: str) -> dict[str, str]:
+def metadonnees(modele: ModeleAeroElementaire, scenario: str) -> dict[str, str]:
     """Ce qui identifie le code testé, repris en tête du rapport."""
     chemin = modele.bibliotheque.__file__
     sha = hashlib.sha256(Path(chemin).read_bytes()).hexdigest()[:16] if chemin else "?"

@@ -9,7 +9,7 @@ Les clés sont celles que les figures demandent : chaque **axe** et chaque
 **table** des déclarations de ``declarer_tables(modele)`` — les axes d'abord,
 dans l'ordre où ils apparaissent, puis les tables dans l'ordre de déclaration.
 Les tables sont lues dans le module compilé (les grilles viennent du COMMON), d'où
-``--module`` (par défaut ``ModeleAero.BIBLIOTHEQUE``).
+``--module`` (par défaut celui de la classe).
 
 - Clé déjà dans le ``LIBELLES`` du fichier : sa valeur est reprise telle quelle.
 - Clé nouvelle : ``0``, marquée ``À RENSEIGNER``. Un 0 laissé là casse les figures
@@ -20,8 +20,7 @@ Les tables sont lues dans le module compilé (les grilles viennent du COMMON), d
 
 Chaque ligne porte en commentaire ce que la clé désigne : la description de la
 table, ou pour un axe les tables qui l'utilisent et, s'il est une entrée du
-modèle, son sens d'après ``ModeleAero.PARAMETRES`` (unité comprise) ou son type
-d'argument Fortran. Code de sortie 1 si le modèle ne se charge pas.
+modèle, son type d'argument Fortran. Code de sortie 1 si le modèle ne se charge pas.
 """
 
 from __future__ import annotations
@@ -41,7 +40,7 @@ A_RENSEIGNER = "À RENSEIGNER"
 
 
 def charger_tables(chemin: Path) -> ModuleType:
-    """``tables_modele.py`` importé depuis son chemin (il importe lui-même ModeleAero)."""
+    """``tables_modele.py`` importé depuis son chemin (il importe lui-même la classe du modèle)."""
     spec = importlib.util.spec_from_file_location(f"_tables_{abs(hash(str(chemin)))}", chemin)
     if spec is None or spec.loader is None:
         raise SystemExit(f"erreur : {chemin} n'est pas importable")
@@ -78,11 +77,8 @@ def cles(tables: list[Any]) -> tuple[list[str], list[str], dict[str, list[str]],
 
 def note_axe(axe: str, tables: list[str], modele: Any) -> str:
     """Ce que désigne un axe : ses tables, et son sens côté modèle s'il en est une entrée."""
-    parametres = dict(getattr(modele, "PARAMETRES", None) or {})
     arguments = {a.nom: a for a in modele.signature_calcul.entrees}
-    if axe in parametres:
-        sens = parametres[axe]
-    elif axe in arguments:
+    if axe in arguments:
         sens = f"argument de {modele.signature_calcul.nom.upper()} ({arguments[axe].type.replace('input ', '').strip()})"
     else:
         sens = "pas une entrée du modèle (vers_entrees)"
@@ -118,13 +114,13 @@ def bloc_libelles(tables: list[Any], existants: dict[str, Any], modele: Any) -> 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--tables", type=Path, default=TABLES, help="tables_modele.py (défaut VALIDATION/)")
-    p.add_argument("--module", help="module f2py (défaut : ModeleAero.BIBLIOTHEQUE)")
+    p.add_argument("--module", help="module f2py (défaut : celui de la classe)")
     p.add_argument("--dossier", type=Path, default=PYTHON, help="où chercher le module (défaut PYTHON/)")
     p.add_argument("--sortie", type=Path, help="écrire aussi le bloc dans ce fichier")
     args = p.parse_args(argv)
 
     tm = charger_tables(args.tables.resolve())
-    modele = tm.charger_modele(args.module or tm.ModeleAero.BIBLIOTHEQUE, args.dossier)
+    modele = tm.charger_modele(args.module, args.dossier)
     if modele is None:
         return 1
     existants = dict(getattr(tm, "LIBELLES", None) or {})

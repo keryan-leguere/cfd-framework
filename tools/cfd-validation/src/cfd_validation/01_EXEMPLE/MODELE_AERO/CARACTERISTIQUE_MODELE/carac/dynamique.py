@@ -51,6 +51,20 @@ def mode_deux_etats(a11: np.ndarray, a12: float, a21: np.ndarray, a22: np.ndarra
             "t_doublement": doublement, "t_demi": demi_vie}
 
 
+#: Colonnes de ``poles`` : parties réelle et imaginaire des deux pôles de chaque oscillation.
+COLONNES_POLES = tuple(f"{m}_{p}{k}" for m in ("tangage", "lacet") for k in (1, 2) for p in ("re", "im"))
+
+
+def poles(modes: pd.DataFrame) -> pd.DataFrame:
+    """Les pôles d'une table de ``modes``, complexes → colonnes réelles."""
+    d = modes[["mach", "altitude"]].copy()
+    for mode in ("tangage", "lacet"):
+        for k in (1, 2):
+            p = modes[f"{mode}_pole{k}"].to_numpy()
+            d[f"{mode}_re{k}"], d[f"{mode}_im{k}"] = p.real, p.imag
+    return d
+
+
 def modes(der: pd.DataFrame, q: pd.DataFrame, config: Any, s_ref: float) -> pd.DataFrame:
     """Les trois modes à chaque (Mach, altitude) : ``der`` = dérivées (par degré / par radian réduit)."""
     d = der.drop(columns=[c for c in ("altitude",) if c in der]).merge(q, on="mach")

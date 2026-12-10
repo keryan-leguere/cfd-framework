@@ -6,7 +6,7 @@ des valeurs lues : comment il reconstruit un coefficient, comment il transporte
 les moments, quelles symétries il respecte.
 
 ```bash
-python 04_formules.py                  # 2000 points, conforme
+python 04_formules.py                  # 2000 points, 50 contrôles, conforme
 python 04_formules.py --points 20000   # plus de points (quelques secondes de plus)
 python 04_formules.py --graine 7       # un autre tirage
 python 04_formules.py --defaut         # ΔCX_prop ajouté deux fois propulsion allumée : NON CONFORME
@@ -19,32 +19,38 @@ les scripts qui en ont besoin, identique dans `VALIDATION_PRODUCTION/`).
 
 | Famille | Contrôle | Relation |
 |---|---|---|
-| reconstruction | CX | `CX = CX_tab + [M > 0,8]·ΔCX_β + ipropu·ΔCX_prop + biais` |
-| | CY | `CY = CY_tab` |
-| | CZ | `CZ = CZ_tab + ΔCZ_voil` |
-| transport des moments | Cl | `Cl = Cl_tab + (yref − yg)/lref·CZ − (zref − zg)/lref·CY` |
-| | Cm | `Cm = Cm_tab + ΔCm_gouv + (zref − zg)/lref·CX − (xref − xg)/lref·CZ` |
-| | Cn | `Cn = Cn_tab + (xref − xg)/lref·CY − (yref − yg)/lref·CX` |
+| dispersion (AERDSP) | 8, un par valeur dispersée | `c' = B + F·c` |
+| reconstruction | CX | `CX = CX' + [M > 0,8]·ΔCX_β + ipropu·ΔCX_prop' + biais` |
+| | CY | `CY = CY'` |
+| | CZ | `CZ = CZ' + ΔCZ_voil` |
+| transport des moments | Cl | `Cl = Cl' + (yref − yg)/lref·CZ − (zref − zg)/lref·CY` |
+| | Cm | `Cm = Cm' + ΔCm_gouv' + (zref − zg)/lref·CX − (xref − xg)/lref·CZ` |
+| | Cn | `Cn = Cn' + (xref − xg)/lref·CY − (yref − yg)/lref·CX` |
+| efforts | fx, fy, fz | `fx = pdyn·sref·CX`… |
+| | mx, my, mz | `mx = pdyn·sref·lref·(Cl + Clp·p·lref/2V)`… : moments **amortissement compris** |
+| domaine | idomai | 1, 2 ou 3 selon Mach ; 0 hors validité ou si `ierr ≠ 0` |
 | symétrie | latérale | β, yg, δn → −β, −yg, −δn : CY, Cl, Cn impairs ; CX, CZ, Cm, IERR pairs (yref = 0) |
 | | longitudinale | α, zg → −α, −zg : CZ, Cm impairs ; CX, CY, IERR pairs (δm = δn = 0, zref = 0) |
+| | latérale et longitudinale, efforts | les mêmes sur `fx … mz`, vitesses angulaires en miroir aussi |
 
-`CX_tab`, `ΔCX_β`… sont les **sondes** (`valid_tab_*`) : la valeur que le code a
-réellement lue dans chaque table. La formule vérifie donc la composition,
+`CX'`, `ΔCX_β`… sont les **sondes** : la valeur que le code a réellement lue
+(`valid_tab_*`) ou dispersée (`valid_dsp_*`). La formule vérifie donc la composition,
 indépendamment de la lecture (que les tests 01 à 03 vérifient). Les formules
 de transport utilisent les forces rendues par le code (CX, CY, CZ), elles-mêmes
 vérifiées par la reconstruction.
 
 **Points.** Un hypercube latin de 2000 points (graine fixe : deux exécutions
-appellent le code aux mêmes points) dans les `BORNES` de `ModeleAero`, et dans
-`DOMAINE_INIT` pour les arguments d'init (`xref` … `lref`, `biaicx`) : un point
+appellent le code aux mêmes points) dans les domaines de
+`PYTHON/3_DONNEES/defauts_calcul.yaml` (`min`, `max`), et dans `DOMAINE_INIT` pour les arguments d'init (`xref` … `sref`, `biaicx`, biais et facteurs) : un point
 de référence fixe laisserait passer une formule de transport qui l'ignore.
 
-**Tolérances.** Les six formules sont écrites dans l'ordre des opérations du
+**Tolérances.** Les formules sont écrites dans l'ordre des opérations du
 Fortran (y compris `ULREF = 1/LREF`, rangé à l'init) : identité bit pour bit,
 mesurée sur 4000 points. Les symétries ne le sont pas au bit près — au point
 miroir, chaque table est interpolée dans la maille symétrique, avec un poids
 `1 − t` calculé autrement — d'où `|Δ| ≤ 1e-14 + 1e-12·|réf|`, justifié dans
-`formules_modele.py` (écart mesuré ≤ 4.4e-16, marge ×20).
+`formules_modele.py` (écart mesuré ≤ 4.4e-16, marge ×20). Pour les efforts, l'absolu devient 1e-10 : le même
+écart multiplié par `pdyn·sref`, au plus 12 000 N.
 
 ## Lire le rapport
 
@@ -105,8 +111,8 @@ Symetrie(
 )
 ```
 
-Le domaine des points : `ModeleAero.BORNES` (dans `PYTHON/modele_aero.py`, la
-même que pour `--combinaisons`) et `DOMAINE_INIT`. La façade du paquet,
+Le domaine des points : `PYTHON/3_DONNEES/defauts_calcul.yaml` (le même que pour
+`--combinaisons`) et `DOMAINE_INIT`. La façade du paquet,
 `cfd_validation.valider_formules(formules, evaluer, points, symetries=…)`, prend
 n'importe quel `DataFrame` de points et n'importe quel évaluateur : rien n'y est
 propre à ce modèle.

@@ -13,8 +13,8 @@ du code : ``Cm(P) = Cm(G) + (x_P − x_G)/L · CZ``) :
 - foyer de route ``x_Fβ = x_G + L·Cnβ / CYβ`` ; marge de route ``−Cnβ / CYβ`` ;
 - centre de poussée ``x_CP(α) = x_G + L·Cm / CN`` (là où le moment s'annule).
 
-Dérivées d'amortissement : par rapport à la vitesse réduite ``q* = q·L/(2V)`` (rad),
-mesurées elles aussi par différence centrée sur ``q``, ``α̇``, ``r``, ``β̇``, ``p``.
+Dérivées d'amortissement, par rapport à la vitesse réduite ``q* = q·L/(2V)`` (rad) :
+``Clp``, ``Cmq``, ``Cmap``, ``Cnr``, ``Cnbp``, des sorties du modèle, lues telles quelles.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ import numpy as np
 import pandas as pd
 
 H_ANGLE = 0.5  # °, pas des différences centrées sur α, β, δ
-H_VITESSE = 1.0  # °/s, pas des différences centrées sur p, q, r, α̇, β̇
 
 #: (nom, paramètre perturbé, coefficient dérivé, pas) : dérivées « statiques », par degré
 DERIVEES_ANGLES = (
@@ -34,11 +33,8 @@ DERIVEES_ANGLES = (
     ("Cmdm", "dm", "Cm", H_ANGLE), ("CNdm", "dm", "CN", H_ANGLE), ("Cndn", "dn", "Cn", H_ANGLE),
     ("CYdn", "dn", "CY", H_ANGLE), ("Cldl", "dl", "Cl", H_ANGLE),
 )
-#: (nom, vitesse perturbée, coefficient dérivé) : dérivées d'amortissement, par radian réduit
-DERIVEES_VITESSES = (
-    ("Clp", "p", "Cl"), ("Cmq", "q", "Cm"), ("Cmap", "alpha_point", "Cm"),
-    ("Cnr", "r", "Cn"), ("Cnbp", "beta_point", "Cn"),
-)
+#: Dérivées d'amortissement rendues par le modèle, par radian réduit.
+AMORTISSEMENT = ("Clp", "Cmq", "Cmap", "Cnr", "Cnbp")
 
 
 def derivees(aero: Any, base: dict[str, Any], machs: np.ndarray, altitude: float = 0.0,
@@ -57,14 +53,9 @@ def derivees(aero: Any, base: dict[str, Any], machs: np.ndarray, altitude: float
             d = aero.plan({**base, "altitude": altitude}, mach=machs)
             d[param] = d[param] + signe * h
             blocs.append(d.assign(_derivee=nom, _signe=signe))
-    for nom, param, _ in DERIVEES_VITESSES:
-        for signe in (-1.0, 1.0):
-            d = aero.plan({**base, "altitude": altitude}, mach=machs)
-            d[param] = d[param] + signe * H_VITESSE
-            blocs.append(d.assign(_derivee=nom, _signe=signe))
     s = aero.calculer(pd.concat(blocs, ignore_index=True))
     out = pd.DataFrame({"mach": machs, "altitude": altitude})
-    coeff_de = {n: c for n, _, c, _ in DERIVEES_ANGLES} | {n: c for n, _, c in DERIVEES_VITESSES}
+    coeff_de = {n: c for n, _, c, _ in DERIVEES_ANGLES}
     pas_de = {n: 2.0 * h for n, _, _, h in DERIVEES_ANGLES}
     for nom in coeff_de:
         sel = s[s["_derivee"] == nom]
@@ -74,14 +65,11 @@ def derivees(aero: Any, base: dict[str, Any], machs: np.ndarray, altitude: float
         plus = sel[sel["_signe"] > 0].set_index("mach")
         moins = sel[sel["_signe"] < 0].set_index("mach")
         diff = (plus[coeff_de[nom]] - moins[coeff_de[nom]]).reindex(machs).to_numpy()
-        if nom in pas_de:
-            out[nom] = diff / pas_de[nom]
-        else:  # vitesse réduite : 2·rad(h)·L/(2V)
-            reduite = 2.0 * np.radians(H_VITESSE) * plus["lref"] / (2.0 * plus["vitesse"])
-            out[nom] = diff / reduite.reindex(machs).to_numpy()
-    centre = s[(s["_derivee"] == "CNa") & (s["_signe"] > 0)].set_index("mach").reindex(machs)
-    out["idomai"] = aero.calculer(aero.plan({**base, "altitude": altitude}, mach=machs))["idomai"].to_numpy()
-    out["lref"] = centre["lref"].to_numpy()
+        out[nom] = diff / pas_de[nom]
+    centre = aero.calculer(aero.plan({**base, "altitude": altitude}, mach=machs))
+    for nom in (*AMORTISSEMENT, "idomai"):
+        out[nom] = centre[nom].to_numpy()
+    out["lref"] = centre["elem_lref"].to_numpy()
     return out
 
 
@@ -104,5 +92,5 @@ def foyers(d: pd.DataFrame, x_g: float) -> pd.DataFrame:
 def centre_de_poussee(s: pd.DataFrame, x_g: float, *, alpha_min: float = 1.0) -> pd.Series:
     """``x_CP(α) = x_G + L·Cm/CN`` ; NaN pour |α| < ``alpha_min`` (0/0 à α = 0)."""
     with np.errstate(divide="ignore", invalid="ignore"):
-        x = x_g + s["lref"] * s["Cm"] / s["CN"]
+        x = x_g + s["elem_lref"] * s["Cm"] / s["CN"]
     return x.where(s["alpha"].abs() >= alpha_min)

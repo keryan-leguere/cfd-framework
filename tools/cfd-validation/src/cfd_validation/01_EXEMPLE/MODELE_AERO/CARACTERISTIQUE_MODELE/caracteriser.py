@@ -2,11 +2,12 @@
 
     python caracteriser.py                        # vehicule.yaml, toutes les sections → SORTIE/
     python caracteriser.py --rapide               # grilles clairsemées (essai, ~1 min)
+    python caracteriser.py --site-seul            # le site HTML seul, sans figures (quelques secondes)
     python caracteriser.py --sections B D F       # quelques sections seulement
     python caracteriser.py --vehicule autre.yaml --sortie /tmp/carte --jobs 4
 
 Le modèle est appelé **de l'extérieur**, par sa surcouche standard ``calcul_aero``
-(PYTHON/modele_aero.py) : Mach, altitude, α, β, braquages, propulsion, vitesses
+(PYTHON/2_SURCOUCHE/modele_aero.py) : Mach, altitude, α, β, braquages, propulsion, vitesses
 angulaires, CDG. Aucun script de VALIDATION/ n'est utilisé — ceux-là vérifient le
 code ; celui-ci regarde ce que le code dit de la fusée.
 
@@ -26,7 +27,8 @@ Sections (dossiers de SORTIE/, pages du rapport) :
     H  performances      traînée, excès de poussée, finesse max, Breguet, planée
     I  dispersions       polaires dispersées (i_disp = 1)
 
-Sorties : ``SORTIE/<section>/…`` (SVG + PNG), ``SORTIE/CARTE_IDENTITE.pdf`` (toutes les
+Sorties : ``SORTIE/CARTE_IDENTITE.html`` (le site : tout explorer dans un navigateur, un seul
+fichier, sans réseau), ``SORTIE/<section>/…`` (SVG + PNG), ``SORTIE/CARTE_IDENTITE.pdf`` (toutes les
 figures, sommaire cliquable), ``SORTIE/RESUME.txt`` (chiffres clés, avertissements).
 """
 
@@ -47,6 +49,7 @@ sys.path.insert(0, str(ICI))
 from carac import silhouette as sh  # noqa: E402
 from carac.aero import Aero, charger_modele  # noqa: E402
 from carac.figures import SECTIONS, Atelier  # noqa: E402
+from carac.site import ecrire_site  # noqa: E402
 from carac.vehicule import ErreurVehicule, lire_vehicule  # noqa: E402
 from rich.console import Console  # noqa: E402
 from rich.panel import Panel  # noqa: E402
@@ -72,6 +75,9 @@ def analyseur() -> argparse.ArgumentParser:
     p.add_argument("--formats", nargs="+", default=["svg", "png"], help="formats des figures (PNG toujours)")
     p.add_argument("--sans-cao", action="store_true", help="ignore la maquette (pas de silhouette)")
     p.add_argument("--sans-rapport", action="store_true", help="pas de PDF")
+    p.add_argument("--site-seul", action="store_true",
+                   help="calcule tout, mais n'écrit que le site (CARTE_IDENTITE.html) et RESUME.txt : ni figures ni PDF")
+    p.add_argument("--sans-site", action="store_true", help="pas de site")
     return p
 
 
@@ -100,9 +106,9 @@ def main(argv: list[str] | None = None) -> int:
         console.print(f"  [yellow]⚠ {section} : {message}[/]")
 
     modele = charger_modele()
-    aero = Aero(modele)
-    console.print(f"Modèle [cyan]{modele.NOM} {modele.VERSION}[/] ({modele.bibliotheque.__name__}), "
-                  f"Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m², moments des tables en x = {aero.x_ref:g} m")
+    aero = Aero(modele, v.nez_modele_mm or 0.0)
+    console.print(f"Modèle [cyan]{modele.elementaire.NOM} {modele.elementaire.VERSION}[/] ({modele.elementaire.bibliotheque.__name__}), "
+                  f"Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m², moments des tables en x = {aero.x_ref:g} m depuis le nez")
     ecart = aero.depend_de_l_altitude(v.grilles.mach, v.grilles.altitudes)
     if ecart > 0.0:
         avertir("modele", f"les coefficients dépendent de l'altitude (écart {ecart:.2e}) : les cartes M × Z "
@@ -115,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args.sortie.mkdir(parents=True, exist_ok=True)
     atelier = Atelier(v, aero, silhouette, args.sortie, formats=tuple(args.formats), n_jobs=args.jobs,
-                      avertir=avertir)
+                      avertir=avertir, figures=not args.site_seul)
     titres = {d[0]: (d[0], d[1], d[2]) for d in SECTIONS}
     lettre_vers = {d[0][0]: d[0] for d in SECTIONS}
     tableau = Table(title="Figures", title_justify="left", show_edge=False, header_style="blue")
@@ -144,7 +150,10 @@ def main(argv: list[str] | None = None) -> int:
             t.add_row(k, val)
         console.print(t)
     ecrire_resume(args.sortie / "RESUME.txt", v, aero, chiffres)
-    if not args.sans_rapport:
+    if not args.sans_site:
+        site = ecrire_site(atelier, args.sortie / "CARTE_IDENTITE.html", SECTIONS)
+        console.print(f"[green]✓[/] site {site} ({site.stat().st_size / 1e6:.1f} Mo, à ouvrir dans un navigateur)")
+    if not (args.sans_rapport or args.site_seul):
         rapport(atelier, args.sortie / "CARTE_IDENTITE.pdf", titres)
     n = sum(1 for _ in v.avertissements)
     console.print(f"\n{sum(len(b.fichiers) for b in atelier.bilans.values())} fichiers, {aero.appels} appels du "
@@ -159,7 +168,7 @@ class _Vide:
 
 def ecrire_resume(chemin: Path, v: object, aero: Aero, chiffres: list[tuple[str, str]]) -> None:
     lignes = [f"Carte d'identité aérodynamique — {v.nom}",  # type: ignore[attr-defined]
-              f"Modèle {aero.modele.NOM} {aero.modele.VERSION}, Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m²",
+              f"Modèle {aero.modele.elementaire.NOM} {aero.modele.elementaire.VERSION}, Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m²",
               "", "CHIFFRES CLÉS"]
     largeur = max((len(k) for k, _ in chiffres), default=10)
     lignes += [f"  {k:<{largeur}}  {val}" for k, val in chiffres]
@@ -184,7 +193,7 @@ def rapport(atelier: Atelier, chemin: Path, titres: dict[str, tuple[str, str, st
         if not sections:
             return
         pdf_report(sections, chemin, title=f"Carte d'identité aérodynamique — {atelier.v.nom}",
-                   subtitle=f"Modèle {atelier.aero.modele.NOM} {atelier.aero.modele.VERSION}",
+                   subtitle=f"Modèle {atelier.aero.modele.elementaire.NOM} {atelier.aero.modele.elementaire.VERSION}",
                    divider_depth=1)
     console.print(f"[green]✓[/] rapport {chemin} ({sum(len(s.items) for s in sections)} figures)")
 

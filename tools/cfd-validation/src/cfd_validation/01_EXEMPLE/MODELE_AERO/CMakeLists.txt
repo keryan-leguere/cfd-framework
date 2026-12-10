@@ -32,7 +32,7 @@
 #   MODELE_NOM      nom du module (défaut aerolib ; un autre nom = une autre compilation)
 #   VALIDATION_JOBS processus pour les figures des tests 3 et 5 (défaut -1 : tous)
 #   VALIDATION_OPTIONS  options transmises à chaque test (ex. "--sans-figures")
-#   PDV_YAML        fichier de points de vol de la cible « pdv » (défaut PYTHON/exemple_pdv.yaml)
+#   PDV_YAML        fichier de points de vol de la cible « pdv » (défaut PYTHON/2_SURCOUCHE/exemple_pdv.yaml)
 cmake_minimum_required(VERSION 3.17)
 project(MODELE_AERO LANGUAGES NONE)
 
@@ -62,7 +62,7 @@ set(FFLAGS "" CACHE STRING "options du compilateur Fortran (vide : celles de f2p
 set(MODELE_NOM "aerolib" CACHE STRING "nom du module f2py")
 set(VALIDATION_JOBS "-1" CACHE STRING "processus pour les figures des tests 3 et 5 (-1 : tous)")
 set(VALIDATION_OPTIONS "" CACHE STRING "options transmises à chaque test (séparées par des espaces)")
-set(PDV_YAML "${CMAKE_CURRENT_SOURCE_DIR}/PYTHON/exemple_pdv.yaml" CACHE FILEPATH "points de vol de la cible pdv")
+set(PDV_YAML "${CMAKE_CURRENT_SOURCE_DIR}/PYTHON/2_SURCOUCHE/exemple_pdv.yaml" CACHE FILEPATH "points de vol de la cible pdv")
 separate_arguments(_options UNIX_COMMAND "${VALIDATION_OPTIONS}")
 
 # -- vérifications (des avertissements : nettoyer doit marcher sans compilateur) --
@@ -158,16 +158,17 @@ set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${MODULE}" "${JOU
 
 # -- essayer -----------------------------------------------------------------------
 add_custom_target(exemple
-    COMMAND "${PYTHON}" exemple_appel.py
+    COMMAND "${PYTHON}" 1_ELEMENTAIRE/exemple_elementaire.py
+    COMMAND "${PYTHON}" 2_SURCOUCHE/exemple_calcul_aero.py
     WORKING_DIRECTORY "${DOSSIER_PYTHON}"
     DEPENDS modele
-    COMMENT "Un point et un DataFrame de 180 cas (PYTHON/exemple_appel.py)"
+    COMMENT "Un DataFrame en arguments Fortran, puis en paramètres d'usage (1_ELEMENTAIRE, 2_SURCOUCHE)"
     USES_TERMINAL VERBATIM)
 add_custom_target(exemple_dispersion
-    COMMAND "${PYTHON}" exemple_dispersion.py
+    COMMAND "${PYTHON}" 2_SURCOUCHE/exemple_dispersion.py
     WORKING_DIRECTORY "${DOSSIER_PYTHON}"
     DEPENDS modele
-    COMMENT "Tirages hors du modèle, polaires dispersées par batch_plot (PYTHON/exemple_dispersion.py)"
+    COMMENT "Tirages hors du modèle, polaires dispersées par batch_plot (PYTHON/2_SURCOUCHE/exemple_dispersion.py)"
     USES_TERMINAL VERBATIM)
 
 add_custom_target(pdv
@@ -175,6 +176,12 @@ add_custom_target(pdv
     WORKING_DIRECTORY "${DOSSIER_PYTHON}"
     DEPENDS modele
     COMMENT "Points de vol de ${PDV_YAML} -> CSV (PYTHON/calcul_yaml.py)"
+    USES_TERMINAL VERBATIM)
+
+add_custom_target(verifier_modele
+    COMMAND "${PYTHON}" "${RACINE}/OUTILS/verifier_modele.py" --module "${MODELE_NOM}"
+    DEPENDS modele
+    COMMENT "Les trois dossiers de PYTHON/ contre le module compilé"
     USES_TERMINAL VERBATIM)
 
 add_custom_target(domaines
@@ -254,9 +261,10 @@ add_custom_target(nettoyer_tout
 set(_aide
     "Cibles (cmake --build ${CMAKE_BINARY_DIR} -t <cible>) :"
     "  modele           construit PYTHON/${MODELE_NOM}${EXT_SUFFIX} et PYTHON/${MODELE_NOM}.compilation.log"
-    "  exemple          lance PYTHON/exemple_appel.py"
-    "  exemple_dispersion  lance PYTHON/exemple_dispersion.py (tirages, polaires en faisceau)"
-    "  pdv              points de vol d'un YAML -> CSV (PDV_YAML, défaut PYTHON/exemple_pdv.yaml)"
+    "  exemple          lance les exemples de PYTHON/1_ELEMENTAIRE et 2_SURCOUCHE"
+    "  exemple_dispersion  lance PYTHON/2_SURCOUCHE/exemple_dispersion.py (tirages, polaires en faisceau)"
+    "  pdv              points de vol d'un YAML -> CSV (PDV_YAML)"
+    "  verifier_modele  1_ELEMENTAIRE, 2_SURCOUCHE et 3_DONNEES sont-ils complets et cohérents ?"
     "  domaines         domaines de validité des tables (remplissage, plans) -> SORTIE/DOMAINES/"
     "  inspection       page HTML autonome : tables, lois, résultats -> SORTIE/INSPECTION/inspection.html"
     "  validation       les six tests puis VALIDATION/SORTIE/RECAP.txt"
@@ -264,7 +272,7 @@ set(_aide
     "  lecture          test 1 seul : lecture des tables (--combinaisons)"
     "  bornes           test 2 seul : au-delà des bornes"
     "  interpolation    test 3 seul : entre les nœuds, et les polaires"
-    "  formules         test 4 seul : reconstruction, transport des moments, symétries"
+    "  formules         test 4 seul : reconstruction, transport des moments, efforts, domaine, symétries"
     "  dispersion       test 5 seul : lois des dispersions, réponse du modèle (cfd-dispersion)"
     "  integration      test 6 seul : REFERENCE/*.csv d'un autre environnement contre ce code"
     "  verifier_tables  SOURCES/aero_tables.f à jour ?"

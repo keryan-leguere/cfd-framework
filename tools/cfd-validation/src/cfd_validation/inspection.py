@@ -11,7 +11,7 @@ lui donne, ce que les contrôles déjà passés ont dit de chaque table ::
 
     ecrire_inspection(
         declarer_tables(modele), "INSPECTION/inspection.html",
-        lois="PYTHON/lois_dispersion.yaml",
+        lois="PYTHON/3_DONNEES/lois_dispersion.yaml",
         libelles=LIBELLES,
         verifications=["VALIDATION/01_LECTURE_TABLES/SORTIE/RUN_VALIDATION", …],
     )

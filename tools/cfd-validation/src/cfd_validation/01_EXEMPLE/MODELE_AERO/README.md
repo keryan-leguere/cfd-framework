@@ -3,10 +3,11 @@
 Un projet organisé comme on aimerait recevoir un code à vérifier : les
 sources, la documentation, l'encapsulation Python et la validation qui passe
 par elle. Le modèle est **factice** mais a la forme des vrais : Mach, α, β,
-CDG, propulsion et braquages en entrée, six coefficients en sortie, tables
-en dur dans un `BLOCK DATA` (six 2D carrées, une 1D, deux 2D à lecture indirecte dont une
+CDG, propulsion, braquages et vitesses angulaires en entrée, six coefficients, les efforts
+et le domaine de vol en sortie, tables
+en dur dans un `BLOCK DATA` (six 2D carrées, six 1D, deux 2D à lecture indirecte dont une
 lue seulement au-dessus de Mach 0,8, une 5D en angles polaires au format N/TX/T), initialisation (constantes du calcul), configuration (biais sur CX) puis
-calcul par trois `ENTRY`, une sonde de validation après chaque lecture de table, et une consigne
+dispersions puis calcul par quatre `ENTRY`, une sonde de validation après chaque lecture de table, et une consigne
 hors grille par axe (saturation en Mach, extrapolation linéaire en α et β).
 
 ```
@@ -18,26 +19,23 @@ MODELE_AERO/
 │   ├── aero_interp.f        interpolation 1D / 2D / ND (format N/TX/T), consigne hors grille par axe
 │   └── aero_modele.f        AERO : ENTRY AERINI (init), AERCFG (biais sur CX), AERDSP (dispersions), AERCAL
 ├── DOC/
-│   └── 01_SOURCES.md        ce que font les sources, conventions, codes d'erreur
-├── PYTHON/                encapsulation f2py (voir PYTHON/README.md)
+│   ├── 01_SOURCES.md        ce que font les sources, conventions, codes d'erreur
+│   └── CARTE_MENTALE_A3.pdf tout le projet sur une page A3 : quoi remplir, quoi lancer
+├── PYTHON/                encapsulation, en trois dossiers (voir PYTHON/README.md)
 │   ├── construire.sh        sources → module aerolib*.so (un appel à f2py)
-│   ├── modele_f2py.py       classe générique ModeleF2py
-│   ├── modele_aero.py       ModeleAero : ce qui est propre à ce code
-│   ├── exemple_appel.py
-│   ├── exemple_dispersion.py  tirages hors du modèle (cfd-dispersion), polaires en faisceau (batch_plot)
-│   ├── calcul_yaml.py       points de vol d'un fichier YAML → CSV (clé « tirage » : dispersions)
-│   ├── defauts_init.yaml    valeurs par défaut des arguments d'init, une section par phase
-│   ├── lois_dispersion.yaml lois de dispersion et arguments de AERDSP qu'elles remplissent
-│   ├── amortissement.yaml   dérivées d'amortissement (Clp, Cmq, Cmα̇, Cnr, Cnβ̇) en Mach, pour calcul_aero
-│   └── exemple_pdv*.yaml
+│   ├── modele_f2py.py       la mécanique f2py, commune à tous les codes
+│   ├── calcul_yaml.py       points de vol d'un YAML → CSV
+│   ├── 1_ELEMENTAIRE/       le Fortran tel quel : module, phases, version — jugé par VALIDATION/
+│   ├── 2_SURCOUCHE/         grandeurs d'usage : paramètres, sorties, conversions —
+│   │                        utilisées par CARACTERISTIQUE_MODELE/
+│   └── 3_DONNEES/           valeurs d'init, défauts et domaines du calcul, lois de dispersion
 ├── VALIDATION/            tests cfd-validation, par l'encapsulation (un répertoire par test)
 │   ├── RUN_VALIDATION.sh    lance chaque test dans son répertoire, puis le récapitulatif SORTIE/RECAP.txt
 │   ├── recapituler.py
 │   ├── tables_modele.py     les tables du modèle, leurs polaires, déclarées une fois pour tous les tests
-│   ├── formules_modele.py   les formules du code (dispersion, reconstruction, transport) et ses symétries
-│   ├── dispersion_modele.py les dispersions à valider (lois reprises de la classe, sondes, points de vol)
-│   ├── controle_dispersion.py  les six contrôles du test 05
-│   ├── polaires_dispersion.py  test 05 : les polaires du test 03 avec le faisceau des tirages et la loi
+│   ├── formules_modele.py   les formules du code (dispersion, reconstruction, transport, efforts, domaine)
+│   │                        et ses symétries
+│   ├── dispersion_modele.py les dispersions à valider : tables, points de vol, tolérances
 │   ├── 01_LECTURE_TABLES/   chaque nœud de chaque table, relu par le code
 │   ├── 02_BORNES_TABLES/    au-delà des bornes : sature ou extrapole comme demandé ?
 │   ├── 03_INTERPOLATION_TABLES/  entre les nœuds : interpolation multilinéaire ? + polaires
@@ -52,15 +50,19 @@ MODELE_AERO/
 │   └── vehicule.yaml        données hors aéro : masses, CDG, inerties, butées, propulsion, CAO
 ├── OUTILS/
 │   ├── generer_tables.py    régénère SOURCES/aero_tables.f
-│   ├── generer_classe.py  début de la classe d'un seul tenant (jusqu'aux défauts), et sa vérification
-│   ├── generer_yaml_defauts.py      écrit PYTHON/defauts_init.yaml (valeurs d'init, par phase)
-│   ├── generer_yaml_lois.py         écrit PYTHON/lois_dispersion.yaml (lois, arguments de AERDSP)
-│   ├── generer_yaml_elementaire.py  écrit PYTHON/exemple_pdv_elementaire.yaml (arguments Fortran)
-│   ├── generer_yaml_calcul_aero.py  écrit PYTHON/exemple_pdv.yaml (paramètres de calcul_aero)
+│   ├── generer_tout.py      pose d'un coup les sept fichiers d'un nouveau code dans PYTHON/
+│   ├── verifier_modele.py   dit ce qui manque ou se contredit dans les trois dossiers
+│   ├── generer_classe.py            1_ELEMENTAIRE/modele_aero_elementaire.py
+│   ├── generer_yaml_elementaire.py  1_ELEMENTAIRE/exemple_pdv_elementaire.yaml
+│   ├── generer_surcouche.py         2_SURCOUCHE/modele_aero.py (squelette)
+│   ├── generer_yaml_calcul_aero.py  2_SURCOUCHE/exemple_pdv.yaml
+│   ├── generer_yaml_defauts.py      3_DONNEES/defauts_init.yaml
+│   ├── generer_yaml_calcul.py       3_DONNEES/defauts_calcul.yaml
+│   ├── generer_yaml_lois.py         3_DONNEES/lois_dispersion.yaml
 │   ├── generer_libelles.py  bloc LIBELLES de VALIDATION/tables_modele.py, à coller
 │   ├── domaines_validite.py  domaines de validité des tables, dans les arguments du calcul (figures)
 │   ├── inspecter_modele.py   page HTML autonome : tables, lois, résultats de la dernière validation
-│   ├── squelettes.py      ce que partagent les générateurs (classe, YAML, alignement)
+│   ├── squelettes.py, gabarits/   ce que partagent les générateurs
 │   └── nettoyer.cmake       efface les sorties (cibles nettoyer, nettoyer_tout)
 ├── CMakeLists.txt         les commandes de base en un point d'entrée (facultatif)
 ├── cmake.sh               une cible CMake en une commande (configure build/ au besoin)
@@ -73,16 +75,18 @@ MODELE_AERO/
 ```bash
 cd PYTHON
 bash construire.sh            # gfortran + f2py → aerolib*.so + aerolib.compilation.log
-python exemple_appel.py       # un point, un DataFrame de 180 cas
-python calcul_yaml.py exemple_pdv.yaml   # points de vol en YAML → SORTIE/exemple_pdv.csv
-python calcul_yaml.py exemple_pdv_disperse.yaml   # la même chose, × 20 tirages des dispersions
-python exemple_dispersion.py  # tirage hors du modèle, polaires dispersées (cfd-dispersion + cfd-plot)
+python 1_ELEMENTAIRE/exemple_elementaire.py             # arguments Fortran → sorties, sondes
+python 2_SURCOUCHE/exemple_calcul_aero.py               # paramètres d'usage → CA, CN, efforts…
+python calcul_yaml.py 2_SURCOUCHE/exemple_pdv.yaml      # points de vol en YAML → CSV
+python calcul_yaml.py 2_SURCOUCHE/exemple_pdv_disperse.yaml   # la même chose, × 20 tirages
+python 2_SURCOUCHE/exemple_dispersion.py                # polaires dispersées (cfd-dispersion, cfd-plot)
+python ../OUTILS/verifier_modele.py                     # les trois dossiers sont-ils complets ?
 cd ../VALIDATION
 bash RUN_VALIDATION.sh        # tous les tests, puis « TOUT EST À 100 % » ou non
 cd ../VALIDATION_PRODUCTION
 bash RUN_VALIDATION.sh        # idem, la copie de production (pas de --defaut)
 cd ../CARACTERISTIQUE_MODELE
-python caracteriser.py        # carte d'identité de la fusée → SORTIE/CARTE_IDENTITE.pdf
+python caracteriser.py        # carte d'identité de la fusée → SORTIE/CARTE_IDENTITE.html (site) et .pdf
 ```
 
 `VALIDATION/` est la démonstration : chaque test y a un `--defaut` qui le
@@ -93,11 +97,11 @@ test faux (une option inconnue y sort en erreur, code 1, jamais en « non
 conforme »).
 
 ```python
-from modele_aero import ModeleAero
+from modele_aero_elementaire import ModeleAeroElementaire   # PYTHON/1_ELEMENTAIRE
+from modele_aero import ModeleAero                          # PYTHON/2_SURCOUCHE
 
-modele = ModeleAero()                      # charge aerolib
-sortie = modele.calcul_aero(df, csv="res.csv")  # paramètres standard (csv= : aussi en fichier) → + cx … cn, ierr, sondes, etat, modele…
-brut = modele.calcul_aero_elementaire(df_f)  # xref … lref, biaicx, mach … dn (le Fortran tel quel) → + sorties, sondes
+ModeleAeroElementaire().calcul_aero_elementaire(df_f)       # le Fortran tel quel : + sorties, sondes
+ModeleAero().calcul_aero(df, csv="res.csv")                 # paramètres, sorties d'usage, puis elem_*
 ```
 
 ## Avec CMake
@@ -140,7 +144,7 @@ Un `build/` configuré avant ce changement garde en cache `FC=gfortran` et
 `FFLAGS=-O2` : le reconfigurer avec `cmake -B build -DFC= -DFFLAGS=` (ou effacer
 `build/`).
 
-Autres cibles : `exemple`, `domaines` (ci-dessous), `inspection` (ci-dessous), `pdv` (points de vol d'un YAML → CSV, `-DPDV_YAML=…`), `lecture`, `bornes`, `interpolation`, `formules`, `integration` (un test
+Autres cibles : `exemple`, `exemple_dispersion`, `verifier_modele`, `domaines` (ci-dessous), `inspection` (ci-dessous), `pdv` (points de vol d'un YAML → CSV, `-DPDV_YAML=…`), `lecture`, `bornes`, `interpolation`, `formules`, `dispersion`, `integration` (un test
 seul), `verifier_tables`, `tables`. Réglages : `-DPYTHON=…` (défaut
 `$CFD_VALIDATION_PYTHON`, sinon le venv actif, sinon `python3`), `-DFC=…`,
 `-DFFLAGS=…`, `-DMODELE_NOM=…`, `-DVALIDATION_JOBS=4`,
@@ -155,8 +159,8 @@ python OUTILS/inspecter_modele.py      # → SORTIE/INSPECTION/inspection.html (
 ```
 
 Une page HTML d'un seul fichier, à ouvrir dans un navigateur, sans réseau. On y
-voit les dix tables de `VALIDATION/tables_modele.py` en coupes et en grille, les
-lois de `PYTHON/lois_dispersion.yaml` et leur bande autour de chaque table. Si
+voit les quinze tables de `VALIDATION/tables_modele.py` en coupes et en grille, les
+lois de `PYTHON/3_DONNEES/lois_dispersion.yaml` et leur bande autour de chaque table. Si
 `RUN_VALIDATION.sh` est déjà passé, la page reprend aussi ses résultats : les
 verdicts, et pour les tests 01 à 03 le détail par table, marqué ≠ quand la
 table a changé depuis. `--resultats DOSSIER…` relit d'autres sorties,
@@ -170,7 +174,8 @@ python OUTILS/domaines_validite.py     # → SORTIE/DOMAINES/ (cible CMake « do
 ```
 
 Tout vient des déclarations de `VALIDATION/tables_modele.py` (grilles, consignes,
-`fixes`, `vers_entrees`) et des `BORNES` de `ModeleAero`. Chaque table est
+`fixes`, `vers_entrees`) et des domaines de `PYTHON/3_DONNEES/defauts_calcul.yaml`
+(appelés BORNES). Chaque table est
 ramenée aux arguments de AERCAL : directement (`mach` ; `beta` pour DCXB,
 tabulée en |β| et donc couverte de −10° à 10°), via un axe (`alpha_rad` →
 `alpha`, consignes réorientées), par des axes couplés (`alphat`, `phia` →
@@ -197,7 +202,8 @@ de remplissage hachure ce côté « hors condition ».
 racine d'un projet du même genre.
 
 Prérequis : `gfortran`, numpy ≥ 1.26 ; `meson` et `ninja` (`pip install meson
-ninja`) seulement quand f2py passe par meson (Python ≥ 3.12).
+ninja`) seulement quand f2py passe par meson (Python ≥ 3.12). Paquets du dépôt :
+`cfd-validation`, `cfd-dispersion`, `cfd-atm` (surcouche), `cfd-plot` (figures).
 Options pour un module plus rapide (mesurées, et ce qu'elles coûtent) :
 `PYTHON/README.md`, « Options de compilation ». Le détail de l'encapsulation et la marche à suivre pour un autre
 code sont dans `PYTHON/README.md` ; les sources sont expliquées dans
@@ -210,7 +216,7 @@ lit ses tables, interpole, sature et compose les coefficients comme la
 spécification le dit. Ils ne disent pas si ce qu'on a écrit est **la bonne
 physique**. Une fois le modèle vérifié, il reste à le regarder comme un
 aérodynamicien. Ce qui suit est la liste des figures standard, dans l'ordre où
-on les fait d'habitude. Aucune n'est encore scriptée ici.
+on les fait d'habitude. `CARACTERISTIQUE_MODELE/` en trace la plupart.
 
 Conventions, à fixer une fois pour toutes avant de tracer :
 
@@ -225,7 +231,7 @@ Conventions, à fixer une fois pour toutes avant de tracer :
 - **Le calibre** est le diamètre D. Ici `LREF` = 0,2 m est le diamètre.
 
 Les données s'obtiennent avec `ModeleAero.calcul_aero(df)` sur une grille de
-points de vol, comme `PYTHON/exemple_pdv.yaml`. Les figures se tracent avec
+points de vol, comme `PYTHON/2_SURCOUCHE/exemple_pdv.yaml`. Les figures se tracent avec
 cfd-plot : `batch_plot` pour les polaires, `batch_carto` pour les cartes à deux
 paramètres.
 
@@ -285,16 +291,9 @@ stabilité dynamique dit **comment** elle y revient : à quelle fréquence, avec
 quel amortissement, et si le roulis peut entretenir l'oscillation. Pour une
 fusée, elle est aussi importante que la marge statique.
 
-> **Ce modèle ne permet pas encore de l'évaluer.** AERCAL ne reçoit pas les
-> vitesses angulaires (p, q, r) et n'a pas de dérivées d'amortissement. Il
-> faut ajouter au moins :
->
-> - `Cm_q + Cm_α̇`, l'amortissement en tangage (le même en lacet par symétrie) ;
-> - `Cl_p`, l'amortissement en roulis ;
-> - `Cl_δ`, ou le calage des ailerons, si la fusée est mise en roulis.
->
-> Ce sont des tables en Mach (et en α) de plus, avec leurs sondes, que les
-> tests 01 à 03 vérifient comme les autres.
+Les dérivées d'amortissement (Clp, Cmq, Cmα̇, Cnr, Cnβ̇) sont cinq tables en Mach du
+Fortran (`DOC/01_SOURCES.md` § 5), vérifiées par les tests 01 à 03 comme les autres. Il
+manque `Cl_δ`, ou le calage des ailerons, pour une fusée mise en roulis.
 
 Les modes à regarder sont les suivants.
 
@@ -422,7 +421,7 @@ qui décident :
 - la dispersion de `CA(M)`, et donc celle de l'apogée et du point de chute ;
 - l'enveloppe de `Cm_δ(M)` : l'efficacité minimale garantie des gouvernes.
 
-`PYTHON/exemple_dispersion.py` montre comment décorer une polaire par le
+`PYTHON/2_SURCOUCHE/exemple_dispersion.py` montre comment décorer une polaire par le
 faisceau des tirages (`hook_dispersion_tableau`).
 
 ### 8. Comparaisons croisées : la validation proprement dite

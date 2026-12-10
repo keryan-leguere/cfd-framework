@@ -1,4 +1,4 @@
-# Lois de dispersion de MODELE_AERO (FICHIER_LOIS), lues par cfd-dispersion
+# Lois de dispersion de MODELE_AERO (DISPERSIONS), lues par cfd-dispersion
 #
 # Une loi par coefficient dispersé, au format de cfd-dispersion (Biais_*, FE_*), plus
 # les arguments Fortran qui reçoivent ses composantes : arg_biais (null : le code n'a

@@ -44,6 +44,14 @@ respecte-t-il ses symétries ? ::
     res = valider_formules(formules, evaluer=modele.calcul_aero_elementaire,
                            points=pd.DataFrame(tirer_points(bornes, 2000)), symetries=[...])
 
+Sixième contrôle : le **test des dispersions**. Les biais et facteurs d'échelle
+suivent-ils leurs lois, et le code applique-t-il ceux qu'on lui donne ?
+:class:`Dispersions` porte aussi les tirages du modèle, hors de son encapsulation ::
+
+    from cfd_validation import Dispersions, valider_dispersion
+    res = valider_dispersion(Dispersions("lois_dispersion.yaml"), evaluer=modele.calcul_aero_elementaire,
+                             points_de_vol={...})
+
 Hors contrôle, l'**inspection** : une page HTML autonome pour regarder les
 tables déclarées, leurs lois de dispersion et ce que les contrôles en ont dit ::
 
@@ -77,12 +85,17 @@ from cfd_validation.core.tirage import tirer_points
 from cfd_validation.data.formules import ErreurFormule, Formule, Symetrie
 from cfd_validation.engine.formules import BilanControle, ResultatFormules, verifier_formules
 from cfd_validation.formules import valider_formules
+from cfd_validation.data.dispersion import ErreurDispersion
+from cfd_validation.engine.controle_dispersion import ControleDispersion, ResultatDispersion, verifier_dispersion
+from cfd_validation.engine.dispersion import Dispersions
+from cfd_validation.dispersion import valider_dispersion
 from cfd_validation.inspection import ecrire_inspection
 from cfd_validation.data.lois import ErreurLois, LoisDispersion, lire_lois
 from cfd_validation.integration import valider_integration
 from cfd_validation.interpolation_tables import valider_interpolation_tables
 from cfd_validation.lecture_tables import valider_lecture_tables
 from cfd_validation.polaires import tracer_polaires_tables
+from cfd_validation.report.caracterisation import ecrire_caracterisation
 
 __all__ = [
     "__version__",
@@ -91,6 +104,9 @@ __all__ = [
     "BilanControle",
     "BilanInterpolation",
     "BilanTable",
+    "ControleDispersion",
+    "Dispersions",
+    "ErreurDispersion",
     "ErreurFormule",
     "ErreurLois",
     "ErreurLecture",
@@ -99,6 +115,7 @@ __all__ = [
     "ErreurTable",
     "Formule",
     "ResultatBornesTables",
+    "ResultatDispersion",
     "LoisDispersion",
     "ResultatFormules",
     "Polaires",
@@ -111,6 +128,7 @@ __all__ = [
     "Tolerance",
     "comparer",
     "construire_specification",
+    "ecrire_caracterisation",
     "ecrire_inspection",
     "lire_lois",
     "lire_table",
@@ -118,11 +136,13 @@ __all__ = [
     "tirer_points",
     "tracer_polaires_tables",
     "valider_bornes_tables",
+    "valider_dispersion",
     "valider_formules",
     "valider_integration",
     "valider_interpolation_tables",
     "valider_lecture_tables",
     "verifier_bornes",
+    "verifier_dispersion",
     "verifier_formules",
     "verifier_interpolation",
 ]

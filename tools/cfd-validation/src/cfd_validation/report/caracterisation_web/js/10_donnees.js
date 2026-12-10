@@ -1,0 +1,149 @@
+/*
+ * 10_donnees.js — les tables du site, sans DOM : filtrer, grouper, mettre en grille, interpoler, écrire.
+ *
+ * Une source = { conf, col: { mach: [...], alpha: [...], CN: [...] } } : des colonnes de même longueur,
+ * null pour une valeur absente.
+ */
+(function (g) {
+  'use strict';
+  var CFDI = g.CFDI;
+
+  /** Nombre à la française : « 0,348 », « −15 », « 12 500 ». */
+  CFDI.nb = function (v, n) {
+    if (typeof v === 'number' && isFinite(v) && Math.abs(v) >= 1e4 && Math.abs(v) < 1e9) {
+      var r = Number(v.toPrecision(Math.max(n || 4, 4)));
+      return String(Math.round(r)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ').replace('-', '−');
+    }
+    return CFDI.fmt(v, n || 4).replace('.', ',').replace(/-/g, '−');
+  };
+
+  /** Valeurs distinctes et triées d'une colonne, toutes sources confondues. */
+  CFDI.valeurs = function (sources, col) {
+    var vus = {}, v = [];
+    sources.forEach(function (s) {
+      (s.col[col] || []).forEach(function (x) {
+        if (x !== null && x !== undefined && !vus[x]) { vus[x] = 1; v.push(x); }
+      });
+    });
+    return v.sort(function (a, b) { return typeof a === 'number' ? a - b : String(a).localeCompare(String(b)); });
+  };
+
+  function egal(a, b) {
+    return a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)));
+  }
+
+  /** Rangs des lignes de la source où chaque colonne de `conditions` a la valeur demandée. */
+  CFDI.lignes = function (source, conditions) {
+    var cles = Object.keys(conditions || {}), n = source.col[Object.keys(source.col)[0]].length, r = [];
+    for (var i = 0; i < n; i++) {
+      var garde = true;
+      for (var k = 0; k < cles.length && garde; k++) garde = egal(source.col[cles[k]][i], conditions[cles[k]]);
+      if (garde) r.push(i);
+    }
+    return r;
+  };
+
+  /** Une courbe { x, y } de la source, dans l'ordre de la table (une polaire Cz(Cx) n'est pas triée). */
+  CFDI.courbe = function (source, colx, coly, conditions) {
+    var r = CFDI.lignes(source, conditions);
+    return { x: r.map(function (i) { return source.col[colx][i]; }), y: r.map(function (i) { return source.col[coly][i]; }) };
+  };
+
+  /** b − a, aux abscisses de a qui existent dans b : l'écart de deux courbes d'un même plan. */
+  CFDI.ecart = function (a, b) {
+    var par = {};
+    b.x.forEach(function (x, i) { par[x] = b.y[i]; });
+    return { x: a.x, y: a.x.map(function (x, i) {
+      var v = par[x];
+      return CFDI.fini(v) && CFDI.fini(a.y[i]) ? v - a.y[i] : null;
+    }) };
+  };
+
+  /** Interpolation linéaire de y(x) (x croissants ou non) ; null hors de la plage ou sur un trou. */
+  CFDI.lire = function (x, y, v) {
+    for (var i = 0; i + 1 < x.length; i++) {
+      var a = x[i], b = x[i + 1];
+      if (a === null || b === null || (v - a) * (v - b) > 0) continue;
+      if (egal(v, a)) return y[i];
+      if (egal(v, b)) return y[i + 1];
+      if (!CFDI.fini(y[i]) || !CFDI.fini(y[i + 1])) return null;
+      return y[i] + (y[i + 1] - y[i]) * (v - a) / (b - a);
+    }
+    return x.length === 1 && egal(v, x[0]) ? y[0] : null;
+  };
+
+  /** La colonne `col` en grille : { x, y, z: z[j][i], etat: etat[j][i] } ; null où rien n'est calculé. */
+  CFDI.grille = function (source, colx, coly, col, conditions, coletat) {
+    var r = CFDI.lignes(source, conditions), xs = {}, ys = {};
+    r.forEach(function (i) { xs[source.col[colx][i]] = source.col[colx][i]; ys[source.col[coly][i]] = source.col[coly][i]; });
+    function tri(o) { return Object.keys(o).map(function (k) { return o[k]; }).sort(function (a, b) { return a - b; }); }
+    var x = tri(xs), y = tri(ys), ix = {}, iy = {};
+    x.forEach(function (v, i) { ix[v] = i; });
+    y.forEach(function (v, i) { iy[v] = i; });
+    function vide() { return y.map(function () { return x.map(function () { return null; }); }); }
+    var z = vide(), etat = vide();
+    r.forEach(function (i) {
+      var a = ix[source.col[colx][i]], b = iy[source.col[coly][i]], v = source.col[col][i];
+      z[b][a] = v === undefined ? null : v;
+      if (coletat && source.col[coletat]) etat[b][a] = source.col[coletat][i];
+    });
+    return { x: x, y: y, z: z, etat: etat };
+  };
+
+  function maille(g0, v) {
+    if (v < g0[0] - 1e-9 || v > g0[g0.length - 1] + 1e-9) return null;
+    for (var i = 0; i + 2 < g0.length && v > g0[i + 1]; i++) { /* avancer */ }
+    if (g0.length < 2) return { i: 0, t: 0 };
+    return { i: i, t: Math.max(0, Math.min(1, (v - g0[i]) / (g0[i + 1] - g0[i]))) };
+  }
+
+  /** Lecture bilinéaire d'une grille ; un nœud absent de poids non nul rend null (jamais comblé). */
+  CFDI.bilineaire = function (G, x, y) {
+    var a = maille(G.x, x), b = maille(G.y, y);
+    if (!a || !b) return null;
+    var s = 0;
+    var coins = [[0, 0, (1 - a.t) * (1 - b.t)], [1, 0, a.t * (1 - b.t)], [0, 1, (1 - a.t) * b.t], [1, 1, a.t * b.t]];
+    for (var k = 0; k < 4; k++) {
+      if (coins[k][2] < 1e-12) continue;
+      var v = G.z[b.i + coins[k][1]][a.i + coins[k][0]];
+      if (!CFDI.fini(v)) return null;
+      s += coins[k][2] * v;
+    }
+    return s;
+  };
+
+  /** Grille b − a sur les nœuds de a. */
+  CFDI.ecartGrilles = function (a, b) {
+    return { x: a.x, y: a.y, etat: a.etat, z: a.z.map(function (ligne, j) {
+      return ligne.map(function (v, i) {
+        var w = CFDI.bilineaire(b, a.x[i], a.y[j]);
+        return CFDI.fini(v) && CFDI.fini(w) ? w - v : null;
+      });
+    }) };
+  };
+
+  /** [bas, haut, moyenne] à kσ d'un faisceau de courbes de même abscisse : Σ sur les tirages. */
+  CFDI.enveloppe = function (courbes, k) {
+    var x = courbes.length ? courbes[0].x : [], bas = [], haut = [], moy = [];
+    x.forEach(function (_, i) {
+      var v = courbes.map(function (c) { return c.y[i]; }).filter(CFDI.fini), n = v.length;
+      if (!n) { bas.push(null); haut.push(null); moy.push(null); return; }
+      var m = v.reduce(function (s, a) { return s + a; }, 0) / n;
+      var e = n > 1 ? Math.sqrt(v.reduce(function (s, a) { return s + (a - m) * (a - m); }, 0) / (n - 1)) : 0;
+      moy.push(m); bas.push(m - k * e); haut.push(m + k * e);
+    });
+    return { x: x, bas: bas, haut: haut, moyenne: moy };
+  };
+
+  /** Tableau de courbes → texte : une colonne d'abscisse (union), une par courbe. */
+  CFDI.texteCourbes = function (titrex, courbes, sep) {
+    var tous = CFDI.valeurs(courbes.map(function (c) { return { col: { x: c.x } }; }), 'x');
+    var cherche = courbes.map(function (c) { var o = {}; c.x.forEach(function (x, i) { o[x] = c.y[i]; }); return o; });
+    function champ(t) { t = String(t); return t.indexOf(sep) >= 0 || t.indexOf('"') >= 0 ? '"' + t.replace(/"/g, '""') + '"' : t; }
+    var l = [[titrex].concat(courbes.map(function (c) { return c.nom; })).map(champ).join(sep)];
+    tous.forEach(function (x) {
+      l.push([x].concat(cherche.map(function (o) { var v = o[x]; return v === null || v === undefined ? '' : v; })).join(sep));
+    });
+    return l.join('\n') + '\n';
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

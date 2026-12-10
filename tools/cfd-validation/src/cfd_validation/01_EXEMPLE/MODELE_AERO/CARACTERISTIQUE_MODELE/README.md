@@ -20,7 +20,7 @@ Il faut aussi `cfd-plot`. `cfd-trajcast` est facultatif : sans lui, pas de silho
 `VALIDATION/` vérifie le **code** : que le Fortran lit bien ses tables, interpole, sature et
 applique les formules attendues. Ici, on regarde ce que le code **dit de la fusée**. Le
 modèle est appelé **de l'extérieur**, uniquement par la surcouche standard
-`ModeleAero.calcul_aero` (`PYTHON/modele_aero.py`). Le dossier n'importe rien de
+`ModeleAero.calcul_aero` (`PYTHON/2_SURCOUCHE/modele_aero.py`). Le dossier n'importe rien de
 `VALIDATION/`, ne lit aucune sonde et ne passe aucun argument Fortran.
 
 ## Entrées
@@ -34,10 +34,11 @@ modèle est appelé **de l'extérieur**, uniquement par la surcouche standard
 
 Les dispersions passent par `i_disp` et `n_tirage`. En sortie :
 
-- les coefficients ;
+- les coefficients `CA`, `CN`, `CY`, `Cl`, `Cm`, `Cn` (moments statiques), `Cx`, `Cz`, `finesse` ;
 - les efforts au CDG (`fx`…`mz`) ;
 - l'atmosphère standard et la pression dynamique ;
-- l'amortissement ;
+- `Clp`, `Cmq`, `Cmap`, `Cnr`, `Cnbp`, les dérivées d'amortissement (1/rad) ;
+- `Cl_tot`, `Cm_tot`, `Cn_tot`, les moments amortissement compris ;
 - `idomai`, le domaine du point.
 
 `PYTHON/README.md` donne le détail.
@@ -48,20 +49,47 @@ dépendent et va au bout. Les avertissements sont repris dans `SORTIE/RESUME.txt
 
 | Section | Contenu | Sans elle |
 |:--|:--|:--|
-| `configurations` | états de masse : masse, CDG (mm, depuis le culot, vers le nez), Ixx/Iyy/Izz, `ipropu` | pas de stabilité au CDG, d'équilibrage ni de dynamique |
+| `repere` | `nez_modele_mm` : où est le nez dans le repère du modèle aéro | obligatoire dès qu'une configuration est donnée |
+| `configurations` | états de masse : masse, CDG (mm, depuis le nez, FRD : `xg_mm` négatif), Ixx/Iyy/Izz, `ipropu` | pas de stabilité au CDG, d'équilibrage ni de dynamique |
 | `gouvernes` | butées `dm`, `dn`, `dl` (°) | équilibre non borné, nz max limité par le seul domaine |
 | `structure` | `nz_max` admissible (g) | pas d'iso-ligne structurale sur les cartes |
 | `propulsion` | poussée (N), durée (s), Isp (s) | pas d'excès de poussée, de Δv ni de Breguet |
-| `maquette` | CAO STEP/STL lue avec les conventions **cfd-trajcast** (`unite`, `axe_nez`, `axe_haut`, `origine`, `longueur_imposee`) + `x_modele` | figures sans silhouette |
+| `maquette` | CAO STEP/STL lue avec les conventions **cfd-trajcast** (`unite`, `axe_nez`, `axe_haut`, `longueur_imposee`) ; la pointe avant est posée en x = 0 | figures sans silhouette |
 | `etude` | grilles : Mach, Mach des polaires, altitudes, α, β, braquages, tirages | valeurs par défaut |
 
-**Repère** : axes corps, x vers le **nez**, origine au **culot**. La silhouette de la CAO est
-recalée sur ce repère, ce qui place le CDG et le foyer au bon endroit sur le dessin.
+**Repère** de `vehicule.yaml`, des figures et du site : origine au **nez**, axes corps **FRD** — x
+vers l'avant, donc négatif le long du corps, y à droite, z vers le bas. Le modèle aéro a le sien
+(`xg_mm`, `yg_mm`, `zg_mm` de `calcul_aero` : FLU, origine au culot pour celui-ci) ; le passage de
+l'un à l'autre se fait à un seul endroit, `carac/aero.py`, avec la seule donnée `repere.nez_modele_mm`.
+Un `xg_mm` positif serait devant le nez : la configuration est écartée avec un avertissement.
 **Convention de dessin : le nez à gauche**, sur toutes les figures (silhouette, encarts,
 diagramme de stabilité, dont l'axe des positions est donc croissant vers la gauche).
 
 **Vocabulaire** : on parle de braquage *en tangage* (δm) et *en lacet* (δn), pas de
 « profondeur » ni de « direction ».
+
+## Le site : `SORTIE/CARTE_IDENTITE.html`
+
+Pour **analyser** les résultats plutôt que feuilleter des figures : un seul fichier, à ouvrir dans
+un navigateur, sans réseau ni serveur. Il contient les mêmes tables que les figures.
+
+```bash
+python caracteriser.py --site-seul     # le site et RESUME.txt, sans tracer de figure (30 s)
+python caracteriser.py --sans-site     # les figures sans le site
+```
+
+| Page | Ce qu'on y fait |
+|:--|:--|
+| **Vue d'ensemble** | silhouette avec CDG et foyers, avertissements, chiffres clés par section, identité |
+| **Point de vol** | trois curseurs (Mach, altitude, incidence) : tout ce que le modèle dit du point, configuration par configuration, et le foyer et le centre de poussée qui bougent sur la silhouette |
+| **Courbes** | toutes les grandeurs d'une famille côte à côte, puis une en grand : condition au choix ou **superposée**, configurations à cocher, **écart** entre les deux, valeurs au curseur, zoom par glisser, tableau de valeurs à copier ou enregistrer (CSV), figure en SVG |
+| **Cartes** | un panneau par configuration, échelle commune, panneau d'écart, iso-ligne à la valeur voulue ; un clic place les deux **coupes** tracées dessous |
+| **Foyers et CDG**, **pôles** | curseur de Mach sur la silhouette et marges en tableau ; pôles par altitude, amortissement au survol |
+| **Dispersions** | faisceau des tirages et bande à ± 2 écarts-types, en valeur ou en **écart au nominal** |
+
+L'adresse de la page décrit la vue (`#page=famille&f=…&g=CN&par=mach`) : on garde ou on envoie un
+lien avec le fichier. Une nouvelle famille de courbes ajoutée dans `carac/figures.py` apparaît
+d'elle-même sur le site. Contrat de données : `00_DOC/09_SITE_ANALYSE.md` du paquet.
 
 ## Sorties (`SORTIE/`)
 
@@ -72,7 +100,7 @@ Chaque figure est écrite en SVG et en PNG, profil `paper` de **cfd-plot**.
 - Les cartes passent par `batch_carto`.
 - Les planches de synthèse sont dessinées à la main.
 
-On trouve aussi `CARTE_IDENTITE.pdf`, toutes les figures avec un sommaire cliquable, et
+On trouve aussi `CARTE_IDENTITE.html`, le site, `CARTE_IDENTITE.pdf`, toutes les figures avec un sommaire cliquable, et
 `RESUME.txt`, avec les chiffres clés et les avertissements.
 
 | | Section | Figures |
@@ -120,6 +148,7 @@ carac/
   silhouette.py     CAO → silhouette de profil (cfd-trajcast), symboles CDG et foyer
   planches.py       planches dessinées à la main : identité, domaine, diagramme, pôles
   figures.py        l'atelier : une méthode par section
+  site.py           les mêmes tables → le site (silhouette, point de vol, familles)
 ```
 
 Les tests sont dans `tests/test_caracteristique_modele.py` :

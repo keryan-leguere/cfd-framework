@@ -13,7 +13,9 @@ Deux familles :
 from __future__ import annotations
 
 import importlib
+import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -34,7 +36,7 @@ from carac.vehicule import ErreurVehicule, lire_vehicule  # noqa: E402
 
 
 def _modele_construit() -> bool:
-    sys.path.insert(0, str(MODELE_AERO_DIR / "PYTHON"))
+    sys.path.insert(0, str(MODELE_AERO_DIR / "PYTHON" / "2_SURCOUCHE"))
     try:
         importlib.import_module("modele_aero").ModeleAero()
     except Exception:  # module absent, non construit ou illisible : on saute
@@ -93,7 +95,7 @@ def test_foyer_et_marge() -> None:
 
 
 def test_centre_de_poussee_masque_les_petites_incidences() -> None:
-    s = pd.DataFrame({"alpha": [0.0, 0.5, 5.0], "lref": 0.2, "Cm": [0.0, -0.01, -0.1], "CN": [0.0, 0.02, 0.2]})
+    s = pd.DataFrame({"alpha": [0.0, 0.5, 5.0], "elem_lref": 0.2, "Cm": [0.0, -0.01, -0.1], "CN": [0.0, 0.02, 0.2]})
     x = stabilite.centre_de_poussee(s, 1.25)
     assert math.isnan(x.iloc[0]) and math.isnan(x.iloc[1])
     assert x.iloc[2] == pytest.approx(1.25 - 0.1)
@@ -139,7 +141,7 @@ def test_ecritures_a_la_francaise() -> None:
 
 def test_vehicule_incomplet_donne_des_avertissements(tmp_path: Path) -> None:
     f = tmp_path / "v.yaml"
-    f.write_text("nom: essai\nconfigurations:\n  PLEIN: {masse: 60.0, xg_mm: 1250.0}\nbizarre: 1\n",
+    f.write_text("nom: essai\nrepere: {nez_modele_mm: 4900.0}\nconfigurations:\n  PLEIN: {masse: 60.0, xg_mm: -3650.0}\nbizarre: 1\n",
                  encoding="utf-8")
     v = lire_vehicule(f)
     sections = {s for s, _ in v.avertissements}
@@ -156,6 +158,19 @@ def test_vehicule_illisible(tmp_path: Path) -> None:
     f.write_text("- une\n- liste\n", encoding="utf-8")
     with pytest.raises(ErreurVehicule):
         lire_vehicule(f)
+
+
+def test_positions_au_nez_en_frd(tmp_path: Path) -> None:
+    """Origine au nez, x vers l'avant : sans la position du nez on refuse, un CDG devant le nez est écarté."""
+    f = tmp_path / "v.yaml"
+    f.write_text("configurations:\n  PLEIN: {masse: 60.0, xg_mm: -3650.0}\n", encoding="utf-8")
+    with pytest.raises(ErreurVehicule, match="nez_modele_mm"):
+        lire_vehicule(f)
+    f.write_text("repere: {nez_modele_mm: 4900.0}\nconfigurations:\n"
+                 "  PLEIN: {masse: 60.0, xg_mm: -3650.0}\n  FAUX: {masse: 60.0, xg_mm: 1250.0}\n", encoding="utf-8")
+    v = lire_vehicule(f)
+    assert list(v.configurations) == ["PLEIN"] and v.configurations["PLEIN"].xg == pytest.approx(-3.65)
+    assert any(s == "configurations.FAUX" for s, _ in v.avertissements)
 
 
 # -- de bout en bout ---------------------------------------------------------------------
@@ -179,7 +194,7 @@ def test_script_rapide_vehicule_livre(tmp_path: Path) -> None:
 @avec_modele
 def test_script_va_au_bout_sans_donnees_hors_aero(tmp_path: Path) -> None:
     f = tmp_path / "v.yaml"
-    f.write_text("nom: essai\nconfigurations:\n  PLEIN: {masse: 62.0, xg_mm: 1250.0, ipropu: 1}\n",
+    f.write_text("nom: essai\nrepere: {nez_modele_mm: 4900.0}\nconfigurations:\n  PLEIN: {masse: 62.0, xg_mm: -3650.0, ipropu: 1}\n",
                  encoding="utf-8")
     sortie = tmp_path / "SORTIE"
     code = _main()(["--rapide", "--vehicule", str(f), "--sections", "D", "G", "H", "--sortie", str(sortie),
@@ -196,11 +211,54 @@ def test_marge_du_modele_coherente_avec_le_foyer() -> None:
     from carac.aero import Aero, charger_modele
 
     v = lire_vehicule(DOSSIER / "vehicule.yaml")
-    aero = Aero(charger_modele())
+    aero = Aero(charger_modele(), v.nez_modele_mm)
     for c in v.configurations.values():
         d = stabilite.foyers(stabilite.derivees(aero, aero.config(c), np.array([0.5, 1.1, 1.8])), c.xg)
         assert np.allclose((c.xg - d["x_foyer"]) / aero.l_ref, d["marge"])
         assert (d["marge"] > 0.0).all()  # la fusée livrée est statiquement stable
+
+
+@avec_modele
+def test_cdg_converti_du_nez_vers_le_repere_du_modele() -> None:
+    """Le point de référence des tables (1 200 mm depuis la base, nez à 4 900) est à −3,700 m du nez ; y et z changent de signe."""
+    from carac.aero import Aero, charger_modele
+
+    v = lire_vehicule(DOSSIER / "vehicule.yaml")
+    aero = Aero(charger_modele(), v.nez_modele_mm)
+    assert aero.x_ref == pytest.approx(-3.7)
+    assert aero.config(v.configurations["PLEIN"])["xg_mm"] == pytest.approx(1250.0)
+
+
+@avec_modele
+def test_amortissement_lu_egal_a_la_pente_des_totaux() -> None:
+    """Cmq, Clp, Cnr en sortie du modèle = la dérivée des coefficients totaux par la vitesse réduite."""
+    from carac.aero import Aero, charger_modele
+
+    v = lire_vehicule(DOSSIER / "vehicule.yaml")
+    aero = Aero(charger_modele(), v.nez_modele_mm)
+    point = {**aero.neutre(), **aero.config(v.configurations["PLEIN"]), "mach": 0.8, "alpha": 3.0, "altitude": 0.0}
+    nul = aero.modele.calcul_aero(pd.DataFrame([point])).iloc[0]
+    for vitesse, total, derivee in (("p", "Cl", "Clp"), ("q", "Cm", "Cmq"), ("r", "Cn", "Cnr")):
+        d = aero.modele.calcul_aero(pd.DataFrame([{**point, vitesse: 10.0}])).iloc[0]
+        reduite = math.radians(10.0) * aero.l_ref / (2.0 * d["vitesse"])
+        assert (d[f"{total}_tot"] - nul[f"{total}_tot"]) / reduite == pytest.approx(d[derivee], rel=1e-9)
+
+
+@avec_modele
+def test_site_ecrit_et_explore_les_memes_tables(tmp_path: Path) -> None:
+    code = _main()(["--rapide", "--site-seul", "--sortie", str(tmp_path), "--jobs", "1", "--sans-cao"])
+    assert code == 0
+    assert {p.name for p in tmp_path.iterdir()} == {"CARTE_IDENTITE.html", "RESUME.txt"}  # ni figure ni dossier vide
+    page = (tmp_path / "CARTE_IDENTITE.html").read_text(encoding="utf-8")
+    d = json.loads(re.search(r'id="donnees">(.*?)</script>', page, re.S).group(1))  # type: ignore[union-attr]
+    genres = {f["id"]: f["genre"] for f in d["familles"]}
+    assert genres["B_POLAIRES/01_INCIDENCE"] == "courbes" and genres["F_MANOEUVRABILITE/01_CARTES_NZ_MAX"] == "carte"
+    assert genres["G_DYNAMIQUE/03_POLES"] == "poles" and genres["D_STABILITE/04_DIAGRAMME"] == "diagramme"
+    assert all(g["col"] in s["col"] for f in d["familles"] for s in f["sources"] for g in f["grandeurs"])
+    assert {f["section"] for f in d["familles"]} <= {s["cle"] for s in d["sections"]}
+    tables = {t["nom"]: t for t in d["point"]["tables"]}
+    for q in d["point"]["grandeurs"]:
+        assert any(q["col"] in s["col"] for s in tables[q["table"]]["sources"]), q["nom"]
 
 
 def test_nombre_signe_moins_typographique() -> None:

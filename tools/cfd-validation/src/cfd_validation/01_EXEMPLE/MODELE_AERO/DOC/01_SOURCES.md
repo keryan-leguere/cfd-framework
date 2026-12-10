@@ -8,7 +8,7 @@ valeurs n'ont aucune prétention physique au-delà des signes et des symétries.
 ## 1. Ce que fait le modèle
 
 À partir d'un point de vol, il rend les six coefficients aérodynamiques au
-centre de gravité.
+centre de gravité, les efforts qui en découlent et le domaine de vol du point.
 
 Les constantes du calcul sont données une fois, à l'initialisation :
 
@@ -16,6 +16,7 @@ Les constantes du calcul sont données une fois, à l'initialisation :
 |----------------------|-------------------------------------------------|-------|
 | `XREF, YREF, ZREF`   | point de référence des moments des tables, FRD  | m     |
 | `LREF`               | longueur de référence des moments               | m     |
+| `SREF`               | surface de référence des efforts                | m²    |
 
 | Entrée de `AERCFG`   | Sens                                            | Unité |
 |----------------------|-------------------------------------------------|-------|
@@ -41,15 +42,23 @@ Aucune de ces phases n'a de code de retour. Puis, à chaque point :
 | `XG, YG, ZG` | centre de gravité, axes corps FRD        | m     |
 | `IPROPU`     | propulsion : 0 éteinte, 1 allumée        | –     |
 | `DM, DN`     | braquages des gouvernes, tangage et lacet | deg   |
+| `P, Q, R`    | vitesses de roulis, tangage, lacet, axes corps FRD | deg/s |
+| `ALPHAP, BETAP` | dérivées de l'incidence et du dérapage | deg/s |
+| `VIT`        | vitesse par rapport à l'air              | m/s   |
+| `PDYN`       | pression dynamique                       | Pa    |
 
 | Sortie de `AERCAL` | Sens                                              |
 |--------------------|---------------------------------------------------|
 | `CX`               | force axiale (négative : traînée)                 |
 | `CY`               | force latérale                                    |
 | `CZ`               | force normale (négative : portance vers le haut)  |
-| `CL`               | moment de roulis au CDG                           |
-| `CM`               | moment de tangage au CDG                          |
-| `CN`               | moment de lacet au CDG                            |
+| `CL`               | moment de roulis au CDG, **statique**             |
+| `CM`               | moment de tangage au CDG, **statique**            |
+| `CN`               | moment de lacet au CDG, **statique**              |
+| `CLP`, `CMQ`, `CMAP`, `CNR`, `CNBP` | dérivées d'amortissement (1/rad), § 5   |
+| `FX, FY, FZ`       | forces, axes corps FRD (N)                        |
+| `MX, MY, MZ`       | moments au CDG, **amortissement compris** (N·m)   |
+| `IDOMAI`           | domaine de vol (§ 5)                              |
 | `IERR`             | code de retour (§ 6)                              |
 
 Toutes les sorties sont **scalaires** : chacune devient une colonne nommée
@@ -67,7 +76,7 @@ SOURCES/
 ├── aero_probe.inc   COMMON /PROBE/ et /PRBDSP/ : les sondes VALID_TAB_* et VALID_DSP_*
 ├── aero_tables.f    BLOCK DATA AERTBD : toutes les valeurs, en dur (généré)
 ├── aero_interp.f    CHERCH, INTE1D, INTE2D, INTETX : recherche de maille, interpolation
-└── aero_modele.f    SUBROUTINE AERO, ENTRY AERINI, AERCFG, AERDSP, AERCAL ; fonctions CROISS, CROISL
+└── aero_modele.f    SUBROUTINE AERO, ENTRY AERINI, AERCFG, AERDSP, AERCAL ; fonctions CROISS, CROISL, IDOMF
 ```
 
 Graphe d'appel :
@@ -78,7 +87,9 @@ AERCFG                                  (biais sur CX, gardé en SAVE)
 AERDSP                                  (biais et facteurs des dispersions, gardés en SAVE)
 AERCAL ──► INTE2D ──► CHERCH            (6 coefficients, 2 tables chacun en x/y)
        ├─► INTE1D ──► CHERCH            (propulsion, si IPROPU = 1)
-       └─► INTETX ──► CHERCH ×5         (gouvernes, 5D au format N/TX/T, en angles polaires)
+       ├─► INTETX ──► CHERCH ×5         (gouvernes, 5D au format N/TX/T, en angles polaires)
+       ├─► INTE1D ──► CHERCH            (5 dérivées d'amortissement)
+       └─► IDOMF                        (domaine de vol, si IERR = 0)
               tables lues dans COMMON /AERTAB/ et /AERTB5/, remplies par BLOCK DATA AERTBD
               chaque valeur lue recopiée dans COMMON /PROBE/ (VALID_TAB_<TABLE>),
               puis dispersée et recopiée dans COMMON /PRBDSP/ (VALID_DSP_<TABLE>)
@@ -91,12 +102,14 @@ l'incluent tous deux, si bien que le `COMMON` ne peut pas diverger d'une unité
 ## 3. Quatre phases, un seul sous-programme
 
 ```fortran
-      CALL AERINI(XREF, YREF, ZREF, LREF)                  ! une fois
+      CALL AERINI(XREF, YREF, ZREF, LREF, SREF)            ! une fois
       CALL AERCFG(BIAICX)                                  ! une fois (facultatif)
       CALL AERDSP(BCX, FCX, FCY, BCZ, FCZ, FCL,            ! par tirage (facultatif)
      &            BCM, FCM, BCN, FCN, FDCXP, FDCMG)
       CALL AERCAL(MACH, ALPHA, BETA, XG, YG, ZG, IPROPU, DM, DN,   ! à chaque point
-     &            CX, CY, CZ, CL, CM, CN, IERR)
+     &            P, Q, R, ALPHAP, BETAP, VIT, PDYN,
+     &            CX, CY, CZ, CL, CM, CN, CLP, CMQ, CMAP, CNR, CNBP,
+     &            FX, FY, FZ, MX, MY, MZ, IDOMAI, IERR)
 ```
 
 `AERINI`, `AERCFG`, `AERDSP` et `AERCAL` sont quatre `ENTRY` de `SUBROUTINE AERO`. Ils partagent les
@@ -104,12 +117,12 @@ variables locales de `AERO`, et ce qui est en `SAVE` survit d'un appel à
 l'autre : c'est ce qui lie les phases.
 
 - **Initialisation (`AERINI`)** : reçoit les constantes du calcul (point de
-  référence des moments, `LREF`), vérifie que les quatre grilles sont
-  strictement croissantes (`CROISS`) et que `LREF > 0`, garde les constantes en
-  `SAVE` (`SXREF`, `SYREF`, `SZREF`, `ULREF = 1/LREF`), puis lève le drapeau
+  référence des moments, `LREF`, `SREF`), vérifie que les grilles sont
+  strictement croissantes (`CROISS`) et que `LREF` et `SREF` sont positives, garde les constantes en
+  `SAVE` (`SXREF`, `SYREF`, `SZREF`, `SLREF`, `SSREF`, `ULREF = 1/LREF`), puis lève le drapeau
   `INIT`. Un second appel remplace les constantes : c'est ce qui permet de les
   changer sans toucher aux sources ni recompiler. **Pas de code de retour** :
-  une grille non croissante ou `LREF ≤ 0` laisse `INIT` faux, et c'est
+  une grille non croissante, `LREF ≤ 0` ou `SREF ≤ 0` laisse `INIT` faux, et c'est
   `AERCAL` qui le dit (`IERR = 1`).
 - **Configuration (`AERCFG`)** : garde le biais sur `CX` en `SAVE` (`SBIACX`,
   0 par `DATA` tant qu'elle n'est pas appelée). Indépendante de `AERINI` :
@@ -119,7 +132,8 @@ l'autre : c'est ce qui lie les phases.
   neutre (B = 0, F = 1) : tant qu'elle n'est pas appelée, rien n'est dispersé.
   Indépendante des deux autres phases. Pas de code de retour.
 - **Calcul (`AERCAL`)** : refuse de calculer si `INIT` est faux (`IERR = 1`),
-  ou si `IPROPU` n'est ni 0 ni 1 (`IERR = 3`) — les six sorties valent alors 0.
+  si `IPROPU` n'est ni 0 ni 1 (`IERR = 3`) ou si `VIT ≤ 0` (`IERR = 4`) — toutes les
+  sorties valent alors 0.
   Sinon, dans l'ordre :
   1. interpolation des six coefficients au point de référence, chacun
      dispersé juste après sa sonde : `c' = B + F · c` ;
@@ -128,7 +142,9 @@ l'autre : c'est ce qui lie les phases.
      aucune lecture de table) ;
   4. angles polaires (alphaT, phiA) depuis (α, β), lecture de la table des
      gouvernes et ajout de son incrément (dispersé : `F · ΔCm`) à `CM` ;
-  5. transport des moments au CDG (§ 5).
+  5. transport des moments au CDG (§ 5) : `CL`, `CM`, `CN` sont alors définitifs ;
+  6. lecture des dérivées d'amortissement et efforts dimensionnels (§ 5) ;
+  7. code de retour et domaine de vol (§ 5).
 
   Chaque valeur lue dans une table est recopiée dans sa sonde (§ 8) **avant**
   les étapes qui la transforment.
@@ -148,8 +164,8 @@ restent à zéro, sans erreur ni avertissement.
 Les tables 2D sont **carrées**, 7 × 7, coefficients au point de référence des
 moments ; la 5D des gouvernes ne l'est pas, exprès (§4.5).
 Les tables livrées ont été établies en `(1,2 ; 0 ; 0) m` avec `LREF = 0,2 m` :
-ce sont les valeurs par défaut de `ModeleAero` côté Python, pas des
-constantes du Fortran.
+ce sont les valeurs de `PYTHON/3_DONNEES/defauts_init.yaml`, pas des constantes
+du Fortran.
 
 | Table | Dépend de      | Grille 2           |
 |-------|----------------|--------------------|
@@ -163,6 +179,7 @@ constantes du Fortran.
 | `TDCMG` | Mach, alphaT, phiA, DM, DN | 5D, 6 × 5 × 5 × 7 × 5, format N/TX/T (§4.5) |
 | `TDCZR` | Mach, α **en radians** | `TALFR` (§4.4) |
 | `TDCXB` | Mach, **\|β\|** | `TABETA` (§4.4) ; lue seulement pour Mach > 0,8 (§4.6) |
+| `TCLP`, `TCMQ`, `TCMAP`, `TCNR`, `TCNBP` | Mach seul | `TMACHA` : dérivées d'amortissement, par radian (§5) |
 
 | Grille   | Valeurs                                       |
 |----------|-----------------------------------------------|
@@ -172,6 +189,7 @@ constantes du Fortran.
 | `TMACHP` | 0,4 0,6 0,8 1,0 1,2 1,5 1,8                   |
 | `TALFR`  | −0,35 −0,17 −0,09 0 0,09 0,17 0,35 (**rad**)  |
 | `TABETA` | 0 1 2 4 6 8 10 (deg), valeur absolue de β     |
+| `TMACHA` | 0,3 0,8 1,0 1,2 2,0 |
 
 La grille propulsive est **plus étroite** que la grille aéro, exprès : entre
 Mach 0,3 et 0,4, le point est dans les tables aéro mais hors de la table
@@ -392,7 +410,7 @@ calculée sur un nœud et la table (lisible depuis Python : `aerolib.aertab.tcx`
 | alphaT (gouvernes)          | extrapolation au-delà de 20° ; jamais sous 0 (acos) |
 | phiA (gouvernes)            | saturation, jamais atteinte (atan2 ∈ [−180, 180]) |
 | DM, DN (gouvernes)          | saturation                                       |
-| Mach de la propulsion       | saturation                                       |
+| Mach de la propulsion et de l'amortissement | saturation                       |
 
 Dans les deux cas `IERR = 2` : les coefficients sont calculés, c'est à
 l'appelant de décider s'il les garde. Ces consignes sont celles que vérifie le
@@ -413,14 +431,48 @@ Les forces ne dépendent pas du CDG. L'incrément propulsif et le biais sont ajo
 **avant** le transport : il entre dans `Cm` et `Cn` dès que `ZG` ou `YG` ne
 sont pas nuls.
 
+**Amortissement.** Cinq dérivées tabulées en Mach, appliquées aux vitesses angulaires
+réduites `x* = x · LREF / (2 VIT)`, `x` en rad/s :
+
+```
+ΔCl = Clp·p*        ΔCm = Cmq·q* + Cmα̇·α̇*        ΔCn = Cnr·r* + Cnβ̇·β̇*
+```
+
+Les cinq dérivées sortent telles que lues (`CLP` … `CNBP`). Les incréments ΔCl, ΔCm, ΔCn
+n'entrent **pas** dans `CL`, `CM`, `CN`, qui restent statiques, seulement dans les moments
+dimensionnels.
+
+**Efforts** au CDG, axes corps FRD :
+
+```
+(FX, FY, FZ) = PDYN · SREF · (CX, CY, CZ)
+MX = PDYN · SREF · LREF · (CL + ΔCl)        de même MY avec ΔCm, MZ avec ΔCn
+```
+
+`VIT` et `PDYN` sont des entrées : le Fortran n'a pas d'atmosphère. Sur un vol réel, elles
+viennent de l'altitude et du Mach (cfd-atm, dans la surcouche Python).
+
+**Domaine de vol** (`IDOMF`) :
+
+| `IDOMAI` | Domaine      | Condition            |
+|----------|--------------|----------------------|
+| 0        | hors domaine | hors des bornes ci-dessous, ou `IERR ≠ 0` |
+| 1        | subsonique   | Mach < 0,8           |
+| 2        | transsonique | 0,8 ≤ Mach < 1,2     |
+| 3        | supersonique | 1,2 ≤ Mach           |
+
+Bornes, comprises : Mach [0,3 ; 2], α ±20°, β ±10°, `XG` [1 ; 1,4] m, `YG` et `ZG`
+±0,05 m, `DM` et `DN` ±20°, `P`, `Q`, `R` ±360 °/s, `ALPHAP` et `BETAP` ±180 °/s.
+
 ## 6. Codes de retour
 
 | `IERR` | Phase    | Sens                                      | Sorties       |
 |--------|----------|-------------------------------------------|---------------|
 | 0      | `AERCAL` | nominal                                   | calculés      |
-| 1      | `AERCAL` | non initialisé : `AERINI` pas appelée, ou refusée (grille non strictement croissante, `LREF ≤ 0`) | 0 |
+| 1      | `AERCAL` | non initialisé : `AERINI` pas appelée, ou refusée (grille non strictement croissante, `LREF ≤ 0`, `SREF ≤ 0`) | 0 |
 | 2      | `AERCAL` | point hors d'une table : saturé ou extrapolé selon l'axe | calculés |
 | 3      | `AERCAL` | `IPROPU` ni 0 ni 1                        | 0             |
+| 4      | `AERCAL` | `VIT ≤ 0` : vitesses réduites impossibles | 0             |
 
 ## 7. Directives f2py
 
@@ -428,8 +480,8 @@ Après chaque `ENTRY`, une ou deux lignes disent à f2py quels arguments sont
 des entrées et lesquels des sorties ; les phases d'init n'ont que des entrées :
 
 ```fortran
-      ENTRY AERINI(XREF, YREF, ZREF, LREF)
-Cf2py intent(in) XREF, YREF, ZREF, LREF
+      ENTRY AERINI(XREF, YREF, ZREF, LREF, SREF)
+Cf2py intent(in) XREF, YREF, ZREF, LREF, SREF
       ...
       ENTRY AERCFG(BIAICX)
 Cf2py intent(in) BIAICX
@@ -437,8 +489,8 @@ Cf2py intent(in) BIAICX
 
 Elles commencent par `C` : pour un compilateur Fortran ce sont des
 commentaires, le code reste compilable tel quel. f2py en tire une fonction
-Python par point d'entrée, `aerini(xref, yref, zref, lref)`, `aercfg(biaicx)` et
-`aerdsp(bcx, fcx, …, fdcmg)`, `cx, cy, cz, cl, cm, cn, ierr = aercal(mach, …, dm, dn)`,
+Python par point d'entrée, `aerini(xref, yref, zref, lref, sref)`, `aercfg(biaicx)` et
+`aerdsp(bcx, fcx, …, fdcmg)`, `cx, …, idomai, ierr = aercal(mach, …, pdyn)`,
 et expose chaque `COMMON` comme un attribut : `aerolib.aertab`, `aerolib.aertb5`,
 `aerolib.probe`, `aerolib.prbdsp`. La suite est dans
 `PYTHON/README.md`.
@@ -452,7 +504,8 @@ des noms qui ne diffèrent pas que par la casse (f2py met tout en minuscules).
 `aero_probe.inc` déclare un `COMMON /PROBE/` avec une variable par table :
 `VALID_TAB_CX`, `VALID_TAB_CZ`, `VALID_TAB_CM`, `VALID_TAB_CY`, `VALID_TAB_CL`,
 `VALID_TAB_CN`, `VALID_TAB_DCXP`, `VALID_TAB_DCMG`, `VALID_TAB_DCZR`,
-`VALID_TAB_DCXB`. `AERCAL` y recopie la
+`VALID_TAB_DCXB`, puis `VALID_TAB_CLP`, `VALID_TAB_CMQ`, `VALID_TAB_CMAP`,
+`VALID_TAB_CNR`, `VALID_TAB_CNBP` pour l'amortissement. `AERCAL` y recopie la
 valeur interpolée **juste après** chaque lecture de table, avant que le code ne
 la transforme. Celles de `TDCZR` et `TDCXB` valent l'incrément lu, avant qu'il
 s'ajoute à CZ et à CX :
@@ -469,13 +522,13 @@ valoir la table. La sortie `CX`, elle, reçoit ensuite l'incrément propulsif,
 et `CM` les gouvernes et le report des moments.
 
 Une sonde n'est écrite que si sa table est lue : `VALID_TAB_DCXP` seulement
-quand `IPROPU = 1`, et aucune quand `AERCAL` sort en erreur (`IERR` 1 ou 3).
+quand `IPROPU = 1`, et aucune quand `AERCAL` sort en erreur (`IERR` 1, 3 ou 4).
 Le Fortran ne la remet pas à zéro ; c'est l'appelant qui le fait avant chaque
 appel (`ModeleF2py` la met à NaN), pour qu'une sonde non atteinte ne garde
 pas la valeur de l'appel précédent.
 
 **Sondes de dispersion.** `COMMON /PRBDSP/` encadre la dispersion de chacune
-des huit valeurs dispersées (pas `DCZR` ni `DCXB`, qui ne le sont pas) :
+des huit valeurs dispersées (`DCZR`, `DCXB` et les dérivées d'amortissement ne le sont pas) :
 `VALID_DSP_<TABLE>_NOM`, la valeur **nominale** juste avant, puis
 `VALID_DSP_<TABLE> = B + F · nominale`, la valeur **dispersée** :
 
@@ -493,5 +546,5 @@ avant** la dispersion, et c'est elle que prend le test 05
 (`VALIDATION/05_DISPERSION/`). À chaque appel, `VALID_DSP` doit valoir
 `B + F · VALID_DSP_NOM` au bit près, et les (B, F) qu'on en identifie doivent
 suivre les lois tirées. Le test 04 reconstruit les coefficients à partir des
-`VALID_DSP_*`. Les noms se règlent dans `ModeleAero` (`SONDE_NOMINALE =
-"valid_dsp_{c}_nom"`, `SONDE_DISPERSEE = "valid_dsp_{c}"`).
+`VALID_DSP_*`. D'autres noms se déclarent dans `ModeleAeroElementaire` :
+`Dispersions(fichier, sonde_nominale="valid_dsp_{c}_nom", sonde_dispersee="valid_dsp_{c}")`.

@@ -16,7 +16,7 @@ from cfd_validation import ecrire_inspection
 ecrire_inspection(
     declarer_tables(modele),                    # les TableReference des tests de table
     "SORTIE/INSPECTION/inspection.html",
-    lois="PYTHON/lois_dispersion.yaml",         # facultatif
+    lois="PYTHON/3_DONNEES/lois_dispersion.yaml",  # facultatif
     libelles=LIBELLES,                          # facultatif, mathtext accepté
     verifications=[                             # facultatif : dossiers de sortie de contrôles
         "VALIDATION/01_LECTURE_TABLES/SORTIE/RUN_VALIDATION",
@@ -168,7 +168,7 @@ de saisie : `3.478` pour `0.3478`, un signe perdu.
   petit des scores des axes où le nœud est intérieur. Le seuil par défaut est
   10 (`seuil_singularites=`).
 
-Mesures sur les dix tables de MODELE_AERO, avec un nœud fauté tiré au hasard :
+Mesures sur les dix tables aérodynamiques de MODELE_AERO (hors amortissement), avec un nœud fauté tiré au hasard :
 
 | | |
 |---|---|
@@ -232,4 +232,4 @@ d'entrer dans le DOM. Ce que vérifient les tests :
   (formatage, indices Fortran, interpolation et consignes, graduations, bande,
   SVG sans NaN et texte échappé).
 - `tests/test_modele_aero.py::test_inspection_du_modele` : le script sur le
-  Fortran compilé (dix tables, 5 250 nœuds de DCMG, huit lois rattachées).
+  Fortran compilé (quinze tables, 5 250 nœuds de DCMG, huit lois rattachées).

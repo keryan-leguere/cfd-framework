@@ -9,9 +9,9 @@ axes sur tous leurs nœuds. L'attendu est calculé sur la table, selon la
 consigne déclarée.
 
 ```bash
-python 02_bornes_tables.py                  # 10 tables, 39 faces testées, 6 619 appels
+python 02_bornes_tables.py                  # 15 tables, 49 faces testées, 6 629 appels
 python 02_bornes_tables.py --ecart 0.25     # à 25 % de l'étendue
-python 02_bornes_tables.py --combinaisons   # + chaque point rejoué pour ModeleAero.COMBINAISONS
+python 02_bornes_tables.py --combinaisons   # + chaque point rejoué pour les combinaisons déclarées
 ```
 
 ## Les consignes

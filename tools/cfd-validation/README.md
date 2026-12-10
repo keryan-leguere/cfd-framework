@@ -13,12 +13,15 @@ environnements, donne-t-il les mêmes sorties ?
 ```bash
 cd tools/cfd-validation
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ../cfd-plot          # figures (paquet frère, pas sur PyPI)
+pip install -e ../cfd-plot          # figures (paquets frères, pas sur PyPI)
+pip install -e ../cfd-dispersion    # tirages et test des dispersions
+pip install -e ../cfd-atm           # atmosphère de la surcouche de MODELE_AERO
 pip install -e ".[dev]"
 pytest
 ```
 
-Sans `cfd-plot`, tout fonctionne sauf les figures (un avertissement le dit).
+Sans `cfd-plot`, tout fonctionne sauf les figures (un avertissement le dit) ; sans
+`cfd-dispersion`, tout sauf les tirages ; `cfd-atm` ne sert qu'à l'exemple.
 Python ≥ 3.9 ; numpy, pandas, rich, pyyaml. La compatibilité 3.9 est vérifiée en
 exécutant la suite sous un interpréteur 3.9, avec les versions courantes et avec les
 planchers déclarés (numpy 1.26, pandas 1.5, rich 13.0) ; mypy ne sait plus cibler 3.9,
@@ -154,7 +157,26 @@ res = valider_formules(
 
 Exemple complet sur un code Fortran encapsulé par f2py :
 `src/cfd_validation/01_EXEMPLE/MODELE_AERO/` (`VALIDATION/01_LECTURE_TABLES/`, `02_BORNES_TABLES/`,
-`03_INTERPOLATION_TABLES/`, `04_FORMULES/`, `06_INTEGRATION/`, tous les tests par `bash VALIDATION/RUN_VALIDATION.sh`).
+`03_INTERPOLATION_TABLES/`, `04_FORMULES/`, `05_DISPERSION/`, `06_INTEGRATION/`, tous les tests par `bash VALIDATION/RUN_VALIDATION.sh`).
+
+## Dispersions : les tirages d'un modèle, et leur test
+
+Un code dispersé reçoit des biais et des facteurs d'échelle déjà tirés. Tout ce
+qui les concerne est dans le paquet : `Dispersions` lit le fichier des lois, pose
+le tirage neutre, croise les points avec un lot de tirages ; l'encapsulation du
+code n'en garde qu'une ligne. `valider_dispersion` vérifie ensuite les lois
+tirées, les lois que le code applique vraiment et sa réponse à chaque tirage
+(six contrôles, C1 à C6). Les tirages sont faits par `cfd-dispersion`.
+
+```python
+from cfd_validation import Dispersions, valider_dispersion
+
+dispersions = Dispersions("lois_dispersion.yaml")       # None : modèle sans dispersion
+plan = dispersions.croiser(df, 300, graine=1)           # chaque ligne × 300 tirages, colonne « tirage »
+
+res = valider_dispersion(dispersions, evaluer=modele.calcul_aero_elementaire,
+                         points_de_vol={"P1": {...}, "P2": {...}}, sortie="DISPERSION")
+```
 
 ## Inspection du modèle (page HTML)
 
@@ -191,10 +213,15 @@ Sur l'exemple : `python OUTILS/inspecter_modele.py` (cible CMake `inspection`).
   oracle, comportement observé, polaires (`batch_plot`, superposition), pièces ;
 - `00_DOC/06_FORMULES.md` : formules et symétries, points, oracle, tolérances,
   attribution, pièces, figures ;
+- `00_DOC/09_SITE_ANALYSE.md` : le site d'analyse des résultats d'un modèle
+  (`ecrire_caracterisation`), utilisé par `CARACTERISTIQUE_MODELE/` ;
 - `00_DOC/07_INSPECTION.md` : la page d'inspection — ce qu'elle montre, ce qui
   est calculé où, les nœuds à regarder (mesures), la relecture des contrôles ;
+- `00_DOC/08_DISPERSIONS.md` : le fichier des lois, les tirages, les sondes, les six
+  contrôles et ce que chaque faute fait tomber, les polaires dispersées ;
 - `src/cfd_validation/01_EXEMPLE/MODELE_AERO/` : un code Fortran 77 encapsulé par f2py et sa
-  validation — l'exemple recopié par `cfd-validation exemple` ;
+  validation — l'exemple recopié par `cfd-validation exemple`, avec sa carte A3 à imprimer
+  (`DOC/CARTE_MENTALE_A3.pdf`) ;
 - `tests/EXEMPLE_INTEGRATION/` : le test d'intégration sur tables factices (`bash RUN_EXEMPLE.sh`),
   qui sert aussi de jeu de test (non livré par `cfd-validation exemple`).
 
@@ -208,6 +235,7 @@ data/    →                        core       spécification, lecture des fichi
 core/    →  NumPy seulement                  tolérance, écarts/ULP, attribution
 integration.py                               la façade : calcul → rendu → pièces
 inspection.py                                la façade de la page d'inspection (report/inspection_web/)
+report/caracterisation.py                    le site d'analyse des résultats (report/caracterisation_web/)
 ```
 
 La règle est vérifiée sur les imports par `tests/test_architecture.py`.

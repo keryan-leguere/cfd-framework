@@ -9,9 +9,10 @@ calcul) ?
 ├── 06_integration.py       le test
 ├── generer_reference.py    fabrique REFERENCE/ pour l'exemple (démonstration seulement)
 └── REFERENCE/              les CSV de l'autre environnement, un par campagne
-    ├── campagne_A_incidence.csv    459 lignes, en-têtes « Alpha (deg) »
-    ├── campagne_B_propulsion.csv   152 lignes, en-têtes « ALPHA [deg] », PROPULSION ON/OFF
-    └── campagne_C_gouvernes.csv    405 lignes, idem
+    ├── campagne_A_incidence.csv        459 lignes, en-têtes « Alpha (deg) »
+    ├── campagne_B_propulsion.csv       152 lignes, en-têtes « ALPHA [deg] », PROPULSION ON/OFF
+    ├── campagne_C_gouvernes.csv        405 lignes, idem
+    └── campagne_D_amortissement.csv    192 lignes, vitesses angulaires non nulles
 ```
 
 ```bash
@@ -25,10 +26,10 @@ python 06_integration.py --reference /ailleurs/CSV
 1. **Colonnes** — aucune n'est écrite dans le script : `colonnes_modele`
    les lit dans le module f2py, ce sont celles de `calcul_aero_elementaire`.
    Entrées : les arguments des phases d'init (`xref`, `yref`, `zref`, `lref`,
-   `biaicx`) puis ceux de AERCAL ; sorties : celles de AERCAL (`cx` … `cn`,
-   `ierr`), sans les sondes. Les arguments d'init sont **impératifs** : une
+   `sref`, `biaicx`, biais et facteurs) puis ceux de AERCAL ; sorties : celles de AERCAL (`cx` … `cn`, `clp` … `cnbp`,
+   `fx` … `mz`, `idomai`, `ierr`), sans les sondes. Les arguments d'init sont **impératifs** : une
    référence dit à quel point d'init elle a été obtenue, le test ne lui prête
-   jamais un `DEFAUTS` de la classe.
+   jamais une valeur de `defauts_init.yaml`.
 2. **Lecture** — `lire_reference(REFERENCE, entrees, sorties)` : tous les CSV
    du dossier, relus au bit près (`cfd_validation.lire_table`), chacun passé
    au helper de renommage, puis mis bout à bout. Un fichier auquel il manque
@@ -42,11 +43,12 @@ python 06_integration.py --reference /ailleurs/CSV
    propulsion `ON`/`OFF` devient 1/0. Une colonne sans équivalent dans le
    modèle est refusée : on complète `ALIAS`, on ne l'ignore pas en silence.
 4. **Rejeu** — les entrées de la référence passent dans
-   `ModeleAero.calcul_aero_elementaire`, le code d'ici.
+   `ModeleAeroElementaire.calcul_aero_elementaire`, le code d'ici.
 5. **Comparaison** — `valider_integration` : lignes appariées sur leurs
    entrées, `campagne` comprise (un échec se rattache donc aussi à son fichier) ;
    CX … Cn à `|Δ| ≤ 1e-14 + 1e-12·|réf|` (justifié dans le script, à partir
-   des écarts mesurés entre les deux compilations), IERR à l'identique. Les
+   des écarts mesurés entre les deux compilations), les efforts à `1e-10 + 1e-12·|réf|`,
+   `idomai` et `ierr` à l'identique. Les
    SHA-256 des CSV de référence sont repris dans l'identification du rapport.
 
 ## Pour vos propres CSV

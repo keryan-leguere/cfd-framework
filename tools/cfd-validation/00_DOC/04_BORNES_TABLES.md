@@ -85,8 +85,8 @@ d'une table ne doit dépendre d'aucune de ces entrées ; quand elle en dépend, 
 rapport la nomme (« Le comportement hors bornes dépend de dn »). Le CSV porte la
 colonne `combinaison`, le résumé les mêmes clés que la lecture (`combinaisons`,
 `combinaisons_ignorees`, `dependances`). Dans l'exemple, les valeurs viennent de
-`ModeleAero.COMBINAISONS` / `BORNES` (`--combinaisons [N] [VAR=N]`) : 40 139
-appels avec les combinaisons de la classe, 666 360 avec `--combinaisons 3`.
+`PYTHON/3_DONNEES/defauts_calcul.yaml` (`--combinaisons [N] [VAR=N]`) : 41 229
+appels avec les combinaisons du fichier, 710 100 avec `--combinaisons 3`.
 
 **Axe calculé** (`dependances`, `03_LECTURE_TABLES.md` §4) : le point d'une
 face se joue comme un nœud, les entrées libres étant retrouvées pour que l'axe

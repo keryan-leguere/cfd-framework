@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<!-- Source de CARTE_MENTALE_A3.pdf. Pour la refaire après une modification :
+     google-chrome --headless --no-pdf-header-footer --print-to-pdf=CARTE_MENTALE_A3.pdf carte_mentale_a3.html -->
+<html lang="fr"><head><meta charset="utf-8"><title>MODELE_AERO — carte du projet (A3)</title>
+<style>
+@page { size: 420mm 297mm; margin: 0 }
+* { box-sizing: border-box; margin: 0; padding: 0 }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact }
+body { width: 420mm; height: 297mm; position: relative; overflow: hidden; background: #fff; color: #1b1f24;
+       font: 8.3pt/1.28 Lato, "Noto Sans", Arial, sans-serif }
+code, .f { font-family: "Fira Code", "DejaVu Sans Mono", monospace; font-variant-ligatures: none }
+code { font-size: .88em }
+svg#liens { position: absolute; inset: 0; width: 420mm; height: 297mm }
+.col { position: absolute; top: 9mm; display: flex; flex-direction: column; justify-content: space-between; height: 233mm }
+#g { left: 10mm; width: 150mm } #d { right: 10mm; width: 150mm }
+.b { border: .35mm solid var(--c); border-left-width: 2mm; border-radius: 1.6mm; background: #fff; padding: 2mm 3mm 2.1mm; position: relative }
+#d .b { border-left-width: .35mm; border-right-width: 2mm }
+.b h2 { font-size: 11pt; line-height: 1.15; color: var(--c); display: flex; justify-content: space-between; align-items: baseline; gap: 3mm; margin-bottom: 1mm }
+.b h2 .f { font-size: 10.6pt; font-weight: 700 } .b h2 span:last-child { font-size: 8.6pt; color: #444; font-weight: 400; text-align: right }
+.r { display: grid; grid-template-columns: 51mm 1fr 17mm; column-gap: 2mm; align-items: baseline; padding: .62mm 0; border-top: .15mm solid #d9dde2 }
+.r .f { font-size: 7.3pt; font-weight: 600; overflow-wrap: anywhere }
+.r small { display: block; font-size: 7.3pt; color: #4a5058 } .r small .f, .r small code { font-size: 6.9pt; font-weight: 400 }
+.p { font-size: 6.7pt; line-height: 1; padding: .75mm 0; text-align: center; border-radius: 2mm; border: .25mm solid #1b1f24; align-self: start; margin-top: .2mm; white-space: nowrap }
+.rem { background: #1b1f24; color: #fff; font-weight: 700 } .gen { background: #fff } .lan { background: #d7dbe0; font-weight: 700 } .fix { border: .25mm dashed #8a9199; color: #565d65 }
+.pied { font-size: 7.5pt; color: #333; border-top: .15mm solid #d9dde2; padding-top: .8mm; margin-top: .2mm }
+#c { position: absolute; left: 172mm; width: 76mm; top: 9mm; height: 233mm; display: flex; flex-direction: column; justify-content: space-between; align-items: center }
+#titre { text-align: center } #titre p { font-size: 9pt; margin-top: 1.4mm; color: #333 }
+#noyau { width: 62mm; height: 34mm; border-radius: 17mm; background: #1b1f24; color: #fff; display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 0 5mm }
+#noyau b { font-size: 16pt; letter-spacing: .1mm } #noyau span { font-size: 8.4pt; line-height: 1.3; margin-top: 1mm }
+.bloc { width: 100%; border: .25mm solid #9aa1a9; border-radius: 1.6mm; background: #fff; padding: 2mm 2.6mm }
+.bloc h3 { font-size: 9.2pt; margin-bottom: 1mm }
+.leg { display: grid; grid-template-columns: 17mm 1fr; gap: 1mm 2mm; align-items: center; font-size: 8pt } .leg .p { margin: 0; align-self: center }
+.ch { text-align: center; font-size: 7.8pt } .ch div { border: .25mm solid var(--c, #777); border-radius: 1mm; padding: .8mm 1mm } .ch i { display: block; font-style: normal; line-height: 1.15; color: #444; font-size: 7.3pt; padding: .4mm 0 }
+table { border-collapse: collapse; width: 100%; font-size: 7.7pt } td { padding: .5mm 0; vertical-align: baseline; border-top: .15mm solid #d9dde2 } td:first-child { width: 5mm; font-weight: 700 }
+#route { position: absolute; left: 10mm; right: 10mm; bottom: 8mm; height: 41mm; border: .35mm solid #1b1f24; border-radius: 1.6mm; padding: 2.2mm 3mm; background: #f5f6f7 }
+#route h2 { font-size: 11pt; margin-bottom: 1.4mm } #route h2 span { font-weight: 400; font-size: 8.6pt; color: #444 }
+.pas { display: grid; grid-template-columns: .96fr .9fr 1.24fr 1.2fr 1.18fr 1fr 1fr; gap: 3.4mm }
+.pas div { position: relative; font-size: 7.9pt } .pas div + div::before { content: ""; position: absolute; left: -2.6mm; top: 1.5mm; border: 1.3mm solid transparent; border-left-color: #1b1f24; border-right: 0 }
+.pas b { display: block; font-size: 8.8pt; margin-bottom: .5mm } .pas pre { font: 500 6.6pt/1.35 "Fira Code", "DejaVu Sans Mono", monospace; font-variant-ligatures: none; background: #fff; border: .2mm solid #b9bfc6; border-radius: .8mm; padding: .8mm 1mm; margin: .7mm 0; white-space: pre-wrap }
+</style></head><body>
+<svg id="liens"></svg>
+
+<div class="col" id="g">
+ <section class="b" style="--c:#8a5a00"><h2><span class="f">SOURCES/</span><span>le Fortran 77 livré : toute la physique est ici</span></h2>
+  <div class="r"><span class="f">aero_modele.f</span><span>Les phases <code>AERINI</code>, <code>AERCFG</code>, <code>AERDSP</code>, puis <code>AERCAL</code> : coefficients statiques, amortissement, efforts, domaine de vol.<small>Après chaque <code>ENTRY</code>, une ligne <code>Cf2py intent(in / out)</code></small></span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">aero_interp.f</span><span>Interpolation 1D, 2D, ND ; consigne hors grille par axe.</span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">aero_tables.f</span><span>Les 15 tables, en <code>BLOCK DATA</code>.<small>Exemple seulement : <code>OUTILS/generer_tables.py</code></small></span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">aero_dim.inc · aero_probe.inc</span><span>Les COMMON : tables, puis sondes (valeur lue, avant et après dispersion).</span><span class="p rem">À REMPLIR</span></div>
+ </section>
+ <section class="b" style="--c:#3d4650"><h2><span class="f">PYTHON/</span><span>la mécanique, commune à tous les codes</span></h2>
+  <div class="r"><span class="f">construire.sh</span><span>Compile <code>SOURCES/</code> en un module <code>aerolib*.so</code>, par f2py.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">calcul_yaml.py</span><span>Points de vol d'un YAML → CSV, par l'une ou l'autre couche.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">modele_f2py.py</span><span>Appels, phases d'init, sondes, contrôles des colonnes.</span><span class="p fix">COMMUN</span></div>
+ </section>
+ <section class="b" style="--c:#0b62a4"><h2><span class="f">PYTHON/1_ELEMENTAIRE/</span><span>le Fortran tel quel, en colonnes</span></h2>
+  <div class="r"><span class="f">modele_aero_elementaire.py</span><span>Nom, version, module, phases, sondes, dispersions. Rien d'autre.<small>Outil : <code>generer_classe.py</code></small></span><span class="p gen">GÉNÉRÉ</span></div>
+  <div class="r"><span class="f">exemple_pdv_elementaire.yaml</span><span>Points de vol en arguments Fortran.<small>Outil : <code>generer_yaml_elementaire.py</code></small></span><span class="p gen">GÉNÉRÉ</span></div>
+  <div class="r"><span class="f">exemple_elementaire.py</span><span>L'appel le plus court, nominal puis dispersé.</span><span class="p lan">À LANCER</span></div>
+ </section>
+ <section class="b" style="--c:#1d7a46"><h2><span class="f">PYTHON/2_SURCOUCHE/</span><span>les grandeurs d'usage : CA, CN, Cm, altitude, mm…</span></h2>
+  <div class="r"><span class="f">modele_aero.py</span><span>Quatre morceaux à écrire : <code>PARAMETRES</code>, <code>SORTIES</code>, <code>vers_elementaire</code>, <code>vers_sorties</code>.<small>Outil : <code>generer_surcouche.py</code> écrit un squelette qui tourne déjà</small></span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">exemple_pdv.yaml</span><span>Points de vol en paramètres d'usage.<small>Outil : <code>generer_yaml_calcul_aero.py</code></small></span><span class="p gen">GÉNÉRÉ</span></div>
+  <div class="r"><span class="f">exemple_calcul_aero.py · exemple_dispersion.py</span><span>Un balayage nominal ; un lot de tirages et ses polaires en faisceau.</span><span class="p lan">À LANCER</span></div>
+ </section>
+ <section class="b" style="--c:#a33a2a"><h2><span class="f">PYTHON/3_DONNEES/</span><span>des nombres, rien que des nombres</span></h2>
+  <div class="r"><span class="f">defauts_init.yaml</span><span>Valeurs des phases d'init : référence, longueur, surface, biais.<small>Outil : <code>generer_yaml_defauts.py</code></small></span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">defauts_calcul.yaml</span><span>Par argument du calcul : défaut, domaine, combinaisons.<small>Outil : <code>generer_yaml_calcul.py</code></small></span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">lois_dispersion.yaml</span><span>Une loi par coefficient, et les arguments qui la reçoivent.<small>Attention : <code>ET</code> est une demi-étendue (σ = ET/2). Outil : <code>generer_yaml_lois.py</code></small></span><span class="p rem">À REMPLIR</span></div>
+ </section>
+</div>
+
+<div id="c">
+ <div id="titre"><p>Carte du projet : chaque fichier, son rôle,<br>ce qu'on remplit et ce qu'on lance</p></div>
+ <div class="bloc"><h3>Les étiquettes</h3><div class="leg">
+  <span class="p rem">À REMPLIR</span><span>propre à votre code, écrit ou complété à la main</span>
+  <span class="p gen">GÉNÉRÉ</span><span>écrit par un outil, rien à retoucher</span>
+  <span class="p lan">À LANCER</span><span>un script, sans rien y changer</span>
+  <span class="p fix">COMMUN</span><span>le même pour tous les codes : ne pas y toucher</span></div></div>
+ <div id="noyau"><b>MODELE_AERO</b><span>un code Fortran 77, appelé<br>et vérifié depuis Python</span></div>
+ <div class="bloc"><h3>Qui appelle qui</h3><div class="ch">
+  <div style="--c:#6a3d9a"><code>CARACTERISTIQUE_MODELE/</code></div><i>▼ <code>calcul_aero(df)</code></i>
+  <div style="--c:#1d7a46"><code>2_SURCOUCHE</code> · atmosphère : <b>cfd-atm</b></div><i>▼ <code>calcul_aero_elementaire(df)</code> ◄ <code>VALIDATION/</code></i>
+  <div style="--c:#0b62a4"><code>1_ELEMENTAIRE</code> · tirages : <b>cfd-validation</b><br>lit <code>3_DONNEES/</code></div><i>▼ <code>modele_f2py.py</code></i>
+  <div style="--c:#8a5a00"><code>aerolib*.so</code> ◄ <code>SOURCES/</code></div></div></div>
+ <div class="bloc"><h3>Ce que rend <code>calcul_aero</code>, de gauche à droite</h3><table>
+  <tr><td>1</td><td>paramètres d'entrée : <code>mach, altitude, xg_mm…</code> puis <code>tirage, i_disp</code></td></tr>
+  <tr><td>2</td><td>paramètres de sortie : <code>CA, CN, CY, Cl, Cm, Cn…</code>, amortissement <code>Clp, Cmq…</code>, efforts, domaine</td></tr>
+  <tr><td>3</td><td>entrées du Fortran : <code>elem_mach, elem_xg…</code></td></tr>
+  <tr><td>4</td><td>sorties du Fortran et sondes : <code>elem_cx, elem_ierr…</code></td></tr></table>
+  <p style="font-size:7.6pt;margin-top:1mm"><code>Cl, Cm, Cn</code> sont statiques. Les efforts et <code>Cl_tot, Cm_tot, Cn_tot</code> comprennent l'amortissement.</p></div>
+ <div class="bloc"><h3>Un calcul dispersé</h3><p style="font-size:7.9pt"><code>calcul_aero(df, n_tirage=300, graine=1)</code><br>Chaque ligne × 300 tirages, numérotés dans <code>tirage</code>. Sans <code>n_tirage</code> : un tirage neutre. Modèle sans dispersion : <code>Dispersions(None)</code>.</p></div>
+</div>
+
+<div class="col" id="d">
+ <section class="b" style="--c:#b3261e"><h2><span class="f">VALIDATION/</span><span>le code fait-il ce qu'on a écrit ? (couche élémentaire)</span></h2>
+  <div class="r"><span class="f">RUN_VALIDATION.sh</span><span>Les six tests, puis <code>SORTIE/RECAP.txt</code>. Code 0 : tout est conforme.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">tables_modele.py</span><span>Les tables : axes, sonde, consigne hors bornes, polaires à tracer.<small>Bloc <code>LIBELLES</code> à coller : <code>generer_libelles.py</code></small></span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">formules_modele.py</span><span>Les formules et symétries de la spécification, écrites en Python.</span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">dispersion_modele.py</span><span>Points de vol, tables dispersées, taille du lot.</span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">06_INTEGRATION/REFERENCE/*.csv</span><span>Les résultats d'un autre environnement, à rejouer.</span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">01_LECTURE_TABLES/</span><span>Chaque nœud de chaque table est-il bien relu ?</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">02_BORNES_TABLES/</span><span>Au-delà des bornes : sature ou extrapole, comme demandé ?</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">03_INTERPOLATION_TABLES/</span><span>Entre les nœuds : multilinéaire ? Et toutes les polaires.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">04_FORMULES/</span><span>Formules et symétries, sur 2 000 points tirés dans le domaine.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">05_DISPERSION/</span><span>Lois tirées, lois appliquées, réponse à chaque tirage.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">06_INTEGRATION/</span><span>Mêmes résultats que l'environnement de référence ?</span><span class="p lan">À LANCER</span></div>
+  <p class="pied">Chaque test écrit ses pièces dans <code>&lt;TEST&gt;/SORTIE/</code> : rapport, journal, CSV, figures, <code>resume.json</code>.<br><b class="f" style="font-size:7.3pt">VALIDATION_PRODUCTION/</b> : la copie à livrer, sans l'option <code>--defaut</code>. Toute modification d'ici y est à reporter.</p>
+ </section>
+ <section class="b" style="--c:#6a3d9a"><h2><span class="f">CARACTERISTIQUE_MODELE/</span><span>la carte d'identité de la fusée (surcouche)</span></h2>
+  <div class="r"><span class="f">caracteriser.py</span><span>Polaires, stabilité, équilibre, manœuvre, performances, dispersions.<small>Le site seul, en 30 s : <code>--site-seul</code> ; une partie : <code style="white-space:nowrap">--sections D F</code></small></span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">vehicule.yaml</span><span>Masses, CDG (origine au nez, FRD), inerties, butées, propulsion, CAO, grilles. Une section absente saute ses figures, sans erreur.</span><span class="p rem">À REMPLIR</span></div>
+  <div class="r"><span class="f">carac/</span><span>Calculs et tracés.</span><span class="p fix">COMMUN</span></div>
+  <p class="pied">Écrit <code>SORTIE/CARTE_IDENTITE.html</code>, <b>le site où tout explorer</b>, les figures, <code>CARTE_IDENTITE.pdf</code>, <code>RESUME.txt</code>.</p>
+ </section>
+ <section class="b" style="--c:#00707a"><h2><span class="f">OUTILS/</span><span>pour remplir, vérifier, regarder</span></h2>
+  <div class="r"><span class="f">generer_tout.py</span><span>Les sept fichiers de <code>PYTHON/</code> pour un nouveau code, d'un coup.<small>Un seul fichier à refaire : le <code>generer_…</code> nommé sur la carte</small></span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">verifier_modele.py</span><span>Compare les trois dossiers au module compilé ; dit ce qui manque.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">domaines_validite.py</span><span>Le domaine couvert par les tables, argument par argument.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">inspecter_modele.py</span><span>Une page HTML : tables, lois et résultats des tests.</span><span class="p lan">À LANCER</span></div>
+ </section>
+ <section class="b" style="--c:#3d4650"><h2><span class="f">CMakeLists.txt · DOC/</span><span>tout lancer, tout lire</span></h2>
+  <div class="r"><span class="f">bash cmake.sh aide</span><span>Liste les cibles : <code>modele</code>, <code>validation</code>, <code>verifier_modele</code>, <code>pdv</code>…</span><span class="p lan">À LANCER</span></div>
+  <p class="pied"><code>README.md</code> le projet · <code>PYTHON/README.md</code> les trois dossiers · <code>VALIDATION/README.md</code> les tests · <code>DOC/01_SOURCES.md</code> le Fortran</p>
+ </section>
+</div>
+
+<section id="route"><h2>Brancher un autre code, en sept étapes <span>— la validation (étape 5) n'a pas besoin de la surcouche</span></h2>
+ <div class="pas">
+  <div><b>1. Le Fortran</b>Sources dans <code>SOURCES/</code>, en ASCII ; une ligne <code>Cf2py intent(in / out)</code> après chaque <code>ENTRY</code> ; une sonde après chaque lecture de table.</div>
+  <div><b>2. Compiler</b>Depuis <code>PYTHON/</code> :<pre>bash construire.sh moncode</pre>En cas d'échec, lire <code>moncode.compilation.log</code>.</div>
+  <div><b>3. Générer</b>Depuis <code>PYTHON/</code> :<pre>python ../OUTILS/generer_tout.py \
+  --module moncode --calcul moncal \
+  --init monini mondsp --lois mondsp \
+  --nom MONCODE --ecraser</pre></div>
+  <div><b>4. Écrire les valeurs</b>Les marques <code>À RENSEIGNER</code> des trois YAML de <code>3_DONNEES/</code>, puis :<pre>python ../OUTILS/verifier_modele.py</pre>Code 0 : rien ne manque.</div>
+  <div><b>5. Déclarer et valider</b><code>tables_modele.py</code>, <code>formules_modele.py</code>, <code>dispersion_modele.py</code>, puis :<pre>bash VALIDATION/RUN_VALIDATION.sh</pre>Attendu : « TOUT EST À 100 % ».</div>
+  <div><b>6. La surcouche</b>Les quatre morceaux de <code>modele_aero.py</code>, un argument à la fois : le fichier tourne à chaque étape. Relancer <code>verifier_modele.py</code>.</div>
+  <div><b>7. La carte d'identité</b>Remplir <code>vehicule.yaml</code>, puis :<pre>cd CARACTERISTIQUE_MODELE
+python caracteriser.py</pre></div>
+ </div></section>
+
+<script>
+// Les branches : de l'ovale central au bord intérieur de chaque carte.
+const mm = document.body.getBoundingClientRect().width / 420, svg = document.getElementById("liens");
+svg.setAttribute("viewBox", "0 0 420 297");
+const n = document.getElementById("noyau").getBoundingClientRect(), yc = (n.top + n.bottom) / 2 / mm;
+for (const [id, cote] of [["g", -1], ["d", 1]]) {
+  const cartes = [...document.querySelectorAll("#" + id + " .b")];
+  cartes.forEach((b, i) => {
+    const r = b.getBoundingClientRect(), x1 = (cote < 0 ? r.right : r.left) / mm;
+    const y1 = r.top / mm + 5, x0 = (cote < 0 ? n.left : n.right) / mm, y0 = yc + (i - (cartes.length - 1) / 2) * 3.2;
+    const dessus = y => y < yc, milieux = cartes.map(c => c.getBoundingClientRect().top / mm + 5);
+    // Une voie par branche, la plus lointaine au plus près du centre : elles ne se croisent pas.
+    const rang = milieux.filter(y => dessus(y) === dessus(y1) && Math.abs(y - yc) < Math.abs(y1 - yc)).length;
+    const xm = cote < 0 ? 162.6 + 1.9 * rang : 257.4 - 1.9 * rang, p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", `M ${x0 - cote * 3} ${y0} C ${xm} ${y0} ${xm} ${y0} ${xm} ${y0 + Math.sign(y1 - y0) * Math.min(6, Math.abs(y1 - y0) / 2)} L ${xm} ${y1 - Math.sign(y1 - y0) * Math.min(6, Math.abs(y1 - y0) / 2)} C ${xm} ${y1} ${xm} ${y1} ${x1} ${y1}`);
+    p.setAttribute("fill", "none"); p.setAttribute("stroke-width", "0.9"); p.setAttribute("stroke", getComputedStyle(b).getPropertyValue("--c"));
+    svg.append(p);
+  });
+}
+</script></body></html>

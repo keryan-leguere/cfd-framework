@@ -8,6 +8,7 @@ C     NM : points en Mach        NA : points en incidence (alpha)
 C     NB : points en derapage    NP : points en Mach de la propulsion
 C     NAR : points en incidence de TDCZR (radians)
 C     NBA : points en |derapage| de TDCXB
+C     NAM : points en Mach des derivees d'amortissement
 C     Les tables des coefficients sont carrees : NM = NA = NB.
 C     Table 5D des gouvernes au format N/TX/T (voir /AERTB5/ plus bas),
 C     NMG x NAT x NPH x NDM x NDN, volontairement NON carree.
@@ -16,6 +17,8 @@ C----------------------------------------------------------------------
       PARAMETER (NM = 7, NA = 7, NB = 7, NP = 7)
       INTEGER NAR, NBA
       PARAMETER (NAR = 7, NBA = 7)
+      INTEGER NAM
+      PARAMETER (NAM = 5)
       INTEGER NMG, NAT, NPH, NDM, NDN, NXGMAX
       PARAMETER (NMG = 6, NAT = 5, NPH = 5, NDM = 7, NDN = 5)
 C     NXGMAX : nombre de points du plus long parametre de TDCMG
@@ -42,10 +45,16 @@ C     (table reprise d'un autre code ; AERCAL recoit ALPHA en degres)
       DOUBLE PRECISION TALFR(NAR), TDCZR(NM,NAR)
 C     Increment de CX en derapage, tabule en |beta| (degres, >= 0)
       DOUBLE PRECISION TABETA(NBA), TDCXB(NM,NBA)
+C     Derivees d'amortissement, fonction du Mach seul, par radian de
+C     vitesse reduite (x LREF / (2 VIT)) : roulis (p), tangage (q et
+C     alpha point), lacet (r et beta point)
+      DOUBLE PRECISION TMACHA(NAM), TCLP(NAM), TCMQ(NAM), TCMAP(NAM)
+      DOUBLE PRECISION TCNR(NAM), TCNBP(NAM)
 C
       COMMON /AERTAB/ TMACH, TALPHA, TBETA, TMACHP,
      &                TCX, TCZ, TCM, TCY, TCL, TCN, TDCXP,
-     &                TALFR, TDCZR, TABETA, TDCXB
+     &                TALFR, TDCZR, TABETA, TDCXB,
+     &                TMACHA, TCLP, TCMQ, TCMAP, TCNR, TCNBP
 C
 C     Gouvernes : increment de CM, table 5D au format N/TX/T
 C       NTDCMG(K)    nombre de points du parametre K, dans l'ordre

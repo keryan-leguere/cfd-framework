@@ -12,7 +12,7 @@ compilé autrement (``-O3 -ffast-math``), et on les écrit avec des en-têtes
 « étrangers » que ``06_integration.py`` doit ramener aux noms du modèle :
 
 - campagne A : outil d'export n° 1, unités entre parenthèses (``Alpha (deg)``) ;
-- campagnes B et C : outil n° 2, en majuscules, unités entre crochets
+- campagnes B, C et D : outil n° 2, en majuscules, unités entre crochets
   (``ALPHA [deg]``), propulsion en ``ON``/``OFF``.
 
 Les flottants sont écrits au plus court qui redonne la même valeur : la
@@ -39,31 +39,40 @@ DISPERSION = ["bcx", "fcx", "fcy", "bcz", "fcz", "fcl", "bcm", "fcm", "bcn", "fc
 #: Constantes d'init de l'autre environnement : celles de la validation.
 # biaicx 0.005 : la valeur des CSV livrés dans REFERENCE/ (le défaut du modèle est 0) ;
 # dispersions au tirage neutre (B = 0, F = 1) : une campagne de référence ne disperse pas.
-INIT = {**{k: DEFAUTS[k] for k in ("xref", "yref", "zref", "lref")}, "biaicx": 0.005,
+INIT = {**{k: DEFAUTS[k] for k in ("xref", "yref", "zref", "lref", "sref")}, "biaicx": 0.005,
         **{k: DEFAUTS[k] for k in DISPERSION}}
-ENTREES = ["mach", "alpha", "beta", "xg", "yg", "zg", "ipropu", "dm", "dn", "xref", "yref", "zref", "lref", "biaicx",
-           *DISPERSION]
-SORTIES = ["cx", "cy", "cz", "cl", "cm", "cn", "ierr"]
+CALCUL = ["mach", "alpha", "beta", "xg", "yg", "zg", "ipropu", "dm", "dn",
+          "p", "q", "r", "alphap", "betap", "vit", "pdyn"]
+ENTREES = [*CALCUL, "xref", "yref", "zref", "lref", "sref", "biaicx", *DISPERSION]
+#: Les dérivées d'amortissement rendues par AERCAL.
+AMORTISSEMENT = ["clp", "cmq", "cmap", "cnr", "cnbp"]
+SORTIES = ["cx", "cy", "cz", "cl", "cm", "cn", *AMORTISSEMENT, "fx", "fy", "fz", "mx", "my", "mz", "idomai", "ierr"]
 
 #: Noms d'en-tête de chaque outil d'export, pour chaque colonne du modèle.
 OUTIL_1 = {
     "mach": "Mach", "alpha": "Alpha (deg)", "beta": "Beta (deg)", "xg": "Xg (m)", "yg": "Yg (m)", "zg": "Zg (m)",
-    "ipropu": "Propulsion", "dm": "DM (deg)", "dn": "DN (deg)", "xref": "Xref (m)", "yref": "Yref (m)",
-    "zref": "Zref (m)", "lref": "Lref (m)", "biaicx": "Biais CX", **{k: k.capitalize() for k in DISPERSION},
-    "cx": "CX", "cy": "CY", "cz": "CZ", "cl": "Cl", "cm": "Cm", "cn": "Cn", "ierr": "IERR",
+    "ipropu": "Propulsion", "dm": "DM (deg)", "dn": "DN (deg)", "p": "P (deg/s)", "q": "Q (deg/s)", "r": "R (deg/s)",
+    "alphap": "Alpha point (deg/s)", "betap": "Beta point (deg/s)", "vit": "Vitesse (m/s)", "pdyn": "Pdyn (Pa)", "xref": "Xref (m)", "yref": "Yref (m)",
+    "zref": "Zref (m)", "lref": "Lref (m)", "sref": "Sref (m2)", "biaicx": "Biais CX", **{k: k.capitalize() for k in DISPERSION},
+    "cx": "CX", "cy": "CY", "cz": "CZ", "cl": "Cl", "cm": "Cm", "cn": "Cn", **{k: f"{k.capitalize()} (1/rad)" for k in AMORTISSEMENT},
+    "fx": "Fx (N)", "fy": "Fy (N)", "fz": "Fz (N)",
+    "mx": "Mx (N.m)", "my": "My (N.m)", "mz": "Mz (N.m)", "idomai": "Domaine", "ierr": "IERR",
 }
 OUTIL_2 = {
     "mach": "MACH", "alpha": "ALPHA [deg]", "beta": "BETA [deg]", "xg": "XG [m]", "yg": "YG [m]", "zg": "ZG [m]",
-    "ipropu": "PROPULSION", "dm": "DELTA_M [deg]", "dn": "DELTA_N [deg]", "xref": "XREF [m]", "yref": "YREF [m]",
-    "zref": "ZREF [m]", "lref": "LREF [m]", "biaicx": "BIAIS_CX", **{k: k.upper() for k in DISPERSION},
-    "cx": "CX", "cy": "CY", "cz": "CZ", "cl": "CL", "cm": "CM", "cn": "CN", "ierr": "IERR",
+    "ipropu": "PROPULSION", "dm": "DELTA_M [deg]", "dn": "DELTA_N [deg]",
+    "p": "P [deg/s]", "q": "Q [deg/s]", "r": "R [deg/s]", "alphap": "ALPHA_POINT [deg/s]",
+    "betap": "BETA_POINT [deg/s]", "vit": "VITESSE [m/s]", "pdyn": "PDYN [Pa]", "xref": "XREF [m]", "yref": "YREF [m]",
+    "zref": "ZREF [m]", "lref": "LREF [m]", "sref": "SREF [m2]", "biaicx": "BIAIS_CX", **{k: k.upper() for k in DISPERSION},
+    "cx": "CX", "cy": "CY", "cz": "CZ", "cl": "CL", "cm": "CM", "cn": "CN", **{k: f"{k.upper()} [1/rad]" for k in AMORTISSEMENT}, "fx": "FX [N]", "fy": "FY [N]",
+    "fz": "FZ [N]", "mx": "MX [N.m]", "my": "MY [N.m]", "mz": "MZ [N.m]", "idomai": "DOMAINE", "ierr": "IERR",
 }
 
 
 def _plan(**axes: list[float]) -> pd.DataFrame:
     """Produit croisé des axes, le reste à sa valeur de validation."""
     df = pd.DataFrame(list(itertools.product(*axes.values())), columns=list(axes))
-    for nom, valeur in {**INIT, **{k: DEFAUTS[k] for k in ("beta", "xg", "yg", "zg", "ipropu", "dm", "dn")}}.items():
+    for nom, valeur in {**INIT, **{k: DEFAUTS[k] for k in CALCUL if k != "mach"}}.items():
         if nom not in df:
             df[nom] = valeur
     df["ipropu"] = df["ipropu"].astype("int64")
@@ -76,7 +85,7 @@ def pas(de: float, a: float, h: float) -> list[float]:
 
 
 def campagnes() -> dict[str, tuple[pd.DataFrame, dict[str, str]]]:
-    """Les trois fichiers : leur plan et l'outil qui les a écrits."""
+    """Les quatre fichiers : leur plan et l'outil qui les a écrits."""
     return {
         # incidence et dérapage, Mach jusqu'au-delà des grilles (saturation, IERR 2)
         "campagne_A_incidence.csv": (_plan(
@@ -89,6 +98,10 @@ def campagnes() -> dict[str, tuple[pd.DataFrame, dict[str, str]]]:
         "campagne_C_gouvernes.csv": (_plan(
             mach=[0.8, 1.0, 1.2], alpha=[-10.0, 0.0, 10.0], beta=[-5.0, 0.0, 5.0], dm=pas(-20, 20, 10),
             dn=[-10.0, 0.0, 10.0]), OUTIL_2),
+        # vitesses angulaires : l'amortissement, qui n'entre que dans les moments mx, my, mz
+        "campagne_D_amortissement.csv": (_plan(
+            mach=[0.6, 1.1, 1.7], alpha=[4.0], beta=[2.0], p=[-60.0, 60.0], q=[-20.0, 20.0], r=[-20.0, 20.0],
+            alphap=[-5.0, 5.0], betap=[-5.0, 5.0], vit=[200.0, 500.0]), OUTIL_2),
     }
 
 

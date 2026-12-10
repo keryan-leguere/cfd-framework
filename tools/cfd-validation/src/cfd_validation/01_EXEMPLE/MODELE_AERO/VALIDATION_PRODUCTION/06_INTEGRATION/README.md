@@ -8,9 +8,10 @@ compilateur, l'ancienne chaîne de calcul ?
 06_INTEGRATION/
 ├── 06_integration.py
 └── REFERENCE/                      les CSV de l'autre environnement, un par campagne
-    ├── campagne_A_incidence.csv    459 lignes, en-têtes « Alpha (deg) »
-    ├── campagne_B_propulsion.csv   152 lignes, en-têtes « ALPHA [deg] », PROPULSION ON/OFF
-    └── campagne_C_gouvernes.csv    405 lignes, idem
+    ├── campagne_A_incidence.csv        459 lignes, en-têtes « Alpha (deg) »
+    ├── campagne_B_propulsion.csv       152 lignes, en-têtes « ALPHA [deg] », PROPULSION ON/OFF
+    ├── campagne_C_gouvernes.csv        405 lignes, idem
+    └── campagne_D_amortissement.csv    192 lignes, vitesses angulaires non nulles
 ```
 
 ```bash
@@ -23,8 +24,8 @@ python 06_integration.py --reference DIR    # d'autres CSV
 1. **Les colonnes.** Aucune n'est écrite dans le script : elles sont lues dans
    le module f2py, et ce sont celles de `calcul_aero_elementaire`.
    - En entrée, les arguments d'initialisation (`xref`, `yref`, `zref`, `lref`,
-     `biaicx`, puis les biais et facteurs de dispersion), puis ceux du calcul.
-   - En sortie, `cx` … `cn` et `ierr`.
+     `sref`, `biaicx`, puis les biais et facteurs de dispersion), puis ceux du calcul.
+   - En sortie, `cx` … `cn`, `clp` … `cnbp`, `fx` … `mz`, `idomai` et `ierr`.
 
    Les arguments d'initialisation sont **obligatoires** dans chaque CSV : une
    référence dit à quel point d'initialisation elle a été obtenue, et le test
@@ -44,8 +45,8 @@ python 06_integration.py --reference DIR    # d'autres CSV
 4. **La comparaison.**
    - Les lignes sont appariées sur leurs entrées, campagne comprise : un échec
      se rattache donc aussi à son fichier.
-   - Critère : `|Δ| ≤ 1e-14 + 1e-12·|réf|` pour `cx` … `cn`, l'identité pour
-     `ierr`. La justification est dans le script (`JUSTIFICATION`), à partir des
+   - Critère : `|Δ| ≤ 1e-14 + 1e-12·|réf|` pour `cx` … `cn`, `1e-10 + 1e-12·|réf|`
+     pour les efforts, l'identité pour `idomai` et `ierr`. La justification est dans le script (`JUSTIFICATION`), à partir des
      écarts mesurés entre les deux compilations.
    - Les SHA-256 des CSV figurent dans l'identification du rapport.
 

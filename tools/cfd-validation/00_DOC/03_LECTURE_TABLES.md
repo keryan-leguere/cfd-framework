@@ -398,31 +398,33 @@ dans une copie compilée à part.
 | DM et DN permutés à l'appel de la table 5D (grille 5⁵ de l'époque) | DCMG non conforme, 2 500/3 125 (justes : DM = DN) | idem, « lecture fausse » |
 
 Coût : le produit des valeurs, multiplié par le nombre de nœuds. Le rapport
-l'annonce (« Comb. », « Appels »).
+l'annonce (« Comb. », « Appels »). Tous les appels sont gardés en mémoire, 1 à 2 Go
+par million : à comparer à la mémoire de la machine avant de combiner une grande table.
 
-**Les valeurs viennent de la classe du modèle.** Dans l'exemple, rien n'est
-déclaré dans le script de test : `ModeleAero.BORNES` donne le domaine
-`(min, max)` de chaque argument, des bornes entières désignant un argument
-entier, et `ModeleAero.COMBINAISONS` les valeurs combinées par défaut, en
-nombre libre par argument. Les deux sont vérifiées à la construction du modèle
-(argument inconnu, min > max, défaut ou valeur hors bornes, réel pour un
-entier). L'option de `01_lecture_tables.py` les lit :
+**Les valeurs viennent des données du modèle.** Dans l'exemple, rien n'est
+déclaré dans le script de test : `PYTHON/3_DONNEES/defauts_calcul.yaml` donne,
+pour chaque argument du calcul, sa valeur par défaut, son domaine (`min`, `max`,
+des bornes entières désignant un argument entier) et les valeurs combinées par
+défaut (`combinaisons`, en nombre libre). `combinaisons: non` écarte un argument
+dont aucune table ne dépend : les vitesses angulaires, la vitesse et la pression
+dynamique. Le tout est vérifié à la construction du modèle (argument inconnu,
+min > max, défaut ou valeur hors bornes, réel pour un entier). L'option de `01_lecture_tables.py` les lit :
 
 | Appel | Valeurs combinées |
 |-------|-------------------|
-| `--combinaisons` | `COMBINAISONS` de la classe |
-| `--combinaisons 3` | chaque argument de `BORNES` en 3 valeurs régulières, bornes comprises : alpha dans [−20, 20] donne −20, 0, 20 ; `ipropu` dans (0, 1) donne 0, 1 |
-| `--combinaisons alpha=5 dm=0` | `COMBINAISONS`, alpha en 5 valeurs, sans dm |
+| `--combinaisons` | la clé `combinaisons` de chaque argument |
+| `--combinaisons 3` | chaque argument borné, sauf `combinaisons: non`, en 3 valeurs régulières, bornes comprises : alpha dans [−20, 20] donne −20, 0, 20 ; `ipropu` dans (0, 1) donne 0, 1 |
+| `--combinaisons alpha=5 dm=0` | celles du fichier, alpha en 5 valeurs, sans dm |
 | `--combinaisons 3 ipropu=0` | tout en 3 valeurs, sauf ipropu, retiré |
 
 Le dossier de sortie suit le choix (`SORTIE/combinaisons_3_alpha5`), et l'en-tête
 du rapport liste les valeurs. Une spécification mal écrite sort en 1, jamais en
-2 (« non conforme »). Avec `--combinaisons 3` sur l'exemple : 874 719 appels jugés,
-CX rejouée pour 3⁶ × 2 = 1 458 combinaisons, conforme, environ une minute.
+2 (« non conforme »). Avec `--combinaisons 3` sur l'exemple : 984 069 appels jugés,
+CX rejouée pour 3⁶ × 2 = 1 458 combinaisons, conforme, deux à trois minutes.
 
 Un niveau impair garde le défaut dans le produit, ce qui permet l'attribution.
-Exemple : la sonde de CN est posée après l'effet de la gouverne de direction,
-`CN + 0,1·DN`. Défauts (`dn = 0`) et `COMBINAISONS` (sans dn) ne voient rien ;
+Exemple : la sonde de CN est posée après l'effet du braquage en lacet,
+`CN + 0,1·DN`. Les défauts (`dn = 0`) et les combinaisons du fichier (sans dn) ne voient rien ;
 `--combinaisons dn=3` trouve la faute, sur CN seule, et l'attribue à dn. Avec
 `dn=2` (−20, 20), tout échoue de la même façon : la faute est trouvée, mais le
 rapport conclut « lecture fausse » au lieu de l'attribuer à dn.
