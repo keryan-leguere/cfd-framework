@@ -69,7 +69,7 @@ def derivees(aero: Any, base: dict[str, Any], machs: np.ndarray, altitude: float
     centre = aero.calculer(aero.plan({**base, "altitude": altitude}, mach=machs))
     for nom in (*AMORTISSEMENT, "idomai"):
         out[nom] = centre[nom].to_numpy()
-    out["lref"] = centre["elem_lref"].to_numpy()
+    out["lref"] = aero.l_ref
     return out
 
 
@@ -89,8 +89,8 @@ def foyers(d: pd.DataFrame, x_g: float) -> pd.DataFrame:
     return d
 
 
-def centre_de_poussee(s: pd.DataFrame, x_g: float, *, alpha_min: float = 1.0) -> pd.Series:
+def centre_de_poussee(s: pd.DataFrame, x_g: float, l_ref: float, *, alpha_min: float = 1.0) -> pd.Series:
     """``x_CP(α) = x_G + L·Cm/CN`` ; NaN pour |α| < ``alpha_min`` (0/0 à α = 0)."""
     with np.errstate(divide="ignore", invalid="ignore"):
-        x = x_g + s["elem_lref"] * s["Cm"] / s["CN"]
+        x = x_g + l_ref * s["Cm"] / s["CN"]
     return x.where(s["alpha"].abs() >= alpha_min)

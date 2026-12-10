@@ -30,16 +30,24 @@ DOSSIER = MODELE_AERO_DIR / "CARACTERISTIQUE_MODELE"
 if str(DOSSIER) not in sys.path:
     sys.path.insert(0, str(DOSSIER))
 
-from carac import dynamique, equilibre, specs, stabilite  # noqa: E402
+from carac import contrat, dynamique, equilibre, specs, stabilite  # noqa: E402
+from carac.aero import NOMS, Aero  # noqa: E402
 from carac.figures import _virgule  # noqa: E402
+from carac.modele import (  # noqa: E402
+    ENTREES,
+    SORTIES_CONTROLE,
+    SORTIES_REQUISES,
+    ErreurModele,
+    Source,
+    charger_source,
+)
 from carac.vehicule import ErreurVehicule, lire_vehicule  # noqa: E402
 
 
 def _modele_construit() -> bool:
-    sys.path.insert(0, str(MODELE_AERO_DIR / "PYTHON" / "2_SURCOUCHE"))
     try:
-        importlib.import_module("modele_aero").ModeleAero()
-    except Exception:  # module absent, non construit ou illisible : on saute
+        charger_source()
+    except ErreurModele:  # module absent, non construit ou illisible : on saute
         return False
     return True
 
@@ -95,8 +103,8 @@ def test_foyer_et_marge() -> None:
 
 
 def test_centre_de_poussee_masque_les_petites_incidences() -> None:
-    s = pd.DataFrame({"alpha": [0.0, 0.5, 5.0], "elem_lref": 0.2, "Cm": [0.0, -0.01, -0.1], "CN": [0.0, 0.02, 0.2]})
-    x = stabilite.centre_de_poussee(s, 1.25)
+    s = pd.DataFrame({"alpha": [0.0, 0.5, 5.0], "Cm": [0.0, -0.01, -0.1], "CN": [0.0, 0.02, 0.2]})
+    x = stabilite.centre_de_poussee(s, 1.25, 0.2)
     assert math.isnan(x.iloc[0]) and math.isnan(x.iloc[1])
     assert x.iloc[2] == pytest.approx(1.25 - 0.1)
 
@@ -141,7 +149,7 @@ def test_ecritures_a_la_francaise() -> None:
 
 def test_vehicule_incomplet_donne_des_avertissements(tmp_path: Path) -> None:
     f = tmp_path / "v.yaml"
-    f.write_text("nom: essai\nrepere: {nez_modele_mm: 4900.0}\nconfigurations:\n  PLEIN: {masse: 60.0, xg_mm: -3650.0}\nbizarre: 1\n",
+    f.write_text("nom: essai\nconfigurations:\n  PLEIN: {masse: 60.0, xg_mm: -3650.0}\nbizarre: 1\n",
                  encoding="utf-8")
     v = lire_vehicule(f)
     sections = {s for s, _ in v.avertissements}
@@ -161,16 +169,202 @@ def test_vehicule_illisible(tmp_path: Path) -> None:
 
 
 def test_positions_au_nez_en_frd(tmp_path: Path) -> None:
-    """Origine au nez, x vers l'avant : sans la position du nez on refuse, un CDG devant le nez est écarté."""
+    """Origine au nez, x vers l'avant : un CDG devant le nez est écarté ; l'ancienne section « repere » est signalée."""
     f = tmp_path / "v.yaml"
-    f.write_text("configurations:\n  PLEIN: {masse: 60.0, xg_mm: -3650.0}\n", encoding="utf-8")
-    with pytest.raises(ErreurVehicule, match="nez_modele_mm"):
-        lire_vehicule(f)
     f.write_text("repere: {nez_modele_mm: 4900.0}\nconfigurations:\n"
                  "  PLEIN: {masse: 60.0, xg_mm: -3650.0}\n  FAUX: {masse: 60.0, xg_mm: 1250.0}\n", encoding="utf-8")
     v = lire_vehicule(f)
     assert list(v.configurations) == ["PLEIN"] and v.configurations["PLEIN"].xg == pytest.approx(-3.65)
-    assert any(s == "configurations.FAUX" for s, _ in v.avertissements)
+    assert {"configurations.FAUX", "repere"} <= {s for s, _ in v.avertissements}
+
+
+def test_grilles_gardent_le_neutre(tmp_path: Path) -> None:
+    """Dérivées, écarts et gains se réfèrent à 0 : ajouté s'il manque, gardé par le mode rapide."""
+    f = tmp_path / "v.yaml"
+    f.write_text("etude: {alpha: [-3, -1, 1, 3], braquage: {de: -3, a: 12, pas: 1}}\n", encoding="utf-8")
+    v = lire_vehicule(f)
+    assert v.grilles.alpha.tolist() == [-3, -1, 0, 1, 3] and any("0 ajouté" in m for _, m in v.avertissements)
+    assert 0.0 in v.grilles.reduites().braquage
+
+
+# -- le branchement d'un modèle ------------------------------------------------------------
+
+
+EXTERNE = DOSSIER / "EXEMPLE_EXTERNE" / "mon_modele.py"
+LREF, SREF = 0.15, 0.0176715
+
+
+def _externe() -> Source:
+    return charger_source(f"{EXTERNE}:calcul_aero", {"lref": LREF, "sref": SREF})
+
+
+def _controles(fonction: Any, **reference: float) -> list[contrat.Controle]:
+    source = Source(fonction, reference.get("lref", LREF), reference.get("sref", SREF))
+    return contrat.verifier(Aero(source), [0.6, 1.2, 2.0], {"xcdg": -1.8, "ipropu": 1})
+
+
+def test_noms_standard_partout_les_memes() -> None:
+    """Une seule forme standard : celle des outils, celle de la surcouche livrée, celle que carac demande."""
+    sys.path.insert(0, str(MODELE_AERO_DIR / "OUTILS"))
+    try:
+        sq = importlib.import_module("squelettes")
+    finally:
+        sys.path.remove(str(MODELE_AERO_DIR / "OUTILS"))
+    assert list(NOMS.values()) and set(NOMS.values()) == set(ENTREES) == set(sq.PARAMETRES_STANDARD)
+    assert set(SORTIES_REQUISES) | set(SORTIES_CONTROLE) == set(sq.SORTIES_STANDARD)
+    assert list(ENTREES) == list(sq.PARAMETRES_STANDARD)
+
+
+def test_modele_externe_conforme_et_physique_retrouvee() -> None:
+    """Foyer à 0,75 m du culot d'une fusée de 3 m, gouvernes à 0,15 m : lus tels quels depuis le nez."""
+    controles = {c.nom: c for c in _controles(_externe().fonction)}
+    assert not contrat.fautes(list(controles.values()))
+    assert controles["Foyer en tangage (alpha)"].detail == controles["Foyer en lacet (beta)"].detail == "x = −2,25 m du nez"
+    assert controles["Gouvernes en tangage (DM)"].detail == "x = −2,85 m du nez"
+    aero = Aero(_externe())
+    d = stabilite.foyers(stabilite.derivees(aero, {"xcdg": -1.8}, np.array([0.6, 2.0])), -1.8)
+    assert d["marge"].to_numpy() == pytest.approx([3.0, 3.0]) and d["x_foyer"].to_numpy() == pytest.approx([-2.25, -2.25])
+
+
+def _avec(**entrees: Any) -> Any:
+    """Le modèle externe, ses **entrées** mal lues : la faute type d'un adaptateur."""
+    def fonction(df: pd.DataFrame) -> pd.DataFrame:
+        sortie = _externe().fonction(df.assign(**{c: f(df) for c, f in entrees.items()}))
+        return sortie.assign(iDomai=1)
+    return fonction
+
+
+def _sortie(**sorties: Any) -> Any:
+    """Le modèle externe, des **sorties** fausses."""
+    def fonction(df: pd.DataFrame) -> pd.DataFrame:
+        s = _externe().fonction(df)
+        return s.assign(**{c: f(s, df) for c, f in sorties.items()})
+    return fonction
+
+
+ROTATIONS = ("P_deg", "Q_deg", "R_deg", "alpha_point", "beta_point")
+
+
+@pytest.mark.parametrize(("fonction", "nom", "explication"), [
+    (_avec(xcdg=lambda d: 0.0 * d["xcdg"]), "Cm au CDG, xcdg", "pas transportés"),
+    (_avec(xcdg=lambda d: -d["xcdg"]), "Cm au CDG, xcdg", "signe inversé"),
+    (_avec(xcdg=lambda d: d["xcdg"] / 1000.0), "Cm au CDG, xcdg", "mm au lieu de m"),
+    (_avec(xcdg=lambda d: d["xcdg"] * 1000.0), "Cn au CDG, xcdg", "m au lieu de mm"),
+    (_avec(ycdg=lambda d: -d["ycdg"]), "Cl au CDG, ycdg", "signe inversé"),
+    (_avec(zcdg=lambda d: -d["zcdg"]), "Cm au CDG, zcdg", "signe inversé"),
+    (_avec(**{r: (lambda d, r=r: np.degrees(d[r])) for r in ROTATIONS}), "Cmq", "deg/s"),
+    (_avec(**{r: (lambda d, r=r: np.radians(d[r])) for r in ROTATIONS}), "Cnr", "convertie deux fois"),
+    (_avec(**{r: (lambda d, r=r: 2.0 * d[r]) for r in ROTATIONS}), "Clp", "L/V"),
+    (_avec(beta_point=lambda d: 0.0 * d["beta_point"]), "Cnbp", "n'entre pas"),
+    (_sortie(CN=lambda s, d: -s["CN"]), "CN_tot sans rotation", "signe inversé"),
+    (_sortie(Fz=lambda s, d: -s["Fz"]), "Fz", "signe inversé"),
+    (_sortie(Cm=lambda s, d: s["Cm_tot"] + 0.1), "Cm_tot sans rotation", "écart"),
+    (_sortie(CY=lambda s, d: s["CY"].where(d.index < 3)), "CY_tot sans rotation", "non finie"),
+])
+def test_contrat_nomme_l_erreur_de_convention(fonction: Any, nom: str, explication: str) -> None:
+    fautes = {c.nom: c.detail for c in contrat.fautes(_controles(fonction))}
+    assert nom in fautes and explication in fautes[nom], fautes
+
+
+def test_contrat_references_et_etat_garde() -> None:
+    fonction = _externe().fonction
+    assert {"Fx", "Fy", "Fz"} <= {c.nom for c in contrat.fautes(_controles(fonction, sref=2 * SREF))}
+    assert {"My", "Mz", "Cmq", "Cm au CDG, xcdg"} <= {c.nom for c in contrat.fautes(_controles(fonction, lref=2 * LREF))}
+
+    def a_memoire(df: pd.DataFrame) -> pd.DataFrame:  # chaque ligne garde un peu de la précédente
+        s = fonction(df)
+        return s.assign(CN=s["CN"] + 0.1 * s["CN"].shift(fill_value=0.0))
+
+    assert "Une ligne, un point" in {c.nom for c in contrat.fautes(_controles(a_memoire))}
+    inverse = _sortie(Cm=lambda s, d: -s["Cm"], Cm_tot=lambda s, d: -s["Cm_tot"], My=lambda s, d: -s["My"])
+    assert "Cm au CDG, xcdg" in {c.nom for c in contrat.fautes(_controles(inverse))}
+
+
+@pytest.mark.parametrize(("fonction", "message"), [
+    (lambda f, d: f(d).iloc[1:], "une par entrée"),
+    (lambda f, d: f(d).to_numpy(), "DataFrame"),
+    (lambda f, d: f(d).rename(columns={"iDomai": "idomai"}), "idomai → iDomai"),
+    (lambda f, d: f(d).drop(columns="Cmap"), "Cmap"),
+    (lambda f, d: f(d).assign(iDomai=0.5), "entier"),
+    (lambda f, d: pd.concat([d, f(d)], axis=1).sort_values("Mach"), "réordonnées"),
+    (lambda f, d: pd.concat([d.assign(alpha_deg=np.radians(d["alpha_deg"])), f(d)], axis=1), "alpha_deg"),
+])
+def test_forme_de_la_sortie_controlee_a_chaque_appel(fonction: Any, message: str) -> None:
+    aero = Aero(Source(lambda d: fonction(_externe().fonction, d), LREF, SREF))
+    with pytest.raises(ErreurModele, match=message):
+        aero.calculer(aero.plan({"xcdg": -1.8}, alpha=[3.0, 1.0], mach=[2.0, 0.6]))
+
+
+def test_colonnes_de_controle_facultatives() -> None:
+    """Sans totaux ni efforts, la carte se fait ; ce qu'ils vérifiaient est signalé, pas passé sous silence."""
+    controles = _controles(lambda d: _externe().fonction(d)[list(SORTIES_REQUISES)])
+    assert not contrat.fautes(controles)
+    assert {"Fx", "My", "Cm_tot sans rotation"} <= {c.nom for c in controles if c.etat == contrat.A_REGARDER}
+
+
+def test_sources_refusees(tmp_path: Path) -> None:
+    with pytest.raises(ErreurModele, match="lref et sref"):
+        charger_source(f"{EXTERNE}:calcul_aero")
+    with pytest.raises(ErreurModele, match="pas de fonction"):
+        charger_source(f"{EXTERNE}:autre", {"lref": 1.0, "sref": 1.0})
+    with pytest.raises(ErreurModele, match="quelle fonction"):
+        charger_source(str(EXTERNE))
+    with pytest.raises(ErreurModele, match="introuvable"):
+        charger_source(tmp_path / "rien")
+    (tmp_path / "casse.py").write_text("import module_absent\n")
+    with pytest.raises(ErreurModele, match="module_absent"):
+        charger_source(f"{tmp_path / 'casse.py'}:f", {"lref": 1.0, "sref": 1.0})
+
+
+def test_avertissement_du_modele_repris_une_fois() -> None:
+    import warnings as w
+
+    def bavard(df: pd.DataFrame) -> pd.DataFrame:
+        w.warn("hors table", stacklevel=1)
+        return _externe().fonction(df)  # type: ignore[no-any-return]
+
+    recus: list[tuple[str, str]] = []
+    aero = Aero(Source(bavard, LREF, SREF), avertir=lambda s, m: recus.append((s, m)))
+    aero.calculer(aero.plan({}, mach=[1.0]))
+    assert recus == [("modele", "le modèle avertit : hors table")]
+
+
+def test_dispersions_d_une_fonction_externe(tmp_path: Path) -> None:
+    """Un argument ``n_tirage`` suffit : le tirage varie le moins vite, colonne ``tirage`` rendue."""
+    (tmp_path / "disp.py").write_text(
+        f"import sys\nsys.path.insert(0, {str(EXTERNE.parent)!r})\nimport numpy as np, pandas as pd\nimport mon_modele\n"
+        "def calcul_aero(df, n_tirage=None, graine=None):\n"
+        "    if n_tirage is None:\n        return mon_modele.calcul_aero(df)\n"
+        "    b = np.random.default_rng(graine).normal(size=n_tirage)\n"
+        "    return pd.concat([mon_modele.calcul_aero(df).assign(tirage=i + 1, CA=lambda s: s.CA + b[i]) "
+        "for i in range(n_tirage)], ignore_index=True)\n")
+    aero = Aero(charger_source(f"{tmp_path / 'disp.py'}:calcul_aero", {"lref": LREF, "sref": SREF}))
+    plan = aero.plan({"xcdg": -1.8}, mach=[0.6, 2.0], alpha=[0.0, 4.0])
+    s = aero.calculer(plan, 3, graine=1)
+    assert s["tirage"].tolist() == [1] * 4 + [2] * 4 + [3] * 4 and s["mach"].tolist() == plan["mach"].tolist() * 3
+    assert s.groupby("tirage")["CA"].first().nunique() == 3
+
+
+def test_script_sur_le_modele_externe(tmp_path: Path) -> None:
+    """Sans Fortran : l'exemple livré, du YAML au site."""
+    yaml = DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml"
+    assert _main()(["--vehicule", str(yaml), "--controler"]) == 0
+    assert _main()(["--vehicule", str(yaml), "--rapide", "--site-seul", "--sortie", str(tmp_path)]) == 0
+    resume = (tmp_path / "RESUME.txt").read_text(encoding="utf-8")
+    assert "Modèle maison 0.1" in resume and "3,00" in resume and "−2,250" in resume
+
+
+def test_script_refuse_un_modele_faux(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "faux.py").write_text(
+        f"import sys\nsys.path.insert(0, {str(EXTERNE.parent)!r})\nimport mon_modele\n"
+        "def calcul_aero(df):\n    return mon_modele.calcul_aero(df.assign(xcdg=-df['xcdg']))\n")
+    yaml = tmp_path / "v.yaml"
+    yaml.write_text((DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml").read_text().replace("mon_modele.py", "faux.py"))
+    commun = ["--vehicule", str(yaml), "--rapide", "--site-seul", "--sortie", str(tmp_path / "S"), "--sections", "D"]
+    assert _main()(commun) == 2 and not (tmp_path / "S").exists()
+    assert "signe inversé" in " ".join(capsys.readouterr().out.split())
+    assert _main()([*commun, "--passer-outre"]) == 0
+    assert "à ne pas croire" in (tmp_path / "S" / "RESUME.txt").read_text(encoding="utf-8")
 
 
 # -- de bout en bout ---------------------------------------------------------------------
@@ -194,7 +388,7 @@ def test_script_rapide_vehicule_livre(tmp_path: Path) -> None:
 @avec_modele
 def test_script_va_au_bout_sans_donnees_hors_aero(tmp_path: Path) -> None:
     f = tmp_path / "v.yaml"
-    f.write_text("nom: essai\nrepere: {nez_modele_mm: 4900.0}\nconfigurations:\n  PLEIN: {masse: 62.0, xg_mm: -3650.0, ipropu: 1}\n",
+    f.write_text("nom: essai\nconfigurations:\n  PLEIN: {masse: 62.0, xg_mm: -3650.0, ipropu: 1}\n",
                  encoding="utf-8")
     sortie = tmp_path / "SORTIE"
     code = _main()(["--rapide", "--vehicule", str(f), "--sections", "D", "G", "H", "--sortie", str(sortie),
@@ -208,10 +402,8 @@ def test_script_va_au_bout_sans_donnees_hors_aero(tmp_path: Path) -> None:
 
 @avec_modele
 def test_marge_du_modele_coherente_avec_le_foyer() -> None:
-    from carac.aero import Aero, charger_modele
-
     v = lire_vehicule(DOSSIER / "vehicule.yaml")
-    aero = Aero(charger_modele(), v.nez_modele_mm)
+    aero = Aero(charger_source())
     for c in v.configurations.values():
         d = stabilite.foyers(stabilite.derivees(aero, aero.config(c), np.array([0.5, 1.1, 1.8])), c.xg)
         assert np.allclose((c.xg - d["x_foyer"]) / aero.l_ref, d["marge"])
@@ -219,27 +411,24 @@ def test_marge_du_modele_coherente_avec_le_foyer() -> None:
 
 
 @avec_modele
-def test_cdg_converti_du_nez_vers_le_repere_du_modele() -> None:
-    """Le point de référence des tables (1 200 mm depuis la base, nez à 4 900) est à −3,700 m du nez ; y et z changent de signe."""
-    from carac.aero import Aero, charger_modele
-
+def test_modele_livre_conforme_et_cdg_en_metres() -> None:
+    """Le point de référence des tables (1,2 m du culot, nez à 4,9 m) est à −3,700 m du nez ; mm du YAML → m."""
     v = lire_vehicule(DOSSIER / "vehicule.yaml")
-    aero = Aero(charger_modele(), v.nez_modele_mm)
-    assert aero.x_ref == pytest.approx(-3.7)
-    assert aero.config(v.configurations["PLEIN"])["xg_mm"] == pytest.approx(1250.0)
+    aero = Aero(charger_source(MODELE_AERO_DIR))
+    assert aero.x_ref == -3.7
+    assert aero.config(v.configurations["PLEIN"]) == {"xcdg": -3.65, "ycdg": 0.0, "zcdg": 0.0, "ipropu": 1}
+    assert not contrat.fautes(contrat.verifier(aero, [0.5, 1.1, 1.8], aero.config(v.configurations["PLEIN"])))
 
 
 @avec_modele
 def test_amortissement_lu_egal_a_la_pente_des_totaux() -> None:
     """Cmq, Clp, Cnr en sortie du modèle = la dérivée des coefficients totaux par la vitesse réduite."""
-    from carac.aero import Aero, charger_modele
-
     v = lire_vehicule(DOSSIER / "vehicule.yaml")
-    aero = Aero(charger_modele(), v.nez_modele_mm)
+    aero = Aero(charger_source())
     point = {**aero.neutre(), **aero.config(v.configurations["PLEIN"]), "mach": 0.8, "alpha": 3.0, "altitude": 0.0}
-    nul = aero.modele.calcul_aero(pd.DataFrame([point])).iloc[0]
+    nul = aero.calculer(pd.DataFrame([point])).iloc[0]
     for vitesse, total, derivee in (("p", "Cl", "Clp"), ("q", "Cm", "Cmq"), ("r", "Cn", "Cnr")):
-        d = aero.modele.calcul_aero(pd.DataFrame([{**point, vitesse: 10.0}])).iloc[0]
+        d = aero.calculer(pd.DataFrame([{**point, vitesse: 10.0}])).iloc[0]
         reduite = math.radians(10.0) * aero.l_ref / (2.0 * d["vitesse"])
         assert (d[f"{total}_tot"] - nul[f"{total}_tot"]) / reduite == pytest.approx(d[derivee], rel=1e-9)
 

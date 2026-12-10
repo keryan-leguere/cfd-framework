@@ -24,27 +24,27 @@ tirage:
   methode: lhs
 
 commun:
-  mach:        0.8
-  alpha:       0.0
-  beta:        0.0
-  altitude:    0.0
-  dl:          0.0
-  dm:          5.0
-  dn:          0.0
-  ipropu:      1
-  pp1:         0.0
-  pp2:         0.0
-  pp3:         0.0
-  p:           0.0
-  q:           0.0
-  r:           0.0
+  Mach:        0.8
+  Altitude_m:  0.0
+  alpha_deg:   0.0
+  beta_deg:    0.0
+  DL:          0.0
+  DM:          5.0
+  DN:          0.0
+  P_deg:       0.0
+  Q_deg:       0.0
+  R_deg:       0.0
   alpha_point: 0.0
   beta_point:  0.0
-  xg_mm:       1200.0
-  yg_mm:       0.0
-  zg_mm:       0.0
+  xcdg:        -3.7     # CDG en m depuis le nez, axes FRD : négatif
+  ycdg:        0.0
+  zcdg:        0.0
+  iPropu:      1
+  PP1:         0.0
+  PP2:         0.0
+  PP3:         0.0
 
 pdv:
   - nom: polaire_alpha
-    mach:  [0.8, 1.2]
-    alpha: {de: -10, a: 10, pas: 2}
+    Mach:      [0.8, 1.2]
+    alpha_deg: {de: -10, a: 10, pas: 2}

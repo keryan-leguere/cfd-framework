@@ -1,4 +1,4 @@
-"""Surcouche du modèle aéro : des paramètres d'usage en entrée, des grandeurs d'usage en sortie.
+"""Surcouche du modèle aéro : la forme standard, des paramètres de vol aux coefficients et aux efforts.
 
     sys.path.insert(0, "PYTHON/2_SURCOUCHE")
     from modele_aero import ModeleAero
@@ -6,21 +6,18 @@
     modele = ModeleAero()
     modele.calcul_aero(df)                             # nominal
     modele.calcul_aero(df, n_tirage=300, graine=1)     # dispersé
+    modele.calcul_aero(df, verbose=False)              # sans affichage
 
-Colonnes rendues, dans l'ordre :
+**Repère** : axes corps FRD (x vers l'avant, y à droite, z vers le bas), origine au **nez** ;
+``xcdg, ycdg, zcdg`` en mètres, donc ``xcdg`` < 0. Les moments sont rendus **au CDG**.
 
-1. les colonnes de ``df`` : les ``PARAMETRES``, et celles qu'on a ajoutées (nom de cas…) ;
-2. les ``SORTIES`` : CA, CN, CY, Cl, Cm, Cn, efforts, domaine… ;
-3. les arguments du Fortran, préfixés ``elem_`` (``elem_xg``, ``elem_vit``…) ;
-4. ses sorties et ses sondes, préfixées ``elem_`` (``elem_cx``, ``elem_valid_tab_cx``…).
+Colonnes rendues, dans l'ordre : celles de ``df`` (les ``PARAMETRES`` et celles qu'on a
+ajoutées), ``tirage`` et ``i_disp``, les ``SORTIES``, puis le Fortran préfixé ``elem_`` :
+ses arguments (``elem_xg``, ``elem_vit``…), ses sorties et ses sondes.
 
-Rien n'est modélisé ici : convertir (``vers_elementaire``), renommer et enrichir
-(``vers_sorties``). L'aérodynamique, l'amortissement, les efforts et le domaine
-sont calculés par le Fortran ; l'atmosphère par cfd-atm. C'est cette classe que
-``CARACTERISTIQUE_MODELE/`` utilise.
-
-Pour un autre code, quatre choses à réécrire : ``PARAMETRES``, ``SORTIES``,
-``vers_elementaire`` et ``vers_sorties`` (OUTILS/generer_surcouche.py en écrit le squelette).
+Rien n'est modélisé ici : convertir (``vers_elementaire``) et renommer (``vers_sorties``).
+L'aérodynamique est calculée par le Fortran, l'atmosphère par cfd-atm. C'est cette classe
+que ``CARACTERISTIQUE_MODELE/`` utilise ; OUTILS/generer_surcouche.py écrit ce fichier.
 """
 
 from __future__ import annotations
@@ -35,6 +32,8 @@ import numpy as np
 import pandas as pd
 from cfd_atm import AtmosphereModel
 from cfd_atm.core.constants import GAMMA, H_TOP, R_AIR
+
+from cfd_validation import SuiviCalcul
 
 PYTHON = Path(__file__).resolve().parents[1]
 for dossier in (PYTHON, PYTHON / "1_ELEMENTAIRE"):
@@ -51,112 +50,109 @@ ATMOSPHERE = AtmosphereModel.isa()
 
 
 def atmosphere(altitude: pd.Series) -> dict[str, Any]:
-    """Température (K), pression (Pa), masse volumique (kg/m³) et vitesse du son (m/s), par cfd-atm."""
+    """Masse volumique (kg/m³) et vitesse du son (m/s) à l'altitude (m), par cfd-atm."""
     h = altitude.to_numpy(dtype=float)
     if not np.all((h >= 0.0) & (h <= H_TOP)):
-        raise ErreurModele(f"altitude hors de [0, {H_TOP:g}] m (cfd-atm)")
+        raise ErreurModele(f"Altitude_m hors de [0, {H_TOP:g}] m (cfd-atm)")
     t, p = ATMOSPHERE.temperature(h), ATMOSPHERE.pressure_geopotential(h)
-    return {"temperature": t, "pression": p, "rho": p / (R_AIR * t), "son": np.sqrt(GAMMA * R_AIR * t)}
+    return {"rho": p / (R_AIR * t), "son": np.sqrt(GAMMA * R_AIR * t)}
 
 
 class ModeleAero:
     """``calcul_aero`` : ``PARAMETRES`` → ``SORTIES``, à travers ``ModeleAeroElementaire``."""
 
-    #: Les paramètres de ``calcul_aero``, tous obligatoires : (référence, min, max, sens).
-    #: Ni la référence ni les bornes ne servent à calculer : la première est le point des
-    #: exemples, les secondes l'affichage du domaine. C'est le Fortran qui juge (``idomai``).
+    #: Abscisse du nez dans le repère du Fortran (m, x vers l'avant) : la seule donnée qui les relie.
+    X_NEZ: ClassVar[float] = 4.9
+    #: Les paramètres, tous obligatoires : (référence, min, max, sens). Ni la référence ni les bornes
+    #: ne servent à calculer (exemples, affichage du domaine) : c'est le Fortran qui juge (iDomai).
     PARAMETRES: ClassVar[dict[str, tuple[Any, Any, Any, str]]] = {
-        "mach":        (0.8,       0.3,     2.0, "nombre de Mach"),
-        "alpha":       (0.0,     -20.0,    20.0, "incidence (deg)"),
-        "beta":        (0.0,     -10.0,    10.0, "dérapage (deg)"),
-        "altitude":    (0.0,       0.0, 20000.0, "altitude géopotentielle, atmosphère standard (m)"),
-        "dl":          (0.0,     -20.0,    20.0, "braquage en roulis (deg)"),
-        "dm":          (0.0,     -20.0,    20.0, "braquage en tangage (deg)"),
-        "dn":          (0.0,     -20.0,    20.0, "braquage en lacet (deg)"),
-        "ipropu":      (0,           0,       1, "propulsion : 0 éteinte, 1 allumée"),
-        "pp1":         (0.0,      None,    None, "paramètre propulsif 1"),
-        "pp2":         (0.0,      None,    None, "paramètre propulsif 2"),
-        "pp3":         (0.0,      None,    None, "paramètre propulsif 3"),
-        "p":           (0.0,    -360.0,   360.0, "vitesse de roulis, axes corps FRD (deg/s)"),
-        "q":           (0.0,    -360.0,   360.0, "vitesse de tangage, axes corps FRD (deg/s)"),
-        "r":           (0.0,    -360.0,   360.0, "vitesse de lacet, axes corps FRD (deg/s)"),
-        "alpha_point": (0.0,    -180.0,   180.0, "dérivée de l'incidence (deg/s)"),
-        "beta_point":  (0.0,    -180.0,   180.0, "dérivée du dérapage (deg/s)"),
-        "xg_mm":       (1200.0, 1000.0,  1400.0, "CDG, axes corps FLU : x vers l'avant (mm)"),
-        "yg_mm":       (0.0,     -50.0,    50.0, "CDG, axes corps FLU : y vers la gauche (mm)"),
-        "zg_mm":       (0.0,     -50.0,    50.0, "CDG, axes corps FLU : z vers le haut (mm)"),
+        "Mach":        (0.8,  0.3,    2.0,     "nombre de Mach"),
+        "Altitude_m":  (0.0,  0.0,    20000.0, "altitude géopotentielle, atmosphère standard (m)"),
+        "alpha_deg":   (0.0,  -20.0,  20.0,    "incidence (deg)"),
+        "beta_deg":    (0.0,  -10.0,  10.0,    "dérapage (deg)"),
+        "DL":          (0.0,  -20.0,  20.0,    "braquage en roulis (deg)"),
+        "DM":          (0.0,  -20.0,  20.0,    "braquage en tangage (deg)"),
+        "DN":          (0.0,  -20.0,  20.0,    "braquage en lacet (deg)"),
+        "P_deg":       (0.0,  -360.0, 360.0,   "vitesse de roulis (deg/s)"),
+        "Q_deg":       (0.0,  -360.0, 360.0,   "vitesse de tangage (deg/s)"),
+        "R_deg":       (0.0,  -360.0, 360.0,   "vitesse de lacet (deg/s)"),
+        "alpha_point": (0.0,  -180.0, 180.0,   "dérivée de l'incidence (deg/s)"),
+        "beta_point":  (0.0,  -180.0, 180.0,   "dérivée du dérapage (deg/s)"),
+        "xcdg":        (-3.7, -3.9,   -3.5,    "CDG depuis le nez, x vers l'avant (m) : négatif"),
+        "ycdg":        (0.0,  -0.05,  0.05,    "CDG depuis le nez, y à droite (m)"),
+        "zcdg":        (0.0,  -0.05,  0.05,    "CDG depuis le nez, z vers le bas (m)"),
+        "iPropu":      (0,    0,      1,       "propulsion : 0 éteinte, 1 allumée"),
+        "PP1":         (0.0,  None,   None,    "paramètre propulsif 1"),
+        "PP2":         (0.0,  None,   None,    "paramètre propulsif 2"),
+        "PP3":         (0.0,  None,   None,    "paramètre propulsif 3"),
     }
     #: Paramètres que ce code n'utilise pas : une valeur non nulle donne un avertissement.
-    PARAMETRES_IGNORES: ClassVar[tuple[str, ...]] = ("dl", "pp1", "pp2", "pp3")
+    PARAMETRES_IGNORES: ClassVar[tuple[str, ...]] = ("DL", "PP1", "PP2", "PP3")
 
-    #: Les sorties de ``calcul_aero``, dans l'ordre des colonnes.
+    #: Les sorties, dans l'ordre des colonnes.
     SORTIES: ClassVar[dict[str, str]] = {
-        "CA":           "coefficient axial, positif vers l'arrière",
-        "CN":           "coefficient normal, positif vers le haut",
-        "CY":           "coefficient latéral, positif vers la droite",
-        "Cl":           "moment de roulis au CDG, statique",
-        "Cm":           "moment de tangage au CDG, statique",
-        "Cn":           "moment de lacet au CDG, statique",
-        "Cx":           "traînée, axes aérodynamiques (plan d'incidence)",
-        "Cz":           "portance, axes aérodynamiques (plan d'incidence)",
-        "finesse":      "Cz / Cx",
-        "Clp":          "amortissement en roulis, dérivée par p réduite (1/rad)",
-        "Cmq":          "amortissement en tangage, dérivée par q réduite (1/rad)",
-        "Cmap":         "amortissement en tangage, dérivée par alpha_point réduite (1/rad)",
-        "Cnr":          "amortissement en lacet, dérivée par r réduite (1/rad)",
-        "Cnbp":         "amortissement en lacet, dérivée par beta_point réduite (1/rad)",
-        "Cl_tot":       "moment de roulis au CDG, amortissement compris",
-        "Cm_tot":       "moment de tangage au CDG, amortissement compris",
-        "Cn_tot":       "moment de lacet au CDG, amortissement compris",
-        "fx":           "effort axial, axes corps FRD (N)",
-        "fy":           "effort latéral, axes corps FRD (N)",
-        "fz":           "effort normal, axes corps FRD (N)",
-        "mx":           "moment de roulis au CDG, amortissement compris (N·m)",
-        "my":           "moment de tangage au CDG, amortissement compris (N·m)",
-        "mz":           "moment de lacet au CDG, amortissement compris (N·m)",
-        "temperature":  "température de l'air (K)",
-        "pression":     "pression statique (Pa)",
-        "rho":          "masse volumique de l'air (kg/m³)",
-        "son":          "vitesse du son (m/s)",
-        "vitesse":      "vitesse par rapport à l'air (m/s)",
-        "pdyn":         "pression dynamique (Pa)",
-        "idomai":       "domaine de vol, numéro rendu par le Fortran",
-        "domaine":      "domaine de vol, en clair",
-        "etat":         "état du calcul, en clair",
-        "modele":       "nom du modèle",
-        "version":      "version du modèle",
-        "bibliotheque": "module f2py appelé",
+        "CA":     "coefficient axial, statique, positif vers l'arrière (CA = −CX)",
+        "CN":     "coefficient normal, statique, positif vers le haut (CN = −CZ)",
+        "CY":     "coefficient latéral, statique, positif à droite",
+        "Cl":     "moment de roulis au CDG, statique",
+        "Cm":     "moment de tangage au CDG, statique, positif à cabrer",
+        "Cn":     "moment de lacet au CDG, statique, positif nez à droite",
+        "Clp":    "amortissement : roulis dû à P, par P·L/2V (1/rad)",
+        "Clr":    "amortissement croisé : roulis dû à R, par R·L/2V (1/rad)",
+        "Cmq":    "amortissement : tangage dû à Q, par Q·L/2V (1/rad)",
+        "Cnp":    "amortissement croisé : lacet dû à P, par P·L/2V (1/rad)",
+        "Cnr":    "amortissement : lacet dû à R, par R·L/2V (1/rad)",
+        "Cmap":   "amortissement temporel : tangage dû à alpha_point, par alpha_point·L/2V (1/rad)",
+        "Cnbp":   "amortissement temporel : lacet dû à beta_point, par beta_point·L/2V (1/rad)",
+        "CA_tot": "coefficient axial total",
+        "CN_tot": "coefficient normal total",
+        "CY_tot": "coefficient latéral total",
+        "Cl_tot": "moment de roulis au CDG, amortissement compris",
+        "Cm_tot": "moment de tangage au CDG, amortissement compris",
+        "Cn_tot": "moment de lacet au CDG, amortissement compris",
+        "Fx":     "effort axial, axes corps FRD (N)",
+        "Fy":     "effort latéral, axes corps FRD (N)",
+        "Fz":     "effort normal, axes corps FRD (N)",
+        "Mx":     "moment de roulis au CDG, amortissement compris (N·m)",
+        "My":     "moment de tangage au CDG, amortissement compris (N·m)",
+        "Mz":     "moment de lacet au CDG, amortissement compris (N·m)",
+        "iDomai": "domaine de vol, numéro ; 0 : hors domaine",
     }
-    #: ``idomai`` (rendu par AERCAL) et ``ierr``, en clair.
+    #: Sorties que ce code ne modélise pas : rendues à 0, la valeur que ses moments supposent.
+    SORTIES_NULLES: ClassVar[tuple[str, ...]] = ("Clr", "Cnp")
+
+    #: ``iDomai`` (0 : hors domaine) et le code d'erreur ``elem_ierr``, en clair.
     DOMAINES: ClassVar[dict[int, str]] = {
-        0: "hors domaine", 1: "subsonique", 2: "transsonique", 3: "supersonique"}
+        0: "hors domaine", 1: "subsonique", 2: "transsonique", 3: "supersonique",
+    }
     ETATS: ClassVar[dict[int, str]] = {
-        0: "nominal", 1: "modèle non initialisé",
-        2: "hors grille (saturé ou extrapolé)", 3: "propulsion inconnue", 4: "vitesse nulle"}
+        0: "nominal", 1: "modèle non initialisé", 2: "hors grille (saturé ou extrapolé)", 3: "propulsion inconnue", 4:
+        "vitesse nulle",
+    }
 
     def __init__(self, bibliotheque: ModuleType | str | None = None, dossier: str | Path | None = None, *,
-                 sondes: bool | None = None) -> None:
-        self.elementaire = ModeleAeroElementaire(bibliotheque, dossier, sondes=sondes)
+                 sondes: bool | None = None, verbose: bool = True) -> None:
+        self.elementaire = ModeleAeroElementaire(bibliotheque, dossier, sondes=sondes, verbose=verbose)
 
-    # -- à réécrire pour un autre code -----------------------------------------
+    # -- propre à ce code ----------------------------------------------------------
 
     def vers_elementaire(self, entrees: pd.DataFrame) -> pd.DataFrame:
-        """``PARAMETRES`` → arguments de AERCAL : CDG en m et axes FRD, vitesse et pression dynamique."""
-        atm = atmosphere(entrees["altitude"])
-        vitesse = entrees["mach"] * atm["son"]
+        """``PARAMETRES`` → arguments de AERCAL : CDG du nez à l'origine du Fortran, vitesse, pression dynamique."""
+        atm = atmosphere(entrees["Altitude_m"])
+        vitesse = entrees["Mach"] * atm["son"]
         return pd.DataFrame({
-            "mach":   entrees["mach"],
-            "alpha":  entrees["alpha"],
-            "beta":   entrees["beta"],
-            "xg":     entrees["xg_mm"] / 1000.0,
-            "yg":     0.0 - entrees["yg_mm"] / 1000.0,  # FLU → FRD ; 0.0 − y : pas de −0
-            "zg":     0.0 - entrees["zg_mm"] / 1000.0,
-            "ipropu": entrees["ipropu"],
-            "dm":     entrees["dm"],
-            "dn":     entrees["dn"],
-            "p":      entrees["p"],
-            "q":      entrees["q"],
-            "r":      entrees["r"],
+            "mach":   entrees["Mach"],
+            "alpha":  entrees["alpha_deg"],
+            "beta":   entrees["beta_deg"],
+            "xg":     (entrees["xcdg"] + self.X_NEZ).round(9),
+            "yg":     entrees["ycdg"],
+            "zg":     entrees["zcdg"],
+            "ipropu": entrees["iPropu"],
+            "dm":     entrees["DM"],
+            "dn":     entrees["DN"],
+            "p":      entrees["P_deg"],
+            "q":      entrees["Q_deg"],
+            "r":      entrees["R_deg"],
             "alphap": entrees["alpha_point"],
             "betap":  entrees["beta_point"],
             "vit":    vitesse,
@@ -164,25 +160,36 @@ class ModeleAero:
         })
 
     def vers_sorties(self, entrees: pd.DataFrame, elem: pd.DataFrame) -> pd.DataFrame:
-        """``SORTIES`` : sorties du Fortran (``elem``) renommées et changées d'axes, atmosphère, libellés."""
-        ca, cn = 0.0 - elem["cx"], 0.0 - elem["cz"]
-        alpha = np.radians(entrees["alpha"])
-        cx = ca * np.cos(alpha) + cn * np.sin(alpha)
-        cz = cn * np.cos(alpha) - ca * np.sin(alpha)
-        qsl = elem["pdyn"] * elem["sref"] * elem["lref"]
+        """``SORTIES`` : les sorties du Fortran (``elem``), renommées et au signe standard."""
+        qs = elem["pdyn"] * elem["sref"]
+        qsl = qs * elem["lref"]
         return pd.DataFrame({
-            "CA": ca, "CN": cn, "CY": elem["cy"],
-            "Cl": elem["cl"], "Cm": elem["cm"], "Cn": elem["cn"],
-            "Cx": cx, "Cz": cz, "finesse": cz / cx.where(cx != 0.0),
-            "Clp": elem["clp"], "Cmq": elem["cmq"], "Cmap": elem["cmap"], "Cnr": elem["cnr"], "Cnbp": elem["cnbp"],
-            "Cl_tot": elem["mx"] / qsl, "Cm_tot": elem["my"] / qsl, "Cn_tot": elem["mz"] / qsl,
-            **{c: elem[c] for c in ("fx", "fy", "fz", "mx", "my", "mz")},
-            **atmosphere(entrees["altitude"]),
-            "vitesse": elem["vit"], "pdyn": elem["pdyn"],
-            "idomai": elem["idomai"], "domaine": elem["idomai"].map(self.DOMAINES),
-            "etat": elem["ierr"].map(self.ETATS),
-            "modele": self.elementaire.NOM, "version": self.elementaire.VERSION,
-            "bibliotheque": self.elementaire.bibliotheque.__name__,
+            "CA":     0.0 - elem["cx"],
+            "CN":     0.0 - elem["cz"],
+            "CY":     elem["cy"],
+            "Cl":     elem["cl"],
+            "Cm":     elem["cm"],
+            "Cn":     elem["cn"],
+            "Clp":    elem["clp"],
+            "Clr":    0.0,
+            "Cmq":    elem["cmq"],
+            "Cnp":    0.0,
+            "Cnr":    elem["cnr"],
+            "Cmap":   elem["cmap"],
+            "Cnbp":   elem["cnbp"],
+            "CA_tot": 0.0 - elem["fx"] / qs,
+            "CN_tot": 0.0 - elem["fz"] / qs,
+            "CY_tot": elem["fy"] / qs,
+            "Cl_tot": elem["mx"] / qsl,
+            "Cm_tot": elem["my"] / qsl,
+            "Cn_tot": elem["mz"] / qsl,
+            "Fx":     elem["fx"],
+            "Fy":     elem["fy"],
+            "Fz":     elem["fz"],
+            "Mx":     elem["mx"],
+            "My":     elem["my"],
+            "Mz":     elem["mz"],
+            "iDomai": elem["idomai"],
         })
 
     # -- commun à tous les codes -------------------------------------------------
@@ -191,7 +198,9 @@ class ModeleAero:
         """Refuse un paramètre absent, un argument Fortran ou une sortie en entrée ; avertit d'un paramètre ignoré."""
         absents = [p for p in self.PARAMETRES if p not in entrees.columns]
         if absents:
-            raise ErreurModele(f"paramètre(s) absent(s) : {', '.join(absents)}")
+            proches = [str(c) for c in entrees.columns if str(c).lower() in {a.lower() for a in absents}]
+            raise ErreurModele(f"paramètre(s) absent(s) : {', '.join(absents)}"
+                               + (f" — la casse compte, lu : {', '.join(proches)}" if proches else ""))
         fortran = [a for a in self.elementaire.arguments_calcul if a in entrees.columns and a not in self.PARAMETRES]
         if fortran:
             raise ErreurModele(f"{', '.join(fortran)} : argument(s) du Fortran, calculés par vers_elementaire — "
@@ -199,18 +208,22 @@ class ModeleAero:
         sorties = [c for c in entrees.columns if c in (*self.SORTIES, "i_disp") or str(c).startswith(PREFIXE)]
         if sorties:
             raise ErreurModele(f"colonne(s) de sortie déjà présente(s) en entrée : {', '.join(sorties)}")
+        if (entrees["xcdg"] > 0.0).any():
+            warnings.warn("xcdg > 0 : CDG devant le nez (xcdg en m depuis le nez, négatif vers l'arrière)", stacklevel=3)
         for nom in self.PARAMETRES_IGNORES:
             if (entrees[nom] != 0).any():
                 warnings.warn(f"{nom} ({self.PARAMETRES[nom][-1]}) n'est pas pris en compte par ce code : le résultat "
                               f"est celui de {nom} = 0", stacklevel=3)
 
     def calcul_aero(self, entrees: pd.DataFrame, n_tirage: int | None = None, *, i_disp: int | None = None,
-                    graine: int | None = None, methode: str = "mc", csv: str | Path | None = None) -> pd.DataFrame:
+                    graine: int | None = None, methode: str = "mc", csv: str | Path | None = None,
+                    verbose: bool | None = None) -> pd.DataFrame:
         """``PARAMETRES`` (arguments d'init facultatifs) → entrées, ``SORTIES``, puis le Fortran préfixé ``elem_``.
 
         ``i_disp`` : 0 nominal, 1 dispersé (déduit de ``n_tirage`` s'il est absent) ;
         ``n_tirage`` : chaque ligne rejouée pour ``n_tirage`` tirages des lois (``graine``,
-        ``methode`` : mc | lhs | sobol). ``csv`` : aussi en fichier.
+        ``methode`` : mc | lhs | sobol). ``csv`` : aussi en fichier. ``verbose`` : affiche plan,
+        avancement et bilan (absent : celui de l'objet, vrai par défaut).
         """
         disperse = int(n_tirage is not None)
         if i_disp is not None and i_disp != disperse:
@@ -220,19 +233,23 @@ class ModeleAero:
         modele = self.elementaire
         df = modele.DISPERSIONS.croiser(entrees, n_tirage, graine=graine, methode=methode)
         transmis = [c for c in df.columns if c in modele.arguments_init]  # dont les tirages
-        elem = modele.calcul_aero_elementaire(self.vers_elementaire(df).assign(**df[transmis]))
-        elem = elem.drop(columns="tirage", errors="ignore")  # déjà dans df
-        arguments = [c for c in modele.colonnes_entree if c in elem.columns]
-        resultats = [c for c in elem.columns if c not in arguments]
-        tirage = {} if "tirage" in entrees.columns or "tirage" not in df.columns else {"tirage": df["tirage"]}
-        sortie = pd.concat([
-            df[list(entrees.columns)],
-            pd.DataFrame(tirage, index=df.index).assign(i_disp=disperse),
-            self.vers_sorties(df, elem),
-            elem[arguments + resultats].add_prefix(PREFIXE),
-        ], axis=1)
-        if csv is not None:
-            ecrire_csv(sortie, csv)
+        with SuiviCalcul(modele.NOM, modele.VERSION, "calcul_aero", entrees, len(df), n_tirage=n_tirage,
+                         module=modele.bibliotheque.__file__, actif=modele.verbose if verbose is None else verbose,
+                         note=f"non modélisé, rendu à 0 : {', '.join(self.SORTIES_NULLES)}" if self.SORTIES_NULLES else "") as suivi:
+            elem = modele.calcul_aero_elementaire(self.vers_elementaire(df).assign(**df[transmis]), progres=suivi.avancer)
+            elem = elem.drop(columns="tirage", errors="ignore")  # déjà dans df
+            arguments = [c for c in modele.colonnes_entree if c in elem.columns]
+            resultats = [c for c in elem.columns if c not in arguments]
+            tirage = {} if "tirage" in entrees.columns or "tirage" not in df.columns else {"tirage": df["tirage"]}
+            sortie = pd.concat([
+                df[list(entrees.columns)],
+                pd.DataFrame(tirage, index=df.index).assign(i_disp=disperse),
+                self.vers_sorties(df, elem),
+                elem[arguments + resultats].add_prefix(PREFIXE),
+            ], axis=1)
+            if csv is not None:
+                ecrire_csv(sortie, csv)
+            suivi.bilan(sortie, {"iDomai": self.DOMAINES, "elem_ierr": self.ETATS}, resultats=list(self.SORTIES), csv=csv)
         return sortie
 
     def vers_cfd_dispersion(self, sortie: pd.DataFrame, *, sondes: bool | None = None) -> pd.DataFrame:

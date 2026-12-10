@@ -3,12 +3,10 @@
 Toute section est facultative. Une section absente, une clé manquante ou une valeur
 illisible devient un **avertissement** (``Avertissements``) et la donnée vaut ``None`` :
 les figures qui en ont besoin sont sautées, les autres sont faites. Seule une erreur de
-syntaxe YAML, une grille d'étude impossible, ou un CDG sans la position du nez
-(``repere.nez_modele_mm``), arrête tout : sans elle, chaque moment serait faux.
+syntaxe YAML ou une grille d'étude impossible arrête tout.
 
 **Repère du fichier** : origine au **nez**, axes corps **FRD** (x vers l'avant, y à droite,
-z vers le bas) ; un CDG est donc en ``xg_mm`` négatif. ``Aero.config`` est le seul endroit
-qui passe au repère du modèle aéro.
+z vers le bas), celui de ``calcul_aero`` ; un CDG est donc en ``xg_mm`` négatif.
 """
 
 from __future__ import annotations
@@ -116,8 +114,8 @@ class Grilles:
     def reduites(self) -> Grilles:
         """Les mêmes grilles, clairsemées : le mode ``--rapide`` (essais, tests)."""
         def un_sur(t: np.ndarray, k: int) -> np.ndarray:
-            garde = t[::k]
-            return garde if garde[-1] == t[-1] else np.append(garde, t[-1])
+            garde = np.append(t[::k], t[-1])
+            return np.unique(np.append(garde, 0.0) if 0.0 in t else garde)  # le neutre reste
 
         return Grilles(
             mach=un_sur(self.mach, 4), mach_polaires=self.mach_polaires[::2],
@@ -133,7 +131,7 @@ class Vehicule:
 
     nom: str
     chemin: Path
-    nez_modele_mm: float | None
+    modele: dict[str, Any]  # la section « modele », telle quelle : modele.charger_source la lit
     configurations: dict[str, Configuration]
     butees: dict[str, float | None]
     nz_max: float | None
@@ -174,21 +172,18 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         raise ErreurVehicule(f"{chemin} : YAML illisible — {erreur}") from erreur
     if not isinstance(contenu, Mapping):
         raise ErreurVehicule(f"{chemin} : un dictionnaire de sections est attendu")
-    connues = {"nom", "repere", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude"}
+    connues = {"nom", "modele", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude"}
+    if "repere" in contenu:
+        av.ajouter("repere", "section inutile, à retirer : calcul_aero prend le CDG depuis le nez, comme ce fichier")
+        contenu = {k: v for k, v in contenu.items() if k != "repere"}
     for cle in sorted(set(contenu) - connues):
         av.ajouter("fichier", f"section « {cle} » inconnue, ignorée (connues : {', '.join(sorted(connues))})")
     nom = str(contenu.get("nom") or chemin.stem)
     configurations = _configurations(contenu.get("configurations"), av)
-    nez = _nez(contenu.get("repere"), av)
-    if configurations and nez is None:
-        raise ErreurVehicule(
-            f"{chemin} : repere.nez_modele_mm absent — l'abscisse du nez dans le repère du modèle aéro (mm, x vers "
-            "l'avant), par exemple la longueur de l'engin si l'origine du modèle est au culot. Les CDG sont donnés "
-            "depuis le nez : sans elle, on ne peut pas les passer à calcul_aero")
     return Vehicule(
         nom=nom,
         chemin=chemin,
-        nez_modele_mm=nez,
+        modele=_modele(contenu.get("modele"), av),
         configurations=configurations,
         butees=_butees(contenu.get("gouvernes"), av),
         nz_max=_nz_max(contenu.get("structure"), av),
@@ -215,12 +210,25 @@ def _nombre(section: str, nom: str, valeur: Any, av: Avertissements, *, positif:
     return x
 
 
-def _nez(bloc: Any, av: Avertissements) -> float | None:
+def _modele(bloc: Any, av: Avertissements) -> dict[str, Any]:
+    """La section ``modele`` : d'où vient ``calcul_aero`` et ses références. Absente : le modèle de ce dossier."""
+    if bloc is None:
+        return {}
     if not isinstance(bloc, Mapping):
-        return None
-    for cle in sorted(set(bloc) - {"nez_modele_mm"}):
-        av.ajouter("repere", f"clé « {cle} » inconnue, ignorée (connue : nez_modele_mm)")
-    return _nombre("repere", "nez_modele_mm", bloc.get("nez_modele_mm"), av)
+        raise ErreurVehicule("modele : un dictionnaire est attendu (source, lref, sref…)")
+    connues = {"source", "nom", "version", "lref", "sref", "xref", "domaines"}
+    for cle in sorted(set(bloc) - connues):
+        av.ajouter("modele", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(sorted(connues))})")
+    sortie = {k: v for k, v in bloc.items() if k in connues and v is not None}
+    for cle in ("lref", "sref"):
+        if cle in sortie and _nombre("modele", cle, sortie[cle], av, positif=True) is None:
+            raise ErreurVehicule(f"modele.{cle} = {sortie[cle]!r} : un nombre > 0 est attendu")
+    if "xref" in sortie and _nombre("modele", "xref", sortie["xref"], av) is None:
+        raise ErreurVehicule(f"modele.xref = {sortie['xref']!r} : un nombre est attendu (m depuis le nez, négatif)")
+    domaines = sortie.get("domaines", {})
+    if not isinstance(domaines, Mapping) or not all(isinstance(k, int) for k in domaines):
+        raise ErreurVehicule("modele.domaines : {numéro: nom} est attendu, par exemple {1: subsonique}")
+    return sortie
 
 
 def _configurations(bloc: Any, av: Avertissements) -> dict[str, Configuration]:
@@ -352,14 +360,23 @@ def _grilles(bloc: Any, av: Avertissements) -> Grilles:
         if cle not in bloc:
             av.ajouter("etude", f"{cle} absent : défaut {defaut}")
         lu[cle] = bloc.get(cle, defaut)
+
+    def avec_neutre(cle: str) -> np.ndarray:
+        """α, β et braquages passent par 0 : dérivées, écarts au neutre et gains s'y réfèrent."""
+        valeurs = plage(cle, lu[cle])
+        if 0.0 in valeurs:
+            return valeurs
+        av.ajouter("etude", f"{cle} : 0 ajouté à la grille (le neutre sert de référence)")
+        return np.unique(np.append(valeurs, 0.0))
+
     return Grilles(
         mach=plage("mach", lu["mach"]),
         mach_polaires=tuple(float(v) for v in plage("mach_polaires", lu["mach_polaires"])),
         altitudes=tuple(float(v) for v in plage("altitudes", lu["altitudes"])),
         altitude_carte=plage("altitude_carte", lu["altitude_carte"]),
-        alpha=plage("alpha", lu["alpha"]),
-        beta=plage("beta", lu["beta"]),
-        braquage=plage("braquage", lu["braquage"]),
+        alpha=avec_neutre("alpha"),
+        beta=avec_neutre("beta"),
+        braquage=avec_neutre("braquage"),
         n_tirage=int(lu["n_tirage"]),
         graine=int(lu["graine"]),
     )

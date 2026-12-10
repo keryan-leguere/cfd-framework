@@ -357,7 +357,7 @@ def analyseur(description: str) -> argparse.ArgumentParser:
 def charger_modele(module: str | None, dossier: Path | None) -> ModeleAeroElementaire | None:
     """Le modèle, ou ``None`` après avoir dit comment construire le module."""
     try:
-        modele = ModeleAeroElementaire(module, dossier=dossier, sondes=True)  # les tests de tables lisent les sondes
+        modele = ModeleAeroElementaire(module, dossier=dossier, sondes=True, verbose=False)  # les tests de tables lisent les sondes
     except ModuleNotFoundError as erreur:
         print(f"{erreur}\n  → cd {PYTHON} && bash construire.sh", file=sys.stderr)
         return None

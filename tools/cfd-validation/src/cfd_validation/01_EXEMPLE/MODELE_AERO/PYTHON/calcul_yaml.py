@@ -5,6 +5,7 @@
     python calcul_yaml.py 1_ELEMENTAIRE/exemple_pdv_elementaire.yaml
     python calcul_yaml.py 2_SURCOUCHE/exemple_pdv.yaml --sortie /ailleurs/resultats.csv
     python calcul_yaml.py 2_SURCOUCHE/exemple_pdv.yaml --module aerolib_o3
+    python calcul_yaml.py 2_SURCOUCHE/exemple_pdv.yaml --silencieux      # une ligne de compte rendu
 
 Le fichier (voir ``2_SURCOUCHE/exemple_pdv.yaml``) ::
 
@@ -12,12 +13,12 @@ Le fichier (voir ``2_SURCOUCHE/exemple_pdv.yaml``) ::
     sortie: SORTIE/exemple_pdv.csv     # relatif au fichier YAML
     sondes: false                      # true : les sorties sondées (valid_tab_*, valid_dsp_*) en plus
     commun:                            # valeurs communes à tous les blocs (facultatif)
-      xg_mm: 1050.0
+      xcdg: -3.85                    # m depuis le nez
     pdv:                               # un bloc, ou une liste de blocs
       - nom: balayage_alpha            # facultatif : colonne « bloc » du CSV
-        mach: [0.8, 1.2]               # une liste : chaque valeur
-        alpha: {de: 0, a: 10, pas: 2}  # une plage : 0, 2, 4, 6, 8, 10
-        beta: 0                        # un scalaire : constant
+        Mach: [0.8, 1.2]                   # une liste : chaque valeur
+        alpha_deg: {de: 0, a: 10, pas: 2}  # une plage : 0, 2, 4, 6, 8, 10
+        beta_deg: 0                        # un scalaire : constant
 
 Chaque bloc est le **produit croisé** de ses clés (la dernière varie le plus
 vite) ; les blocs sont mis bout à bout. Une plage s'écrit ``{de, a, pas}``
@@ -193,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sortie", type=Path, default=None, help="CSV de sortie (défaut : clé « sortie » du YAML)")
     p.add_argument("--module", default=None, help="module f2py (défaut aerolib)")
     p.add_argument("--dossier", type=Path, default=None, help="où chercher le module")
+    p.add_argument("--silencieux", action="store_true", help="sans en-tête, plan ni barre d'avancement")
     args = p.parse_args(argv)
     try:
         fonction, sortie, df, sondes, tirage = lire_pdv(args.fichier)
@@ -205,7 +207,8 @@ def main(argv: list[str] | None = None) -> int:
                                f"sondes {', '.join(elementaire.SONDES)} — sondes: false")
         lot = tirage or {}
         resultat = getattr(modele, fonction)(df, lot.get("n"), graine=lot.get("graine"),
-                                             methode=lot.get("methode", "mc"), csv=args.sortie or sortie)
+                                             methode=lot.get("methode", "mc"), csv=args.sortie or sortie,
+                                             verbose=not args.silencieux)
     except (ErreurYaml, ErreurModele, ErreurDispersion, OSError, yaml.YAMLError) as erreur:
         print(f"erreur : {erreur}", file=sys.stderr)
         return 1
@@ -215,10 +218,11 @@ def main(argv: list[str] | None = None) -> int:
     tirages = f", {resultat['tirage'].nunique()} tirage(s)" if "tirage" in resultat else ""
     print(f"{args.fichier.name} : {len(df)} points, {len(resultat)} calculs, {df[BLOC].nunique()} bloc(s), {fonction}"
           + (f", {len(elementaire.sondes)} sondes" if sondes else ", sans sondes") + tirages)
-    ierr = "elem_ierr" if fonction == "calcul_aero" else "ierr"
-    if ierr in resultat:
-        print("  ierr :", resultat[ierr].value_counts().sort_index().to_dict())
-    print(f"  → {args.sortie or sortie}")
+    if args.silencieux:
+        ierr = "elem_ierr" if fonction == "calcul_aero" else "ierr"
+        if ierr in resultat:
+            print("  ierr :", resultat[ierr].value_counts().sort_index().to_dict())
+        print(f"  → {args.sortie or sortie}")
     return 0
 
 

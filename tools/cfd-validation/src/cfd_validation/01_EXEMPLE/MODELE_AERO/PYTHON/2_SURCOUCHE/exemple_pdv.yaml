@@ -6,10 +6,10 @@
 #
 # Chaque bloc de « pdv » est le produit croisé de ses clés (la dernière varie
 # le plus vite), les blocs sont mis bout à bout. Une clé vaut :
-#   un scalaire            beta: 0
-#   une liste              mach: [0.8, 1.2]
-#   une plage, avec pas    alpha: {de: 0, a: 10, pas: 2}   -> 0, 2, 4, 6, 8, 10
-#   une plage, en n points alpha: {de: 0, a: 10, n: 5}     -> 0, 2.5, 5, 7.5, 10
+#   un scalaire            x: 0
+#   une liste              x: [0.8, 1.2]
+#   une plage, avec pas    x: {de: 0, a: 10, pas: 2}   -> 0, 2, 4, 6, 8, 10
+#   une plage, en n points x: {de: 0, a: 10, n: 5}     -> 0, 2.5, 5, 7.5, 10
 # (généré par OUTILS/generer_yaml_calcul_aero.py — valeurs et plages à ajuster)
 fonction: calcul_aero
 
@@ -25,25 +25,25 @@ tirage: neutre
 
 # Valeurs communes à tous les blocs ; un bloc peut les surcharger
 commun:
-  mach:          0.8                   # nombre de Mach
-  alpha:         0.0                   # incidence (deg)
-  beta:          0.0                   # dérapage (deg)
-  altitude:      0.0                   # altitude géopotentielle, atmosphère standard (m)
-  dl:            0.0                   # braquage en roulis (deg)
-  dm:            0.0                   # braquage en tangage (deg)
-  dn:            0.0                   # braquage en lacet (deg)
-  ipropu:        0                     # propulsion : 0 éteinte, 1 allumée
-  pp1:           0.0                   # paramètre propulsif 1
-  pp2:           0.0                   # paramètre propulsif 2
-  pp3:           0.0                   # paramètre propulsif 3
-  p:             0.0                   # vitesse de roulis, axes corps FRD (deg/s)
-  q:             0.0                   # vitesse de tangage, axes corps FRD (deg/s)
-  r:             0.0                   # vitesse de lacet, axes corps FRD (deg/s)
+  Mach:          0.8                   # nombre de Mach
+  Altitude_m:    0.0                   # altitude géopotentielle, atmosphère standard (m)
+  alpha_deg:     0.0                   # incidence (deg)
+  beta_deg:      0.0                   # dérapage (deg)
+  DL:            0.0                   # braquage en roulis (deg)
+  DM:            0.0                   # braquage en tangage (deg)
+  DN:            0.0                   # braquage en lacet (deg)
+  P_deg:         0.0                   # vitesse de roulis (deg/s)
+  Q_deg:         0.0                   # vitesse de tangage (deg/s)
+  R_deg:         0.0                   # vitesse de lacet (deg/s)
   alpha_point:   0.0                   # dérivée de l'incidence (deg/s)
   beta_point:    0.0                   # dérivée du dérapage (deg/s)
-  xg_mm:         1200.0                # CDG, axes corps FLU : x vers l'avant (mm)
-  yg_mm:         0.0                   # CDG, axes corps FLU : y vers la gauche (mm)
-  zg_mm:         0.0                   # CDG, axes corps FLU : z vers le haut (mm)
+  xcdg:          -3.7                  # CDG depuis le nez, x vers l'avant (m) : négatif
+  ycdg:          0.0                   # CDG depuis le nez, y à droite (m)
+  zcdg:          0.0                   # CDG depuis le nez, z vers le bas (m)
+  iPropu:        0                     # propulsion : 0 éteinte, 1 allumée
+  PP1:           0.0                   # paramètre propulsif 1
+  PP2:           0.0                   # paramètre propulsif 2
+  PP3:           0.0                   # paramètre propulsif 3
   # facultatifs (phases d'init) : absents, ceux de 3_DONNEES (tirage neutre compris)
   # xref:        1.2                   # aerini, float
   # yref:        0.0                   # aerini, float
@@ -67,6 +67,6 @@ commun:
 pdv:
   - nom: point_de_reference       # les valeurs de « commun » seules
 
-  - nom: balayage_mach
-    mach: {de: 0.3, a: 2.0, n: 5}
-    alpha: {de: -20.0, a: 20.0, n: 5}
+  - nom: balayage_Mach
+    Mach: {de: 0.3, a: 2.0, n: 5}
+    alpha_deg: {de: -20.0, a: 20.0, n: 5}

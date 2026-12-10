@@ -1,77 +1,76 @@
-"""Le modèle aéro vu de l'extérieur : ``calcul_aero`` et ses paramètres standard, rien d'autre.
+"""Les appels du modèle : points neutres, plans croisés, et la traduction de ses noms.
 
-Aucun argument Fortran, aucune sonde, aucun import de ``VALIDATION/`` : la carte
-d'identité juge ce que le modèle **rend** à son utilisateur, pas comment il le calcule.
+``carac/`` travaille avec des noms courts (``mach``, ``alpha``, ``dm``…) ; le modèle a ceux de la
+forme standard (``Mach``, ``alpha_deg``, ``DM``…). ``NOMS`` est la **seule** table qui les relie, et
+``Aero.calculer`` le seul appel : changer de modèle ne touche à rien d'autre.
 
-Les grandeurs sont les ``SORTIES`` de la surcouche, lues telles quelles :
-
-- ``CA`` (axial, positif vers l'arrière), ``CN`` (normal, positif vers le haut), ``CY`` ;
-  ``Cl``, ``Cm``, ``Cn`` statiques au CDG du point, ``Cl_tot``, ``Cm_tot``, ``Cn_tot`` avec
-  l'amortissement ; ``Clp``, ``Cmq``, ``Cmap``, ``Cnr``, ``Cnbp``, les dérivées d'amortissement ;
-- axes aérodynamiques (dans le plan d'incidence) : portance ``Cz``, traînée ``Cx``, ``finesse``.
+Calculé ici, et non demandé au modèle : la vitesse et la pression dynamique (cfd-atm,
+atmosphère standard), et les axes aérodynamiques dans le plan d'incidence — portance ``Cz``,
+traînée ``Cx``, ``finesse``.
 """
 
 from __future__ import annotations
 
-import sys
 import warnings
-from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from cfd_atm import AtmosphereModel
+from cfd_atm.core.constants import GAMMA, R_AIR
 
-#: Le dossier de la surcouche, d'où l'on importe ``modele_aero`` comme le ferait un utilisateur.
-DOSSIER_SURCOUCHE = Path(__file__).resolve().parents[2] / "PYTHON" / "2_SURCOUCHE"
+from .modele import ENTREES, SORTIES_CONTROLE, SORTIES_REQUISES, ErreurModele, Source
+
+#: nom court (celui de ``carac/``) → colonne de ``calcul_aero``
+NOMS = {
+    "mach": "Mach", "altitude": "Altitude_m", "alpha": "alpha_deg", "beta": "beta_deg",
+    "dl": "DL", "dm": "DM", "dn": "DN", "p": "P_deg", "q": "Q_deg", "r": "R_deg",
+    "alpha_point": "alpha_point", "beta_point": "beta_point", "xcdg": "xcdg", "ycdg": "ycdg", "zcdg": "zcdg",
+    "ipropu": "iPropu", "pp1": "PP1", "pp2": "PP2", "pp3": "PP3",
+}
+ATMOSPHERE = AtmosphereModel.isa()
 
 
-def charger_modele() -> Any:
-    """``ModeleAero()`` : le module compilé de PYTHON/ et sa surcouche."""
-    if str(DOSSIER_SURCOUCHE) not in sys.path:
-        sys.path.insert(0, str(DOSSIER_SURCOUCHE))
-    from modele_aero import ModeleAero
-
-    return ModeleAero()
+def atmosphere(altitude: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Masse volumique (kg/m³) et vitesse du son (m/s), atmosphère standard."""
+    t, p = ATMOSPHERE.temperature(altitude), ATMOSPHERE.pressure_geopotential(altitude)
+    return np.asarray(p / (R_AIR * t)), np.asarray(np.sqrt(GAMMA * R_AIR * t))
 
 
 class Aero:
-    """Appels du modèle en paramètres standard, avec un point neutre et des plans croisés."""
+    """Appels d'une ``Source``. ``mach`` : l'étendue de l'étude, pour un modèle sans bornes déclarées."""
 
-    def __init__(self, modele: Any, nez_modele_mm: float = 0.0) -> None:
-        self.modele = modele
-        #: abscisse du nez dans le repère du modèle (mm) : tout le reste de ``carac/`` compte depuis le nez
-        self.nez_modele_mm = float(nez_modele_mm)
-        defauts = modele.elementaire.defauts_init()
-        #: point de référence des moments des tables (m, depuis le nez), longueur et surface
-        self.x_ref = float(defauts["xref"]) - self.nez_modele_mm / 1000.0
-        self.l_ref = float(defauts["lref"])
-        self.s_ref = float(defauts["sref"])
-        self.parametres = tuple(modele.PARAMETRES)
-        self.bornes = {nom: (bas, haut) for nom, (_, bas, haut, _) in modele.PARAMETRES.items()}
-        self.domaines = {numero: nom for numero, nom in modele.DOMAINES.items() if numero}  # 0 : hors domaine
+    def __init__(self, source: Source, mach: tuple[float, float] | None = None,
+                 avertir: Callable[[str, str], None] | None = None) -> None:
+        self.source = source
+        #: point de référence des moments (m, depuis le nez) ou ``None``, longueur et surface
+        self.x_ref, self.l_ref, self.s_ref = source.x_ref, source.l_ref, source.s_ref
+        self.parametres = tuple(NOMS)
+        self.bornes = {court: source.bornes.get(nom, (None, None)) for court, nom in NOMS.items()}
+        if None in self.bornes["mach"]:
+            self.bornes["mach"] = mach or (0.3, 2.0)
+        self.domaines = dict(source.domaines)
+        self.avertir = avertir or (lambda section, message: None)
         self.appels = 0
 
     # -- points ---------------------------------------------------------------
 
     def neutre(self, **valeurs: Any) -> dict[str, Any]:
         """Un point complet : tout à zéro (gouvernes au neutre, sans rotation, propulsion éteinte),
-        CDG au point de référence des moments, altitude 0 — puis ``valeurs`` par-dessus."""
+        CDG au point de référence des moments (au nez s'il est inconnu), altitude 0 — puis ``valeurs``."""
         point: dict[str, Any] = {p: 0.0 for p in self.parametres}
-        point.update(ipropu=0, xg_mm=1000.0 * self.x_ref + self.nez_modele_mm)
+        point.update(ipropu=0, xcdg=self.x_ref or 0.0)
         inconnus = sorted(set(valeurs) - set(point))
         if inconnus:
-            raise KeyError(f"paramètre(s) inconnu(s) de calcul_aero : {', '.join(inconnus)}")
+            raise KeyError(f"paramètre(s) inconnu(s) : {', '.join(inconnus)}")
         point.update(valeurs)
         return point
 
     def config(self, c: Any) -> dict[str, Any]:
-        """Les paramètres standard d'une configuration de masse : CDG et propulsion.
-
-        Le CDG passe du repère de ``vehicule.yaml`` (nez, FRD) à celui de ``calcul_aero`` (FLU,
-        origine du modèle) : x décalé de la position du nez, y et z changés de signe.
-        """
-        return {"xg_mm": c.xg_mm + self.nez_modele_mm, "yg_mm": 0.0 - c.yg_mm, "zg_mm": 0.0 - c.zg_mm,
-                "ipropu": c.ipropu}
+        """CDG et propulsion d'une configuration de masse. ``vehicule.yaml`` et ``calcul_aero`` ont le même
+        repère (nez, FRD) : seule l'unité change, mm → m."""
+        return {"xcdg": c.xg_mm / 1000.0, "ycdg": c.yg_mm / 1000.0, "zcdg": c.zg_mm / 1000.0, "ipropu": c.ipropu}
 
     @staticmethod
     def produit(**axes: Any) -> pd.DataFrame:
@@ -96,27 +95,62 @@ class Aero:
 
     # -- appels ---------------------------------------------------------------
 
-    def calculer(self, entrees: pd.DataFrame, n_tirage: int | None = None, *, graine: int | None = None,
-                 ) -> pd.DataFrame:
-        """``calcul_aero`` ; les colonnes en plus de ``entrees`` suivent."""
-        self.appels += len(entrees) * (n_tirage or 1)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")  # un paramètre ignoré non nul serait une faute du script
-            sortie: pd.DataFrame = self.modele.calcul_aero(entrees, n_tirage, graine=graine,
-                                                           i_disp=0 if n_tirage is None else 1)
+    def calculer(self, entrees: pd.DataFrame, n_tirage: int | None = None, *, graine: int | None = None) -> pd.DataFrame:
+        """Le modèle sur ``entrees`` (noms courts) → les mêmes colonnes, puis ses sorties.
+
+        ``n_tirage`` : chaque ligne rejouée pour chaque tirage, le tirage variant le moins
+        vite, colonne ``tirage`` en plus.
+        """
+        donnees = entrees.reset_index(drop=True)
+        self.appels += len(donnees) * (n_tirage or 1)
+        standard = pd.DataFrame({nom: donnees[court] for court, nom in NOMS.items()})
+        with warnings.catch_warnings(record=True) as recus:
+            warnings.simplefilter("always")
+            if n_tirage is None:
+                brut = self.source.fonction(standard.copy())
+            elif self.source.dispersee is None:
+                raise ErreurModele(f"{self.source.titre} : pas de dispersions")
+            else:
+                brut = self.source.dispersee(standard.copy(), n_tirage, graine)
+        for message in dict.fromkeys(str(w.message) for w in recus):
+            self.avertir("modele", f"le modèle avertit : {message}")
+        if n_tirage is not None:
+            donnees = pd.concat([donnees] * n_tirage, ignore_index=True)
+            standard = pd.concat([standard] * n_tirage, ignore_index=True)
+        brut = controler_forme(brut, standard)
+        if n_tirage is not None:
+            if "tirage" not in brut:
+                raise ErreurModele("dispersions : pas de colonne « tirage » (le numéro du tirage) en sortie")
+            donnees["tirage"] = brut["tirage"]
+        # l'index et les colonnes de l'appelant (étiquettes de plan comprises) sont rendus tels quels
+        sortie = donnees.assign(**{("idomai" if c == "iDomai" else c): brut[c] for c in (*SORTIES_REQUISES, *SORTIES_CONTROLE)
+                                   if c in brut})
+        rho, son = atmosphere(sortie["altitude"].to_numpy(dtype=float))
+        sortie["vitesse"] = sortie["mach"] * son
+        sortie["pdyn"] = 0.5 * rho * sortie["vitesse"] ** 2
+        a = np.radians(sortie["alpha"])
+        sortie["Cz"] = sortie["CN"] * np.cos(a) - sortie["CA"] * np.sin(a)
+        sortie["Cx"] = sortie["CN"] * np.sin(a) + sortie["CA"] * np.cos(a)
+        sortie["finesse"] = sortie["Cz"] / sortie["Cx"].where(sortie["Cx"] != 0.0)
+        if n_tirage is None:
+            sortie.index = entrees.index
         return sortie
 
     def domaine_mach(self, mach: np.ndarray) -> np.ndarray:
         """``idomai`` le long d'un balayage de Mach, au point neutre (ce que montrent les bandes)."""
         s = self.calculer(self.plan({}, mach=mach))
-        return s["idomai"].to_numpy()
+        numeros = s["idomai"].to_numpy()
+        for n in sorted({int(i) for i in numeros if i}):  # un domaine que le modèle ne nomme pas
+            self.domaines.setdefault(n, f"domaine {n}")
+        return numeros
 
     def plages_mach(self) -> dict[int, tuple[float, float]]:
         """``{idomai: (premier Mach, premier Mach au-delà)}`` au point neutre, lu sur un balayage au centième.
 
-        Les limites des domaines sont dans le Fortran : on les observe, on ne les recopie pas.
+        Les limites des domaines sont dans le modèle : on les observe, on ne les recopie pas.
         """
         bas, haut = self.bornes["mach"]
+        assert bas is not None and haut is not None
         mach = np.round(np.linspace(bas, haut, round(100 * (haut - bas)) + 1), 2)
         idomai = self.domaine_mach(mach)
         plages = {}
@@ -136,4 +170,38 @@ class Aero:
                   for h in (min(altitudes), max(altitudes))]
         bas, haut = (self.calculer(d) for d in lignes)
         colonnes = ["CA", "CN", "CY", "Cl", "Cm", "Cn"]
-        return float(np.nanmax(np.abs(bas[colonnes].to_numpy() - haut[colonnes].to_numpy())))
+        ecarts = np.abs(bas[colonnes].to_numpy() - haut[colonnes].to_numpy())
+        return float(np.nanmax(ecarts)) if np.isfinite(ecarts).any() else 0.0
+
+
+def controler_forme(brut: Any, entrees: pd.DataFrame) -> pd.DataFrame:
+    """La sortie du modèle a la bonne forme : un tableau, une ligne par entrée, dans l'ordre, les colonnes requises.
+
+    Vérifié à **chaque** appel : une ligne manquante ou déplacée donnerait des courbes fausses
+    sans aucun message.
+    """
+    if not isinstance(brut, pd.DataFrame):
+        raise ErreurModele(f"calcul_aero doit rendre un DataFrame, reçu {type(brut).__name__}")
+    if len(brut) != len(entrees):
+        raise ErreurModele(f"calcul_aero a rendu {len(brut)} ligne(s) pour {len(entrees)} : il en faut une par entrée, "
+                           "dans l'ordre, y compris hors domaine (iDomai = 0)")
+    absentes = [c for c in SORTIES_REQUISES if c not in brut.columns]
+    if absentes:
+        minuscules = {str(c).lower(): str(c) for c in brut.columns}
+        proches = [f"{minuscules[a.lower()]} → {a}" for a in absentes if a.lower() in minuscules]
+        raise ErreurModele(f"calcul_aero ne rend pas {', '.join(absentes)}"
+                           + (f" ; à renommer : {', '.join(proches)}" if proches else ""))
+    brut = brut.reset_index(drop=True)
+    for nom in ENTREES:  # rendues, les entrées prouvent l'ordre des lignes
+        if nom in brut.columns:
+            lu = pd.to_numeric(brut[nom], errors="coerce").to_numpy(dtype=float)
+            faux = np.flatnonzero(~np.isclose(lu, entrees[nom].to_numpy(dtype=float), rtol=1e-9, atol=1e-9))
+            if faux.size:
+                i = int(faux[0])
+                raise ErreurModele(f"calcul_aero a changé {nom} : ligne {i + 1}, {entrees[nom].iloc[i]:g} donné, {lu[i]:g} "
+                                   "rendu — lignes réordonnées, ou colonne convertie en place ?")
+    domaine = pd.to_numeric(brut["iDomai"], errors="coerce").to_numpy(dtype=float)
+    if not np.all(np.isfinite(domaine)) or np.any(domaine != np.round(domaine)):
+        raise ErreurModele("iDomai doit être un entier sur chaque ligne : 0 hors domaine, sinon le numéro du domaine")
+    rendu: pd.DataFrame = brut.assign(iDomai=domaine.astype(int))
+    return rendu

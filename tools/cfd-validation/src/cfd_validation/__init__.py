@@ -96,6 +96,7 @@ from cfd_validation.interpolation_tables import valider_interpolation_tables
 from cfd_validation.lecture_tables import valider_lecture_tables
 from cfd_validation.polaires import tracer_polaires_tables
 from cfd_validation.report.caracterisation import ecrire_caracterisation
+from cfd_validation.report.suivi_calcul import SuiviCalcul
 
 __all__ = [
     "__version__",
@@ -123,6 +124,7 @@ __all__ = [
     "ResultatInterpolationTables",
     "ResultatLectureTables",
     "Specification",
+    "SuiviCalcul",
     "Symetrie",
     "TableReference",
     "Tolerance",

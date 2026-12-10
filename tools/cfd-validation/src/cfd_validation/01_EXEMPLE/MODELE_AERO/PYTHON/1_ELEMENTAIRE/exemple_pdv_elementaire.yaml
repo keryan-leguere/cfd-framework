@@ -6,10 +6,10 @@
 #
 # Chaque bloc de « pdv » est le produit croisé de ses clés (la dernière varie
 # le plus vite), les blocs sont mis bout à bout. Une clé vaut :
-#   un scalaire            beta: 0
-#   une liste              mach: [0.8, 1.2]
-#   une plage, avec pas    alpha: {de: 0, a: 10, pas: 2}   -> 0, 2, 4, 6, 8, 10
-#   une plage, en n points alpha: {de: 0, a: 10, n: 5}     -> 0, 2.5, 5, 7.5, 10
+#   un scalaire            x: 0
+#   une liste              x: [0.8, 1.2]
+#   une plage, avec pas    x: {de: 0, a: 10, pas: 2}   -> 0, 2, 4, 6, 8, 10
+#   une plage, en n points x: {de: 0, a: 10, n: 5}     -> 0, 2.5, 5, 7.5, 10
 # (généré par OUTILS/generer_yaml_elementaire.py — valeurs et plages à ajuster)
 fonction: calcul_aero_elementaire
 

@@ -8,8 +8,10 @@
 
     1_ELEMENTAIRE/modele_aero_elementaire.py     complet
     1_ELEMENTAIRE/exemple_pdv_elementaire.yaml
-    2_SURCOUCHE/modele_aero.py                   squelette qui marche tel quel
+    1_ELEMENTAIRE/exemple_elementaire.py
+    2_SURCOUCHE/modele_aero.py                   forme standard, à relire : nez, domaines, signes
     2_SURCOUCHE/exemple_pdv.yaml
+    2_SURCOUCHE/exemple_calcul_aero.py
     3_DONNEES/defauts_init.yaml                  valeurs À RENSEIGNER
     3_DONNEES/defauts_calcul.yaml                valeurs et domaines À RENSEIGNER
     3_DONNEES/lois_dispersion.yaml               lois à regrouper et À RENSEIGNER (avec --lois)

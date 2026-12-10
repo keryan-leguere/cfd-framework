@@ -77,22 +77,26 @@ combinaison hors bornes, valeur non entière pour un argument entier, tout est r
 
 L'état Fortran (variables SAVE, COMMON) est **global au processus** : deux
 objets sur la même bibliothèque partagent le même état. La dernière
-initialisation faite sur chaque bibliothèque est suivie au niveau du module,
-et refaite dès qu'un point en demande une autre.
+initialisation est notée **sur la bibliothèque elle-même**, et refaite dès qu'un
+point en demande une autre. Deux bibliothèques de dossiers différents ont chacune
+leur état, même sous le même nom (``importer_bibliotheque``).
 
 Python 3.9+, numpy, pandas.
 """
 
 from __future__ import annotations
 
+import atexit
+import hashlib
 import importlib
 import importlib.machinery
 import importlib.util
 import math
 import re
-import sys
+import shutil
+import tempfile
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -218,39 +222,50 @@ class Signature:
 # --------------------------------------------------------------------------
 
 
+#: Les modules déjà chargés par ``importer_bibliotheque`` : (fichier réel, empreinte) → module.
+_BIBLIOTHEQUES: dict[tuple[str, str], ModuleType] = {}
+
+
 def importer_bibliotheque(nom: str, dossier: str | Path | None = None) -> ModuleType:
     """Importe le module f2py ``nom`` depuis ``dossier`` (par défaut : sys.path).
 
-    Le dossier est cherché directement (``nom.cpython-*.so``), sans toucher à
-    ``sys.path`` : deux compilations du même code, sous deux noms, se chargent
-    côte à côte.
+    Le module est reconnu à son **fichier et à son contenu**, pas à son nom : deux
+    ``aerolib`` de deux dossiers cohabitent, chacun avec son état Fortran, et un module
+    recompilé pendant la session est rechargé. C'est une copie temporaire qui est
+    chargée : le système ne recharge jamais deux fois un même chemin, et recompiler
+    par-dessus un module en service ferait tomber le processus.
     """
-    if nom in sys.modules:
-        return sys.modules[nom]
     if dossier is None:
         return importlib.import_module(nom)
-    for suffixe in importlib.machinery.EXTENSION_SUFFIXES:
-        chemin = Path(dossier) / f"{nom}{suffixe}"
-        if chemin.is_file():
-            spec = importlib.util.spec_from_file_location(nom, chemin)
-            assert spec is not None and spec.loader is not None
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[nom] = module
-            spec.loader.exec_module(module)
-            return module
-    raise ModuleNotFoundError(
-        f"module f2py « {nom} » introuvable dans {dossier} : le construire d'abord "
-        f"(bash construire.sh {nom})"
-    )
+    chemins = [Path(dossier) / f"{nom}{s}" for s in importlib.machinery.EXTENSION_SUFFIXES]
+    chemin = next((c for c in chemins if c.is_file()), None)
+    if chemin is None:
+        autres = sorted(c.name for c in Path(dossier).glob(f"{nom}.*.so"))
+        raise ModuleNotFoundError(
+            f"module f2py « {nom} » introuvable dans {dossier} : le construire d'abord (bash construire.sh {nom})"
+            + (f" — {', '.join(autres)} est d'un autre Python que celui-ci ({chemins[0].name})" if autres else ""))
+    contenu = chemin.read_bytes()
+    cle = (str(chemin.resolve()), hashlib.sha256(contenu).hexdigest())
+    if cle not in _BIBLIOTHEQUES:
+        copie = Path(tempfile.mkdtemp(prefix="modele_f2py_")) / chemin.name
+        atexit.register(shutil.rmtree, copie.parent, ignore_errors=True)
+        copie.write_bytes(contenu)
+        spec = importlib.util.spec_from_file_location(nom, copie)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.__file__ = str(chemin)  # le vrai fichier, pour les messages
+        _BIBLIOTHEQUES[cle] = module
+    return _BIBLIOTHEQUES[cle]
 
 
 # --------------------------------------------------------------------------
 # La classe
 # --------------------------------------------------------------------------
 
-# Dernière initialisation faite sur chaque bibliothèque (nom du module → arguments).
-# L'état Fortran est global au processus : c'est lui qu'on suit, pas l'objet.
-_INIT_COURANTE: dict[str, tuple[tuple[str, tuple[Any, ...]], ...]] = {}
+# Attribut posé sur la bibliothèque : les arguments de sa dernière initialisation. L'état
+# Fortran est global à la bibliothèque : c'est elle qu'on suit, ni l'objet ni le nom du module.
+_INIT_COURANTE = "_init_courante"
 
 
 class ModeleF2py:
@@ -268,6 +283,9 @@ class ModeleF2py:
         ``None`` : les blocs de ``SONDES`` présents dans le module, les absents
         ignorés avec un avertissement (code pas encore sondé) ; ``True`` : tous
         exigés ; ``False`` : aucune sonde lue ni rendue.
+    verbose
+        Gardé dans ``self.verbose`` pour les sous-classes qui affichent leurs calculs ;
+        rien n'est écrit ici.
 
     L'objet ne garde aucune valeur d'argument : construire l'objet charge le
     module et lit les signatures, rien de plus. Les phases d'init sont
@@ -312,7 +330,9 @@ class ModeleF2py:
         dossier: str | Path | None = None,
         *,
         sondes: bool | None = None,
+        verbose: bool = True,
     ) -> None:
+        self.verbose = verbose
         if isinstance(bibliotheque, ModuleType):
             self.bibliotheque = bibliotheque
         else:
@@ -619,13 +639,12 @@ class ModeleF2py:
         zéro ce qu'une autre a posé, l'ordre d'appel est celui de ``PHASES_INIT``.
         """
         cle = tuple((s.nom, tuple(self._arguments(s, point).values())) for s in self.signatures_init)
-        nom = self.bibliotheque.__name__
-        if _INIT_COURANTE.get(nom) == cle:
+        if getattr(self.bibliotheque, _INIT_COURANTE, None) == cle:
             return
-        _INIT_COURANTE.pop(nom, None)
+        setattr(self.bibliotheque, _INIT_COURANTE, None)
         for s in self.signatures_init:  # pas de code de retour : une init refusée se lit au calcul
             getattr(self.bibliotheque, s.nom)(**self._arguments(s, point))
-        _INIT_COURANTE[nom] = cle
+        setattr(self.bibliotheque, _INIT_COURANTE, cle)
 
     def calcul_point(self, **point: Any) -> dict[str, Any]:
         """Un point : ``{argument: valeur}`` pour tous les arguments, init compris.
@@ -652,7 +671,8 @@ class ModeleF2py:
 
     # -- DataFrame ---------------------------------------------------------
 
-    def calcul_elementaire(self, entrees: pd.DataFrame, *, csv: str | Path | None = None) -> pd.DataFrame:
+    def calcul_elementaire(self, entrees: pd.DataFrame, *, csv: str | Path | None = None,
+                           progres: Callable[[int], None] | None = None) -> pd.DataFrame:
         """Une ligne par point, **tous** les arguments Fortran en colonnes : rend l'entrée augmentée des sorties.
 
         Colonnes lues : ``colonnes_entree`` (init puis calcul), toutes
@@ -662,7 +682,8 @@ class ModeleF2py:
         telles quelles. Les sorties sont ajoutées dans l'ordre de la docstring,
         puis les sondes ; une sortie tableau devient ``nom_1 … nom_n``.
 
-        ``csv`` : écrit aussi le résultat dans ce fichier (``ecrire_csv``).
+        ``csv`` : écrit aussi le résultat dans ce fichier (``ecrire_csv``) ; ``progres`` :
+        appelée en cours de route avec le nombre de points faits (200 fois au plus).
         """
         s = self.signature_calcul
         tableaux = [n for n in self.colonnes_entree if self._types[n].tableau]
@@ -679,11 +700,14 @@ class ModeleF2py:
             raise ErreurModele(f"colonne(s) de sortie déjà présentes en entrée : {', '.join(doublons)}")
         lues = [n for n in self.colonnes_entree if n in entrees.columns]
 
+        pas = max(1, math.ceil(len(entrees) / 200))
         colonnes: dict[str, list[Any]] = {}
         for numero, valeurs in enumerate(zip(*(entrees[n].tolist() for n in lues))):
             point = {n: _convertir(self._types[n], v, numero) for n, v in zip(lues, valeurs)}
             for nom, valeur in _aplatir(self.calcul_point(**point)).items():
                 colonnes.setdefault(nom, []).append(valeur)
+            if progres is not None and ((numero + 1) % pas == 0 or numero + 1 == len(entrees)):
+                progres(numero + 1)
 
         if not colonnes:  # DataFrame vide : colonnes de sortie quand même
             colonnes = {n: [] for n in self.colonnes_sortie}

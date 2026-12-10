@@ -18,6 +18,8 @@ import numpy as np
 from . import entete as en
 from . import silhouette as sh
 from . import specs as sp
+from .aero import NOMS
+from .modele import ENTREES
 
 BLEU_TITRE = "#1F3A5F"
 
@@ -92,7 +94,7 @@ def blocs_identite(at: Any) -> list[tuple[str, list[tuple[str, str]]]]:
     # géométrie et références
     geo = [("Longueur de référence L", f"{en.nombre(aero.l_ref)} m"),
            ("Surface de référence S", f"{aero.s_ref * 1e4:.1f} cm²".replace(".", ",")),
-           ("Point de référence des moments", f"x = {en.nombre(aero.x_ref)} m"),
+           *([] if aero.x_ref is None else [("Point de référence des moments", f"x = {en.nombre(aero.x_ref)} m")]),
            ("Origine du repère", "nez, axes FRD")]
     if at.sil is not None:
         geo[:0] = [("Longueur hors tout (CAO)", f"{en.nombre(at.sil.longueur)} m"),
@@ -140,7 +142,7 @@ def carte_identite(at: Any) -> Any:
     fig = plt.figure(figsize=(11.69, 8.27))
     _sans_moteur(fig)
     _entete(fig, f"Carte d'identité aérodynamique — {v.nom}",
-            f"Modèle {aero.modele.elementaire.NOM} {aero.modele.elementaire.VERSION} · bibliothèque {aero.modele.elementaire.bibliotheque.__name__}"
+            f"Modèle {aero.source.titre} · {aero.source.origine}"
             f" · {len(v.configurations)} configuration(s) de masse")
     grille = fig.add_gridspec(2, 3, height_ratios=[1.05, 1.6], left=0.04, right=0.96, top=0.87, bottom=0.04,
                               hspace=0.12, wspace=0.10)
@@ -238,13 +240,11 @@ def domaine_modele(at: Any) -> Any:
     # les bornes des paramètres standard
     bas = fig.add_subplot(grille[1])
     bas.set_axis_off()
-    ignores = set(getattr(aero.modele, "PARAMETRES_IGNORES", ()))
     lignes = []
-    for nom in aero.parametres:
-        lo, hi = aero.bornes[nom]
-        sens = aero.modele.PARAMETRES[nom][-1]
+    for court, nom in NOMS.items():
+        lo, hi = aero.bornes[court]
         lignes.append((nom, "—" if lo is None else en.nombre(lo), "—" if hi is None else en.nombre(hi),
-                       "ignoré par ce code" if nom in ignores else "", sens))
+                       "ignoré par ce code" if nom in aero.source.ignores else "", ENTREES[nom]))
     entetes = ("Paramètre", "min", "max", "", "Sens")
     colonnes = (0.0, 0.17, 0.27, 0.37, 0.52)
     n = len(lignes) + 1

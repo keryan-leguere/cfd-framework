@@ -1,14 +1,17 @@
 """Ce que partagent les générateurs de OUTILS/ : lecture du module f2py, valeurs, textes, vérification.
 
-    generer_tout.py              les huit fichiers d'un nouveau code, d'un coup
-    generer_classe.py            1_ELEMENTAIRE/modele_aero_elementaire.py
-    generer_yaml_elementaire.py  1_ELEMENTAIRE/exemple_pdv_elementaire.yaml
-    generer_surcouche.py         2_SURCOUCHE/modele_aero.py
-    generer_yaml_calcul_aero.py  2_SURCOUCHE/exemple_pdv.yaml
-    generer_yaml_defauts.py      3_DONNEES/defauts_init.yaml
-    generer_yaml_calcul.py       3_DONNEES/defauts_calcul.yaml
-    generer_yaml_lois.py         3_DONNEES/lois_dispersion.yaml
-    verifier_modele.py           relit les trois dossiers et dit ce qui manque
+    generer_tout.py                 les neuf fichiers d'un nouveau code, d'un coup
+    generer_classe.py               1_ELEMENTAIRE/modele_aero_elementaire.py
+    generer_yaml_elementaire.py     1_ELEMENTAIRE/exemple_pdv_elementaire.yaml
+    generer_exemple_elementaire.py  1_ELEMENTAIRE/exemple_elementaire.py
+    generer_surcouche.py            2_SURCOUCHE/modele_aero.py
+    generer_yaml_calcul_aero.py     2_SURCOUCHE/exemple_pdv.yaml
+    generer_exemple_surcouche.py    2_SURCOUCHE/exemple_calcul_aero.py
+    generer_yaml_defauts.py         3_DONNEES/defauts_init.yaml
+    generer_yaml_calcul.py          3_DONNEES/defauts_calcul.yaml
+    generer_yaml_lois.py            3_DONNEES/lois_dispersion.yaml
+    verifier_modele.py              relit les trois dossiers et dit ce qui manque
+    charger_modele.py               charge le modèle depuis n'importe quel script
 
 Noms, ordre et types viennent des docstrings que f2py génère. Deux sources de
 valeurs (``preparer``) :
@@ -47,6 +50,7 @@ from modele_f2py import (  # noqa: E402
     ErreurModele,
     ModeleF2py,
     Signature,
+    discretiser,
     importer_bibliotheque,
 )
 
@@ -57,13 +61,15 @@ CLASSE_SURCOUCHE = "modele_aero:ModeleAero"
 
 #: Fichiers écrits, par produit.
 FICHIERS = {
-    "classe":      ELEMENTAIRE / "modele_aero_elementaire.py",
-    "elementaire": ELEMENTAIRE / "exemple_pdv_elementaire.yaml",
-    "surcouche":   SURCOUCHE / "modele_aero.py",
-    "calcul_aero": SURCOUCHE / "exemple_pdv.yaml",
-    "defauts":     DONNEES / "defauts_init.yaml",
-    "calcul":      DONNEES / "defauts_calcul.yaml",
-    "lois":        DONNEES / "lois_dispersion.yaml",
+    "classe":              ELEMENTAIRE / "modele_aero_elementaire.py",
+    "elementaire":         ELEMENTAIRE / "exemple_pdv_elementaire.yaml",
+    "exemple_elementaire": ELEMENTAIRE / "exemple_elementaire.py",
+    "surcouche":           SURCOUCHE / "modele_aero.py",
+    "calcul_aero":         SURCOUCHE / "exemple_pdv.yaml",
+    "exemple_surcouche":   SURCOUCHE / "exemple_calcul_aero.py",
+    "defauts":             DONNEES / "defauts_init.yaml",
+    "calcul":              DONNEES / "defauts_calcul.yaml",
+    "lois":                DONNEES / "lois_dispersion.yaml",
 }
 
 
@@ -295,10 +301,10 @@ def yaml_lois(lois: Any | None, phase: Signature | None, *, nom: str) -> tuple[s
 _SYNTAXE = [
     "# Chaque bloc de « pdv » est le produit croisé de ses clés (la dernière varie",
     "# le plus vite), les blocs sont mis bout à bout. Une clé vaut :",
-    "#   un scalaire            beta: 0",
-    "#   une liste              mach: [0.8, 1.2]",
-    "#   une plage, avec pas    alpha: {de: 0, a: 10, pas: 2}   -> 0, 2, 4, 6, 8, 10",
-    "#   une plage, en n points alpha: {de: 0, a: 10, n: 5}     -> 0, 2.5, 5, 7.5, 10",
+    "#   un scalaire            x: 0",
+    "#   une liste              x: [0.8, 1.2]",
+    "#   une plage, avec pas    x: {de: 0, a: 10, pas: 2}   -> 0, 2, 4, 6, 8, 10",
+    "#   une plage, en n points x: {de: 0, a: 10, n: 5}     -> 0, 2.5, 5, 7.5, 10",
 ]
 
 
@@ -327,13 +333,15 @@ def _plage(v: Any, bornes: tuple[Any, Any] | None = None) -> str:
 
 def _yaml(entete: list[str], script: str, fonction: str, csv: str, sondes: bool,
           commun: list[tuple[str, Any, str]], facultatifs: list[tuple[str, Any, str]],
-          dispersion: bool = False, bornes: dict[str, Any] | None = None) -> str:
+          dispersion: bool = False, bornes: dict[str, Any] | None = None,
+          balayees: tuple[str, ...] = ()) -> str:
     """Le fichier : en-tête, fonction, sortie, sondes, commun, puis deux blocs d'exemple.
 
     ``commun`` / ``facultatifs`` : ``(clé, valeur, commentaire)`` ; les facultatifs
     (arguments des phases d'init) sont en commentaire. Valeurs et commentaires
     alignés en colonnes. ``dispersion`` : le modèle a des dispersions, la clé
-    ``tirage`` est écrite (neutre). ``bornes`` : le domaine, pour les balayages d'exemple.
+    ``tirage`` est écrite (neutre). ``bornes`` : le domaine, pour les balayages d'exemple ;
+    ``balayees`` : les deux clés balayées (défaut : les deux premières).
     """
     lk = max([len(c) + 1 for c, _, _ in [*commun, *facultatifs]] or [0])
     def tete(c: str, v: Any, prefixe: str = "") -> str:  # « # » compensé : valeurs dans une colonne
@@ -363,7 +371,8 @@ def _yaml(entete: list[str], script: str, fonction: str, csv: str, sondes: bool,
     if facultatifs:
         lignes.append("  # facultatifs (phases d'init) : absents, ceux de 3_DONNEES (tirage neutre compris)")
         lignes += [ligne(c, v, n, prefixe="# ") for c, v, n in facultatifs]
-    premier = commun[0] if commun else ("x", 0.0, "")
+    choisies = [x for x in commun if x[0] in balayees] or commun[:2]
+    premier = choisies[0] if choisies else ("x", 0.0, "")
     lignes += [
         "",
         "pdv:",
@@ -372,8 +381,8 @@ def _yaml(entete: list[str], script: str, fonction: str, csv: str, sondes: bool,
         f"  - nom: balayage_{premier[0]}",
         f"    {premier[0]}: {_plage(premier[1], (bornes or {}).get(premier[0]))}",
     ]
-    if len(commun) > 1:
-        c, v, _ = commun[1]
+    if len(choisies) > 1:
+        c, v, _ = choisies[1]
         lignes.append(f"    {c}: {_plage(v, (bornes or {}).get(c))}")
     return "\n".join(lignes) + "\n"
 
@@ -426,7 +435,7 @@ def yaml_calcul_aero(init: list[Signature], parametres: dict[str, tuple[Any, Any
     ]
     return _yaml(entete, "generer_yaml_calcul_aero.py", "calcul_aero", FICHIERS["calcul_aero"].stem + ".csv", False,
                  commun, _init_facultatifs(init, valeurs), dispersion,
-                 {p: (bas, haut) for p, (_, bas, haut, _) in parametres.items()})
+                 {p: (bas, haut) for p, (_, bas, haut, _) in parametres.items()}, ("Mach", "alpha_deg"))
 
 
 # --------------------------------------------------------------------------
@@ -467,29 +476,181 @@ def _colonnes(rangs: list[list[str]], retrait: str) -> list[str]:
     return [(retrait + " ".join(f"{c:<{w}}" for c, w in zip(r[:-1], largeurs)) + " " + r[-1]).rstrip() for r in rangs]
 
 
-def texte_surcouche(calcul: Signature, valeurs: dict[str, Any], bornes: dict[str, Any]) -> str:
-    """``modele_aero.py`` : le squelette de la surcouche, qui **marche tel quel**.
+#: La forme standard de la surcouche, la même pour tous les codes : (référence, min, max, sens).
+PARAMETRES_STANDARD: dict[str, tuple[Any, Any, Any, str]] = {
+    "Mach":        (0.8, 0.3, 2.0, "nombre de Mach"),
+    "Altitude_m":  (0.0, 0.0, 20000.0, "altitude géopotentielle, atmosphère standard (m)"),
+    "alpha_deg":   (0.0, -20.0, 20.0, "incidence (deg)"),
+    "beta_deg":    (0.0, -10.0, 10.0, "dérapage (deg)"),
+    "DL":          (0.0, -20.0, 20.0, "braquage en roulis (deg)"),
+    "DM":          (0.0, -20.0, 20.0, "braquage en tangage (deg)"),
+    "DN":          (0.0, -20.0, 20.0, "braquage en lacet (deg)"),
+    "P_deg":       (0.0, -360.0, 360.0, "vitesse de roulis (deg/s)"),
+    "Q_deg":       (0.0, -360.0, 360.0, "vitesse de tangage (deg/s)"),
+    "R_deg":       (0.0, -360.0, 360.0, "vitesse de lacet (deg/s)"),
+    "alpha_point": (0.0, -180.0, 180.0, "dérivée de l'incidence (deg/s)"),
+    "beta_point":  (0.0, -180.0, 180.0, "dérivée du dérapage (deg/s)"),
+    "xcdg":        (-1.0, -2.0, 0.0, "CDG depuis le nez, x vers l'avant (m) : négatif"),
+    "ycdg":        (0.0, -0.05, 0.05, "CDG depuis le nez, y à droite (m)"),
+    "zcdg":        (0.0, -0.05, 0.05, "CDG depuis le nez, z vers le bas (m)"),
+    "iPropu":      (0, 0, 1, "propulsion : 0 éteinte, 1 allumée"),
+    "PP1":         (0.0, None, None, "paramètre propulsif 1"),
+    "PP2":         (0.0, None, None, "paramètre propulsif 2"),
+    "PP3":         (0.0, None, None, "paramètre propulsif 3"),
+}
+SORTIES_STANDARD: dict[str, str] = {
+    "CA":     "coefficient axial, statique, positif vers l'arrière (CA = −CX)",
+    "CN":     "coefficient normal, statique, positif vers le haut (CN = −CZ)",
+    "CY":     "coefficient latéral, statique, positif à droite",
+    "Cl":     "moment de roulis au CDG, statique",
+    "Cm":     "moment de tangage au CDG, statique, positif à cabrer",
+    "Cn":     "moment de lacet au CDG, statique, positif nez à droite",
+    "Clp":    "amortissement : roulis dû à P, par P·L/2V (1/rad)",
+    "Clr":    "amortissement croisé : roulis dû à R, par R·L/2V (1/rad)",
+    "Cmq":    "amortissement : tangage dû à Q, par Q·L/2V (1/rad)",
+    "Cnp":    "amortissement croisé : lacet dû à P, par P·L/2V (1/rad)",
+    "Cnr":    "amortissement : lacet dû à R, par R·L/2V (1/rad)",
+    "Cmap":   "amortissement temporel : tangage dû à alpha_point, par alpha_point·L/2V (1/rad)",
+    "Cnbp":   "amortissement temporel : lacet dû à beta_point, par beta_point·L/2V (1/rad)",
+    "CA_tot": "coefficient axial total",
+    "CN_tot": "coefficient normal total",
+    "CY_tot": "coefficient latéral total",
+    "Cl_tot": "moment de roulis au CDG, amortissement compris",
+    "Cm_tot": "moment de tangage au CDG, amortissement compris",
+    "Cn_tot": "moment de lacet au CDG, amortissement compris",
+    "Fx":     "effort axial, axes corps FRD (N)",
+    "Fy":     "effort latéral, axes corps FRD (N)",
+    "Fz":     "effort normal, axes corps FRD (N)",
+    "Mx":     "moment de roulis au CDG, amortissement compris (N·m)",
+    "My":     "moment de tangage au CDG, amortissement compris (N·m)",
+    "Mz":     "moment de lacet au CDG, amortissement compris (N·m)",
+    "iDomai": "domaine de vol, numéro ; 0 : hors domaine",
+}
 
-    Chaque argument de calcul devient un paramètre du même nom, chaque sortie une
-    sortie du même nom ; il reste à renommer, convertir, enrichir. Le bas du fichier
-    (« commun à tous les codes ») est définitif.
+#: Les arguments Fortran reconnus à leur nom : noms courants → (expression, paramètre lu).
+_ARGUMENTS_CONNUS: tuple[tuple[tuple[str, ...], str, str | None], ...] = (
+    *(((*noms, p.lower()), f'entrees["{p}"]', p) for p, noms in {
+        "Mach": ("mach", "xmach"), "Altitude_m": ("altitude", "alt", "zalt"), "alpha_deg": ("alpha", "alfa"),
+        "beta_deg": ("beta",), "DL": ("dl",), "DM": ("dm",), "DN": ("dn",), "P_deg": ("p",), "Q_deg": ("q",),
+        "R_deg": ("r",), "alpha_point": ("alphap", "alfap"), "beta_point": ("betap",), "ycdg": ("yg", "ycg"),
+        "zcdg": ("zg", "zcg"), "iPropu": ("ipropu",), "PP1": ("pp1",), "PP2": ("pp2",), "PP3": ("pp3",)}.items()),
+    (("xg", "xcg", "xcdg"), '(entrees["xcdg"] + self.X_NEZ).round(9)', "xcdg"),  # −3,5 + 4,9 = 1,4 exactement
+    (("vit", "vitesse", "v", "vinf"), "vitesse", None),
+    (("pdyn", "qdyn", "qinf"), '0.5 * atm["rho"] * vitesse**2', None),
+    (("rho",), 'atm["rho"]', None),
+    (("son", "vson", "asound"), 'atm["son"]', None),
+)
+#: Dérivées qu'un code peut ne pas avoir : 0, ce que ses moments supposent.
+_DERIVEES = ("Clp", "Clr", "Cmq", "Cnp", "Cnr", "Cmap", "Cnbp")
+
+
+def _sorties_connues(sorties: set[str]) -> dict[str, str]:
+    """Chaque sortie standard que les noms du Fortran permettent d'écrire → son expression.
+
+    Axes du code : ``cx, cz`` (FRD) changent de signe en ``CA, CN`` ; ``ca, cn`` sont pris
+    tels quels. ``cn`` n'est le lacet que si la force normale s'appelle ``cz``.
     """
-    entrees = [a for a in calcul.entrees if not a.optionnel and not a.tableau]
-    parametres = []
-    for a in entrees:
-        v = valeurs.get(a.nom, _valeur_par_type(a))
-        bas, haut = bornes.get(a.nom, (None, None))
-        parametres.append([f'"{a.nom}":', f"({_litteral(v)},", f"{_litteral(bas)},", f"{_litteral(haut)},",
-                           f'"{A_RENSEIGNER} : sens (unité)"),'])
-    sorties = [[f'"{n}":', f'"{A_RENSEIGNER} : sens (unité)",'] for n in calcul.noms_sorties]
-    fixes = [['"modele":', '"nom du modèle",'], ['"version":', '"version du modèle",'],
-             ['"bibliotheque":', '"module f2py appelé",']]
+    e = {std: f'elem["{std.lower()}"]' for std in ("CY", "Cl", "Cm", *_DERIVEES, "Fx", "Fy", "Fz", "Mx", "My", "Mz", "iDomai")
+         if std.lower() in sorties}
+    for std, axe in (("CA", "cx"), ("CN", "cz")):
+        if axe in sorties:
+            e[std] = f'0.0 - elem["{axe}"]'
+        elif std.lower() in sorties and "cz" not in sorties:
+            e[std] = f'elem["{std.lower()}"]'
+    if "cn" in sorties and "cz" in sorties:
+        e["Cn"] = 'elem["cn"]'
+    for std, effort, signe, par in (("CA_tot", "Fx", "0.0 - ", "qs"), ("CN_tot", "Fz", "0.0 - ", "qs"), ("CY_tot", "Fy", "", "qs"),
+                                    ("Cl_tot", "Mx", "", "qsl"), ("Cm_tot", "My", "", "qsl"), ("Cn_tot", "Mz", "", "qsl")):
+        if effort in e:
+            e[std] = f"{signe}{e[effort]} / {par}"
+    return e
+
+
+def texte_surcouche(ctx: Contexte) -> str:
+    """``modele_aero.py`` : la forme standard, avec ce que les noms du Fortran permettent de relier.
+
+    Modèle en place : le fichier livré, à l'identique (références, bornes, nez et libellés
+    repris de la classe). Code neuf : il tourne tel quel, et porte ``À RENSEIGNER`` partout
+    où il faut décider — un argument non reconnu vaut 0, une sortie non reconnue NaN.
+    """
+    classe = charger_classe(CLASSE_SURCOUCHE) if ctx.classe is not None else None
+    neuf = classe is None
+    consommes: set[str] = {"Mach", "Altitude_m"}
+    entrees = []
+    for a in ctx.calcul.entrees:
+        if a.optionnel or a.tableau:
+            continue
+        connu = next(((e, p) for noms, e, p in _ARGUMENTS_CONNUS if a.nom in noms), None)
+        if connu is None:
+            entrees.append([f'"{a.nom}":', f"{_litteral(_valeur_par_type(a))},  # {A_RENSEIGNER} : pas reconnu"])
+            continue
+        entrees.append([f'"{a.nom}":', f"{connu[0]},"])
+        consommes |= {connu[1]} if connu[1] else set()
+    disponibles = set(ctx.calcul.noms_sorties)
+    lisibles = disponibles | {a.nom for s in (*ctx.init, ctx.calcul) for a in s.entrees}
+    connues = _sorties_connues(disponibles)
+    nulles = [d for d in _DERIVEES if d not in connues]
+    pdyn = next((n for n in ("pdyn", "qdyn", "qinf") if n in lisibles), None)
+    ok = pdyn is not None and {"sref", "lref"} <= lisibles
+    sorties = []
+    for std in SORTIES_STANDARD:
+        if std in connues:
+            sorties.append([f'"{std}":', f"{connues[std]},"])
+        elif std in nulles:
+            sorties.append([f'"{std}":', "0.0,"])
+        else:
+            sorties.append([f'"{std}":', f"{'1' if std == 'iDomai' else 'np.nan'},  # {A_RENSEIGNER} : pas reconnu"])
+    parametres = [[f'"{n}":', f"({_litteral(ref)},", f"{_litteral(bas)},", f"{_litteral(haut)},", f'"{sens}"),']
+                  for n, (ref, bas, haut, sens) in (PARAMETRES_STANDARD if classe is None else classe.PARAMETRES).items()]
+    codes = [{0: "hors domaine"}, {0: "nominal"}] if classe is None else [classe.DOMAINES, classe.ETATS]
+    domaines, etats = (textwrap.fill(" ".join(f'{k}: "{v}",' for k, v in c.items()), 118, initial_indent=" " * 8,
+                                     subsequent_indent=" " * 8) for c in codes)
+    if neuf:
+        domaines += f"\n        # {A_RENSEIGNER} : les autres numéros de domaine"
+        etats += f"\n        # {A_RENSEIGNER} : les autres codes d'erreur"
+    marque = f"\n        # {A_RENSEIGNER} : relire unités, signes et axes de chaque ligne, puis retirer cette marque"
     return _gabarit(
-        "modele_aero.txt", CALCUL=calcul.nom.upper(),
+        "modele_aero.txt", CALCUL=ctx.calcul.nom.upper(),
+        X_NEZ=f"0.0  # {A_RENSEIGNER}" if classe is None else _litteral(classe.X_NEZ),
         PARAMETRES="\n".join(_colonnes(parametres, " " * 8)),
-        SORTIES="\n".join(_colonnes(sorties + fixes, " " * 8)),
-        VERS_ELEMENTAIRE="\n".join(_colonnes([[f'"{a.nom}":', f'entrees["{a.nom}"],'] for a in entrees], " " * 12)),
-        VERS_SORTIES="\n".join(_colonnes([[f'"{n}":', f'elem["{n}"],'] for n in calcul.noms_sorties], " " * 12)))
+        PARAMETRES_IGNORES=_tuple([p for p in PARAMETRES_STANDARD if p not in consommes]),
+        SORTIES="\n".join(_colonnes([[f'"{n}":', f'"{sens}",'] for n, sens in SORTIES_STANDARD.items()], " " * 8)),
+        SORTIES_NULLES=_tuple(nulles), DOMAINES=domaines, ETATS=etats, MARQUE=marque if neuf else "",
+        QS=f'elem["{pdyn}"] * elem["sref"]' if ok else f"np.nan  # {A_RENSEIGNER} : pression dynamique × surface",
+        QSL='qs * elem["lref"]' if ok else f"np.nan  # {A_RENSEIGNER} : qs × longueur de référence",
+        VERS_ELEMENTAIRE="\n".join(_colonnes(entrees, " " * 12)),
+        VERS_SORTIES="\n".join(_colonnes(sorties, " " * 12)))
+
+
+def _texte_exemple(gabarit: str, point: list[tuple[str, Any, str]], bornes: dict[str, Any],
+                   **champs: str) -> str:
+    """Un ``exemple_*.py`` : ``point`` en ``(nom, valeur, commentaire)``, balayage des deux premières
+    variables réelles dont le domaine est connu (cinq valeurs régulières)."""
+    rangs = [[f'"{n}":', f"{_litteral(v)},", f" # {note}" if note else ""] for n, v, note in point]
+    balayables = [n for n, v, _ in point if isinstance(v, float) and None not in bornes.get(n, (None, None))
+                  and bornes[n][0] < bornes[n][1]][:2]
+    balayage = [[f'"{n}":', f"{discretiser(bornes[n], 5, n)},"] for n in balayables]
+    if not balayage:  # code neuf : pas encore de domaine
+        n, v, _ = point[0]
+        balayage = [[f'"{n}":', f"[{_litteral(v)}],  # {A_RENSEIGNER} : les valeurs à balayer"]]
+    return _gabarit(gabarit, POINT="\n".join(_colonnes(rangs, " " * 4)),
+                    BALAYAGE="\n".join(_colonnes(balayage, " " * 4)), **champs)
+
+
+def texte_exemple_elementaire(ctx: Contexte) -> str:
+    """``exemple_elementaire.py`` : les arguments Fortran à leur valeur de ``defauts_calcul.yaml``."""
+    point = [(a.nom, ctx.valeurs.get(a.nom, _valeur_par_type(a)), "" if a.nom in ctx.valeurs else A_RENSEIGNER)
+             for a in ctx.calcul.entrees if not a.optionnel and not a.tableau]
+    return _texte_exemple("exemple_elementaire.txt", point, ctx.bornes, NOM=ctx.nom, CALCUL=ctx.calcul.nom.upper())
+
+
+def texte_exemple_surcouche(ctx: Contexte) -> str:
+    """``exemple_calcul_aero.py`` : la forme standard, à ses références."""
+    parametres = PARAMETRES_STANDARD if ctx.classe is None else charger_classe(CLASSE_SURCOUCHE).PARAMETRES
+    point = [(n, ref, sens) for n, (ref, _, _, sens) in parametres.items()]
+    # Mach et incidence ; pas l'altitude, dont les coefficients ne dépendent pas
+    bornes = {n: parametres[n][1:3] for n in ("Mach", "alpha_deg")}
+    return _texte_exemple("exemple_calcul_aero.txt", point, bornes, NOM=ctx.nom)
 
 
 def ecrire(chemin: Path, texte: str, *, ecraser: bool) -> bool:
@@ -674,13 +835,16 @@ def produire(produit: str, ctx: Contexte) -> str:
         return yaml_elementaire(ctx.init, ctx.calcul, ctx.valeurs, nom=ctx.nom, sondes=bool(ctx.sondes),
                                 dispersion=ctx.dispersion, bornes=ctx.bornes)
     if produit == "surcouche":
-        return texte_surcouche(ctx.calcul, ctx.valeurs, ctx.bornes)
+        return texte_surcouche(ctx)
+    if produit == "exemple_elementaire":
+        return texte_exemple_elementaire(ctx)
+    if produit == "exemple_surcouche":
+        return texte_exemple_surcouche(ctx)
     if produit == "calcul_aero":
         if ctx.classe is not None:
             parametres = charger_classe(CLASSE_SURCOUCHE).PARAMETRES
-        else:  # code neuf : ceux du squelette de generer_surcouche.py
-            parametres = {a.nom: (_valeur_par_type(a), None, None, A_RENSEIGNER) for a in ctx.calcul.entrees
-                          if not a.optionnel and not a.tableau}
+        else:  # code neuf : la forme standard, celle de generer_surcouche.py
+            parametres = PARAMETRES_STANDARD
         return yaml_calcul_aero(ctx.init, dict(parametres), ctx.valeurs, nom=ctx.nom, dispersion=ctx.dispersion)
     raise KeyError(produit)
 

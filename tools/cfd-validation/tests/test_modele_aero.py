@@ -213,12 +213,12 @@ def test_yaml_exemple_et_refus(tmp_path: Path) -> None:
     assert tirage is None  # « tirage: neutre »
     assert fonction == "calcul_aero" and sortie == SURCOUCHE / "SORTIE" / "exemple_pdv.csv" and sondes is False
     # généré par OUTILS/generer_yaml_calcul_aero.py : le point de référence des PARAMETRES, puis un balayage
-    assert df.groupby("bloc", sort=False).size().to_dict() == {"point_de_reference": 1, "balayage_mach": 25}
+    assert df.groupby("bloc", sort=False).size().to_dict() == {"point_de_reference": 1, "balayage_Mach": 25}
     reference = {p: v for p, (v, *_) in ma.ModeleAero.PARAMETRES.items()}
     assert df.iloc[0][list(reference)].to_dict() == reference
-    balayage = df[df["bloc"] == "balayage_mach"]
-    assert list(balayage["alpha"][:5]) == [-20.0, -10.0, 0.0, 10.0, 20.0]  # dernière clé la plus rapide
-    assert sorted(set(balayage["mach"])) == pytest.approx([0.3, 0.725, 1.15, 1.575, 2.0])  # le domaine déclaré
+    balayage = df[df["bloc"] == "balayage_Mach"]
+    assert list(balayage["alpha_deg"][:5]) == [-20.0, -10.0, 0.0, 10.0, 20.0]  # dernière clé la plus rapide
+    assert sorted(set(balayage["Mach"])) == pytest.approx([0.3, 0.725, 1.15, 1.575, 2.0])  # le domaine déclaré
     assert set(df.columns) - {"bloc"} == set(ma.ModeleAero.PARAMETRES)  # init facultatifs : en commentaire
     f = tmp_path / "f.yaml"
     for texte, motif in (("pdv: {mach: 1}\nautre: 1\n", "inconnue"), ("fonction: x\npdv: {mach: 1}\n", "fonction"),
@@ -303,13 +303,13 @@ def bibliotheques(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
 
 @pytest.fixture
 def modele(bibliotheques: dict[str, Any]) -> Any:
-    return Elem(bibliotheques["t0"])
+    return Elem(bibliotheques["t0"], verbose=False)
 
 
 @pytest.fixture
 def haut(bibliotheques: dict[str, Any]) -> Any:
     """La surcouche, sur le même module."""
-    return ma.ModeleAero(bibliotheques["t0"])
+    return ma.ModeleAero(bibliotheques["t0"], verbose=False)
 
 
 @avec_compilateur
@@ -498,7 +498,7 @@ def test_init_par_ligne(modele: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """AERINI rappelée seulement quand une ligne change ses arguments."""
     appels: list[float] = []
     aerini = modele.bibliotheque.aerini
-    mf._INIT_COURANTE.clear()
+    monkeypatch.setattr(modele.bibliotheque, mf._INIT_COURANTE, {})
     monkeypatch.setattr(modele.bibliotheque, "aerini", lambda **a: (appels.append(a["lref"]), aerini(**a))[1])
     df = pd.DataFrame([{**INIT, **POINT}] * 5).assign(lref=[0.1, 0.1, 0.2, 0.2, 0.1])
     sortie = modele.calcul_aero_elementaire(df)
@@ -590,10 +590,20 @@ def test_calcul_aero_elementaire_vide(modele: Any) -> None:
 
 # -- 2_SURCOUCHE/modele_aero.py : paramètres d'usage → sorties d'usage ----------------
 
-STANDARD: dict[str, Any] = {"mach": 0.9, "alpha": 8.0, "beta": 3.0, "altitude": 0.0, "dl": 0.0, "dm": 5.0,
-                            "dn": 0.0, "ipropu": 1, "pp1": 0.0, "pp2": 0.0, "pp3": 0.0, "p": 0.0, "q": 0.0,
-                            "r": 0.0, "alpha_point": 0.0, "beta_point": 0.0, "xg_mm": 1050.0, "yg_mm": -4.0,
-                            "zg_mm": 12.0}
+STANDARD: dict[str, Any] = {"Mach": 0.9, "Altitude_m": 0.0, "alpha_deg": 8.0, "beta_deg": 3.0, "DL": 0.0, "DM": 5.0,
+                            "DN": 0.0, "P_deg": 0.0, "Q_deg": 0.0, "R_deg": 0.0, "alpha_point": 0.0, "beta_point": 0.0,
+                            "xcdg": -3.85, "ycdg": 0.004, "zcdg": -0.012, "iPropu": 1, "PP1": 0.0, "PP2": 0.0, "PP3": 0.0}
+
+
+def test_forme_standard_de_la_surcouche() -> None:
+    """La forme demandée, noms et ordre : 19 paramètres ; 6 statiques, 5 + 2 amortissements, 6 totaux, 6 efforts, iDomai."""
+    assert list(ma.ModeleAero.PARAMETRES) == list(STANDARD) == [
+        "Mach", "Altitude_m", "alpha_deg", "beta_deg", "DL", "DM", "DN", "P_deg", "Q_deg", "R_deg", "alpha_point",
+        "beta_point", "xcdg", "ycdg", "zcdg", "iPropu", "PP1", "PP2", "PP3"]
+    assert list(ma.ModeleAero.SORTIES) == [
+        "CA", "CN", "CY", "Cl", "Cm", "Cn", "Clp", "Clr", "Cmq", "Cnp", "Cnr", "Cmap", "Cnbp",
+        "CA_tot", "CN_tot", "CY_tot", "Cl_tot", "Cm_tot", "Cn_tot", "Fx", "Fy", "Fz", "Mx", "My", "Mz", "iDomai"]
+    assert ma.ModeleAero.SORTIES_NULLES == ("Clr", "Cnp")  # absentes du Fortran
 
 
 @avec_compilateur
@@ -601,7 +611,7 @@ def test_calcul_aero_colonnes(haut: Any) -> None:
     """Dans l'ordre : l'entrée telle quelle, tirage et i_disp, SORTIES, puis le Fortran préfixé elem_ — rien en double."""
     df = pd.DataFrame([{"cas": "A", **STANDARD}], index=["ligne"])
     for sondes in (True, False):
-        m = ma.ModeleAero(haut.elementaire.bibliotheque, sondes=sondes)
+        m = ma.ModeleAero(haut.elementaire.bibliotheque, sondes=sondes, verbose=False)
         sortie = m.calcul_aero(df)
         elementaires = (*m.elementaire.colonnes_entree, *m.elementaire.colonnes_sortie)
         assert list(sortie.columns) == [*df.columns, "tirage", "i_disp", *ma.ModeleAero.SORTIES,
@@ -612,25 +622,32 @@ def test_calcul_aero_colonnes(haut: Any) -> None:
 
 @avec_compilateur
 def test_calcul_aero_conversions_et_renommage(modele: Any, haut: Any) -> None:
-    """FLU en mm → FRD en m, atmosphère, changement de signe et d'axes : le même calcul que le point élémentaire."""
+    """CDG du nez au culot (4,9 m), atmosphère, changement de signe : le même calcul que le point élémentaire."""
     ligne = haut.calcul_aero(pd.DataFrame([STANDARD])).iloc[0]
     assert (ligne["elem_xg"], ligne["elem_yg"], ligne["elem_zg"], ligne["elem_ipropu"]) == (1.05, 0.004, -0.012, 1)
     assert {k: ligne[f"elem_{k}"] for k in INIT} == INIT
-    point = {**POINT, "vit": ligne["vitesse"], "pdyn": ligne["pdyn"]}
+    point = {**POINT, "vit": ligne["elem_vit"], "pdyn": ligne["elem_pdyn"]}
     attendu = modele.calcul_point(**INIT, **point)
     assert {n: ligne[f"elem_{n}"] for n in attendu} == attendu
     assert (ligne["CA"], ligne["CN"], ligne["CY"]) == (-attendu["cx"], -attendu["cz"], attendu["cy"])
     assert (ligne["Cl"], ligne["Cm"], ligne["Cn"]) == (attendu["cl"], attendu["cm"], attendu["cn"])  # statiques
-    assert [ligne[e] for e in EFFORTS] == [attendu[e] for e in EFFORTS]
-    # Cx, Cz : rotation de α dans le plan d'incidence — même norme, et Cx = CA à α = 0
-    a = math.radians(8.0)
-    assert ligne["Cx"] == pytest.approx(ligne["CA"] * math.cos(a) + ligne["CN"] * math.sin(a), rel=1e-14)
-    assert math.hypot(ligne["Cx"], ligne["Cz"]) == pytest.approx(math.hypot(ligne["CA"], ligne["CN"]), rel=1e-14)
-    assert ligne["finesse"] == pytest.approx(ligne["Cz"] / ligne["Cx"], rel=1e-15)
-    assert (ligne["etat"], ligne["modele"], ligne["version"]) == ("nominal", Elem.NOM, Elem.VERSION)
-    assert ligne["bibliotheque"] == modele.bibliotheque.__name__
+    assert [ligne[e] for e in ("Clp", "Cmq", "Cnr", "Cmap", "Cnbp")] == [attendu[e] for e in ("clp", "cmq", "cnr", "cmap", "cnbp")]
+    assert [ligne[e] for e in ("Fx", "Fy", "Fz", "Mx", "My", "Mz")] == [attendu[e] for e in EFFORTS]
     # un argument d'init donné en colonne prime sur le défaut
     assert haut.calcul_aero(pd.DataFrame([{**STANDARD, "lref": 0.4}])).iloc[0]["Cm"] != ligne["Cm"]
+
+
+@avec_compilateur
+def test_moments_transportes_au_cdg(haut: Any) -> None:
+    """CDG déplacé de δ, axes FRD au nez : ΔCm, ΔCn, ΔCl du transport ; les forces ne bougent pas."""
+    ref, dx, dy, dz = (haut.calcul_aero(pd.DataFrame([{**STANDARD, "ycdg": 0.0, "zcdg": 0.0, **d}])).iloc[0]
+                       for d in ({}, {"xcdg": -3.75}, {"ycdg": 0.02}, {"zcdg": 0.02}))
+    for bloc, attendu in ((dx, {"Cl": 0.0, "Cm": -0.5 * ref["CN"], "Cn": -0.5 * ref["CY"]}),  # 0,1 m / 0,2 m
+                          (dy, {"Cl": 0.1 * ref["CN"], "Cm": 0.0, "Cn": -0.1 * ref["CA"]}),
+                          (dz, {"Cl": 0.1 * ref["CY"], "Cm": 0.1 * ref["CA"], "Cn": 0.0})):
+        for moment, ecart in attendu.items():
+            assert bloc[moment] - ref[moment] == pytest.approx(ecart, abs=1e-12)
+        assert [bloc[c] for c in ("CA", "CN", "CY")] == [ref[c] for c in ("CA", "CN", "CY")]
 
 
 @avec_compilateur
@@ -638,94 +655,100 @@ def test_calcul_aero_refus(haut: Any) -> None:
     df = pd.DataFrame([STANDARD])
     with pytest.raises(mf.ErreurModele, match=r"xg.*calcul_aero_elementaire"):
         haut.calcul_aero(df.assign(xg=1.0))  # argument Fortran mêlé aux paramètres d'usage
-    with pytest.raises(mf.ErreurModele, match=r"absent.*ipropu"):
-        haut.calcul_aero(df.drop(columns="ipropu"))
-    for colonne in ("CA", "etat", "elem_cx", "i_disp"):  # une sortie de calcul_aero donnée en entrée
+    with pytest.raises(mf.ErreurModele, match=r"absent.*iPropu.*casse.*lu : ipropu"):
+        haut.calcul_aero(df.rename(columns={"iPropu": "ipropu"}).drop(columns="PP1").assign(PP1=0.0))
+    for colonne in ("CA", "iDomai", "elem_cx", "i_disp"):  # une sortie de calcul_aero donnée en entrée
         with pytest.raises(mf.ErreurModele, match=f"déjà présente.*{colonne}"):
             haut.calcul_aero(df.assign(**{colonne: 0.0}))
     with pytest.raises(mf.ErreurModele, match=r"ipropu = 0\.5"):
-        haut.calcul_aero(df.assign(ipropu=0.5))
-    with pytest.raises(mf.ErreurModele, match=r"altitude hors"):
-        haut.calcul_aero(df.assign(altitude=-10.0))
-    hors = haut.calcul_aero(df.assign(mach=3.0)).iloc[0]
-    assert (hors["etat"], hors["idomai"], hors["domaine"]) == (ma.ModeleAero.ETATS[IERR_HORS_DOMAINE], 0, "hors domaine")
+        haut.calcul_aero(df.assign(iPropu=0.5))
+    with pytest.raises(mf.ErreurModele, match=r"Altitude_m hors"):
+        haut.calcul_aero(df.assign(Altitude_m=-10.0))
+    with pytest.warns(UserWarning, match="devant le nez"):
+        haut.calcul_aero(df.assign(xcdg=3.85))
+    hors = haut.calcul_aero(df.assign(Mach=3.0)).iloc[0]
+    assert (hors["elem_ierr"], hors["iDomai"]) == (IERR_HORS_DOMAINE, 0)
 
 
 def test_atmosphere_valeurs_de_reference() -> None:
     """Sol, tropopause (11 km), 20 et 32 km : les valeurs publiées de l'ISA 1976, par cfd-atm ; refus hors domaine."""
     atm = ma.atmosphere(pd.Series([0.0, 11000.0, 20000.0, 32000.0]))
-    assert atm["temperature"].tolist() == pytest.approx([288.15, 216.65, 216.65, 228.65], abs=1e-9)
+    temperature = atm["son"] ** 2 / (1.4 * 287.05287)
+    assert temperature.tolist() == pytest.approx([288.15, 216.65, 216.65, 228.65], rel=1e-7)
     # les tables de 1976 sont calculées avec R = 287,0531 (R*/M), cfd-atm prend 287,05287 : 1e-6
     # relatif sur R donne ~3e-6 sur p à 32 km (l'exposant g0·h/(R·T) y vaut ~5)
-    assert atm["pression"].tolist() == pytest.approx([101325.0, 22632.06, 5474.889, 868.0187], rel=5e-6)
+    assert (atm["rho"] * 287.05287 * temperature).tolist() == pytest.approx([101325.0, 22632.06, 5474.889, 868.0187], rel=5e-6)
     assert atm["rho"][0] == pytest.approx(1.225, rel=1e-4) and atm["son"][0] == pytest.approx(340.294, rel=1e-5)
     for mauvais in (-1.0, ma.H_TOP + 0.1, float("nan")):
-        with pytest.raises(mf.ErreurModele, match="altitude hors"):
+        with pytest.raises(mf.ErreurModele, match="Altitude_m hors"):
             ma.atmosphere(pd.Series([0.0, mauvais]))
 
 
 @avec_compilateur
 def test_efforts_et_amortissement_du_fortran(haut: Any) -> None:
     """Efforts = q·S·C au CDG ; les vitesses angulaires entrent dans les moments, jamais dans Cl, Cm, Cn."""
-    base = pd.DataFrame([{**STANDARD, "altitude": 5000.0}])
+    base = pd.DataFrame([{**STANDARD, "Altitude_m": 5000.0}])
     statique = haut.calcul_aero(base).iloc[0]
     atm = ma.atmosphere(pd.Series([5000.0]))
     v = 0.9 * atm["son"][0]
-    assert statique["vitesse"] == pytest.approx(v, rel=1e-15)
-    assert statique["pdyn"] == pytest.approx(0.5 * atm["rho"][0] * v**2, rel=1e-15)
+    assert statique["elem_vit"] == pytest.approx(v, rel=1e-15)
+    assert statique["elem_pdyn"] == pytest.approx(0.5 * atm["rho"][0] * v**2, rel=1e-15)
     assert INIT["sref"] == pytest.approx(math.pi * 0.01)  # maître-couple d'un diamètre LREF = 0,2 m
-    q_s = statique["pdyn"] * INIT["sref"]
-    for f, c in (("fx", "elem_cx"), ("fy", "CY"), ("fz", "elem_cz")):
+    q_s = statique["elem_pdyn"] * INIT["sref"]
+    for f, c in (("Fx", "elem_cx"), ("Fy", "CY"), ("Fz", "elem_cz")):
         assert statique[f] == pytest.approx(q_s * statique[c], rel=1e-14)
-    for m, c in (("mx", "Cl"), ("my", "Cm"), ("mz", "Cn")):
+    for m, c in (("Mx", "Cl"), ("My", "Cm"), ("Mz", "Cn")):
         assert statique[m] == pytest.approx(q_s * 0.2 * statique[c], rel=1e-14)
         assert statique[f"{c}_tot"] == pytest.approx(statique[c], rel=1e-13)  # sans vitesse angulaire
-    vitesses = {"p": 30.0, "q": -12.0, "r": 7.0, "alpha_point": 5.0, "beta_point": -3.0}
+    for c in ("CA", "CN", "CY"):
+        assert statique[f"{c}_tot"] == pytest.approx(statique[c], rel=1e-14)
+    vitesses = {"P_deg": 30.0, "Q_deg": -12.0, "R_deg": 7.0, "alpha_point": 5.0, "beta_point": -3.0}
     dyn = haut.calcul_aero(base.assign(**vitesses)).iloc[0]
-    for c in ("CA", "CN", "CY", "Cl", "Cm", "Cn", "fx", "fy", "fz"):  # statiques : inchangés
+    for c in ("CA", "CN", "CY", "Cl", "Cm", "Cn", "Fx", "Fy", "Fz"):  # statiques : inchangés
         assert dyn[c] == statique[c], c
     lire = haut.elementaire.lire
     k = {d: float(np.interp(0.9, lire("aertab.tmacha"), lire(f"aertab.t{d}"))) for d in AMORTISSEMENT}
     reduite = {n: math.radians(w) * 0.2 / (2.0 * v) for n, w in vitesses.items()}
-    attendu = {"Cl": k["clp"] * reduite["p"], "Cm": k["cmq"] * reduite["q"] + k["cmap"] * reduite["alpha_point"],
-               "Cn": k["cnr"] * reduite["r"] + k["cnbp"] * reduite["beta_point"]}
-    for (c, ecart), m in zip(attendu.items(), ("mx", "my", "mz")):
+    attendu = {"Cl": k["clp"] * reduite["P_deg"], "Cm": k["cmq"] * reduite["Q_deg"] + k["cmap"] * reduite["alpha_point"],
+               "Cn": k["cnr"] * reduite["R_deg"] + k["cnbp"] * reduite["beta_point"]}
+    for (c, ecart), m in zip(attendu.items(), ("Mx", "My", "Mz")):
         assert ecart != 0.0 and dyn[f"{c}_tot"] - dyn[c] == pytest.approx(ecart, rel=1e-9, abs=1e-15)
         assert dyn[m] == pytest.approx(q_s * 0.2 * (dyn[c] + ecart), rel=1e-13)  # les totaux
 
 
 @avec_compilateur
 def test_domaine_rendu_par_le_fortran(haut: Any) -> None:
-    """idomai : le régime de Mach, 0 hors validité ou hors grille ; DOMAINES ne fait que le nommer."""
+    """iDomai : le régime de Mach, 0 hors validité ou hors grille ; DOMAINES ne fait que le nommer."""
     machs = [0.3, 0.79, 0.8, 1.19, 1.2, 2.0]
-    df = pd.DataFrame([{**STANDARD, "ipropu": 0, "mach": m, "alpha": 2.0} for m in machs])
+    df = pd.DataFrame([{**STANDARD, "iPropu": 0, "Mach": m, "alpha_deg": 2.0} for m in machs])
     sortie = haut.calcul_aero(df)
-    assert sortie["idomai"].tolist() == [1, 1, 2, 2, 3, 3]
-    assert sortie["domaine"].tolist() == ["subsonique"] * 2 + ["transsonique"] * 2 + ["supersonique"] * 2
-    hors = haut.calcul_aero(df.iloc[:1].assign(xg_mm=1500.0, alpha=0.0)).iloc[0]  # CDG hors validité, code nominal
-    assert (hors["elem_ierr"], hors["idomai"], hors["domaine"]) == (0, 0, "hors domaine")
-    grille = haut.calcul_aero(df.iloc[:1].assign(ipropu=1)).iloc[0]  # Mach 0.3 sous la grille propulsive : ierr 2
-    assert (grille["elem_ierr"], grille["idomai"]) == (2, 0)
+    assert sortie["iDomai"].tolist() == [1, 1, 2, 2, 3, 3]
+    assert ma.ModeleAero.DOMAINES == {0: "hors domaine", 1: "subsonique", 2: "transsonique", 3: "supersonique"}
+    hors = haut.calcul_aero(df.iloc[:1].assign(xcdg=-3.4, alpha_deg=0.0)).iloc[0]  # CDG hors validité, code nominal
+    assert (hors["elem_ierr"], hors["iDomai"]) == (0, 0)
+    grille = haut.calcul_aero(df.iloc[:1].assign(iPropu=1)).iloc[0]  # Mach 0.3 sous la grille propulsive : ierr 2
+    assert (grille["elem_ierr"], grille["iDomai"]) == (2, 0)
 
 
 @avec_compilateur
 @pytest.mark.parametrize("parametre", [p for p, (_, bas, _, _) in ma.ModeleAero.PARAMETRES.items()
-                                       if bas is not None and p not in ("altitude", "dl", "ipropu", "mach")])
+                                       if bas is not None and p not in ("Altitude_m", "DL", "iPropu", "Mach")])
 def test_parametres_et_domaine_du_fortran_coherents(haut: Any, parametre: str) -> None:
     """min, max de PARAMETRES (affichage) = les bornes de validité du Fortran (IDOMF) : dedans aux bornes, dehors après."""
     _, bas, haute, _ = ma.ModeleAero.PARAMETRES[parametre]
     reference = {p: v for p, (v, *_) in ma.ModeleAero.PARAMETRES.items()}
     valeurs = [bas, haute, bas - 1e-6 * (haute - bas), haute + 1e-6 * (haute - bas)]
     sortie = haut.calcul_aero(pd.DataFrame([{**reference, parametre: v} for v in valeurs]))
-    assert (sortie["idomai"] > 0).tolist() == [True, True, False, False]
+    assert (sortie["iDomai"] > 0).tolist() == [True, True, False, False]
 
 
 @avec_compilateur
 def test_parametres_et_domaine_des_arguments_coherents(haut: Any) -> None:
     """Les bornes des PARAMETRES, converties, sont celles de 3_DONNEES/defauts_calcul.yaml."""
     reference = {p: v for p, (v, *_) in ma.ModeleAero.PARAMETRES.items()}
-    for parametre, argument in (("xg_mm", "xg"), ("yg_mm", "yg"), ("zg_mm", "zg"), ("alpha_point", "alphap"),
-                                *((n, n) for n in ("mach", "alpha", "beta", "dm", "dn", "p", "q", "r", "ipropu"))):
+    for parametre, argument in (("xcdg", "xg"), ("ycdg", "yg"), ("zcdg", "zg"), ("alpha_point", "alphap"),
+                                ("Mach", "mach"), ("alpha_deg", "alpha"), ("beta_deg", "beta"), ("DM", "dm"), ("DN", "dn"),
+                                ("P_deg", "p"), ("Q_deg", "q"), ("R_deg", "r"), ("iPropu", "ipropu")):
         _, bas, haute, _ = ma.ModeleAero.PARAMETRES[parametre]
         converti = haut.vers_elementaire(pd.DataFrame([{**reference, parametre: v} for v in (bas, haute)]))[argument]
         assert sorted(converti) == pytest.approx(list(Elem.BORNES[argument])), parametre
@@ -733,11 +756,11 @@ def test_parametres_et_domaine_des_arguments_coherents(haut: Any) -> None:
 
 @avec_compilateur
 def test_calcul_aero_parametres_ignores(haut: Any) -> None:
-    """dl, pp1 … pp3 : acceptés, sans effet, et une valeur non nulle le dit."""
+    """DL, PP1 … PP3 : acceptés, sans effet, et une valeur non nulle le dit."""
     df = pd.DataFrame([STANDARD])
     reference = haut.calcul_aero(df)
-    with pytest.warns(UserWarning, match=r"dl \(braquage en roulis.*n'est pas pris en compte"):
-        avec = haut.calcul_aero(df.assign(dl=5.0, pp2=1.0))
+    with pytest.warns(UserWarning, match=r"DL \(braquage en roulis.*n'est pas pris en compte"):
+        avec = haut.calcul_aero(df.assign(DL=5.0, PP2=1.0))
     assert avec[list(ma.ModeleAero.SORTIES)].equals(reference[list(ma.ModeleAero.SORTIES)])
 
 
@@ -745,7 +768,7 @@ def test_surcouche_et_elementaire_restent_courtes() -> None:
     """Le retour utilisateur d'origine : une surcouche de 875 lignes, impossible à recopier sur la machine isolée."""
     assert len((ELEMENTAIRE / "modele_aero_elementaire.py").read_text(encoding="utf-8").splitlines()) <= 80
     texte = (SURCOUCHE / "modele_aero.py").read_text(encoding="utf-8")
-    assert len(texte.splitlines()) <= 250
+    assert len(texte.splitlines()) <= 265  # 19 paramètres et 26 sorties, une ligne chacun
     for parti in ("amortissement.yaml", "lois_dispersion", "np.interp", "np.exp"):  # Fortran, paquet, cfd-atm
         assert parti not in texte, parti
 
@@ -796,12 +819,12 @@ def test_csv_des_deux_classes(modele: Any, haut: Any, tmp_path: Path) -> None:
     brut = modele.calcul_aero_elementaire(df, csv=tmp_path / "A" / "brut.csv")  # dossier créé
     relu = _lire_csv(tmp_path / "A" / "brut.csv", index_col="cas")
     pd.testing.assert_frame_equal(relu, brut, check_dtype=False)
-    std = pd.DataFrame([STANDARD] * 2).assign(alpha=[0.0, 4.0], yg_mm=0.0, zg_mm=0.0)
+    std = pd.DataFrame([STANDARD] * 2).assign(alpha_deg=[0.0, 4.0], ycdg=0.0, zcdg=0.0)
     sortie = haut.calcul_aero(std, csv=tmp_path / "std.csv")
     relu = _lire_csv(tmp_path / "std.csv")
     assert list(relu.columns) == list(sortie.columns) and "cas" not in relu.columns
-    assert relu["Cm"].tolist() == sortie["Cm"].tolist() and relu["etat"].tolist() == ["nominal"] * 2
-    for c in ("elem_yg", "elem_zg"):  # 0.0 − 0 : pas de −0
+    assert relu["Cm"].tolist() == sortie["Cm"].tolist() and relu["elem_ierr"].tolist() == [0, 0]
+    for c in ("elem_yg", "elem_zg"):
         assert relu[c].map(lambda v: math.copysign(1.0, v)).tolist() == [1.0, 1.0]
 
 
@@ -813,7 +836,7 @@ def test_calcul_yaml(bibliotheques: dict[str, Any], tmp_path: Path) -> None:
                     "--dossier", str(bibliotheques["dossier"]), "--sortie", str(sortie)])
     assert code == 0
     d = _lire_csv(sortie)
-    assert len(d) == 26 and set(d["etat"]) == {"nominal"}
+    assert len(d) == 26 and set(d["elem_ierr"]) == {IERR_NOMINAL}
     assert set(d["elem_biaicx"]) == {Elem.defauts_init()["biaicx"]}
     assert not [c for c in d.columns if "valid_tab_" in c]  # sondes: false
     f = tmp_path / "e.yaml"
@@ -1654,11 +1677,14 @@ def _outil(nom: str) -> ModuleType:
     return importlib.import_module(nom)
 
 
-#: Générateurs qui réécrivent à l'identique le fichier livré (la surcouche, elle, est adaptée à la main).
+#: Générateurs qui réécrivent à l'identique le fichier livré.
 GENERATEURS = {
     "generer_classe": "1_ELEMENTAIRE/modele_aero_elementaire.py",
     "generer_yaml_elementaire": "1_ELEMENTAIRE/exemple_pdv_elementaire.yaml",
+    "generer_exemple_elementaire": "1_ELEMENTAIRE/exemple_elementaire.py",
+    "generer_surcouche": "2_SURCOUCHE/modele_aero.py",
     "generer_yaml_calcul_aero": "2_SURCOUCHE/exemple_pdv.yaml",
+    "generer_exemple_surcouche": "2_SURCOUCHE/exemple_calcul_aero.py",
     "generer_yaml_defauts": "3_DONNEES/defauts_init.yaml",
     "generer_yaml_calcul": "3_DONNEES/defauts_calcul.yaml",
     "generer_yaml_lois": "3_DONNEES/lois_dispersion.yaml",
@@ -1671,7 +1697,8 @@ def generateurs(bibliotheques: dict[str, Any], monkeypatch: pytest.MonkeyPatch) 
 
     ``aerolib`` est le nom écrit dans la classe : le module de test est servi sous ce nom.
     """
-    monkeypatch.setitem(sys.modules, "aerolib", bibliotheques["t0"])
+    sq = _outil("squelettes")
+    monkeypatch.setattr(sq, "importer_bibliotheque", lambda nom, dossier=None: bibliotheques["t0"])
     return ["--dossier", str(bibliotheques["dossier"])]
 
 
@@ -1689,15 +1716,6 @@ def test_fichier_livre_est_celui_du_generateur(generateurs: list[str], tmp_path:
     assert outil.main(args) == 1 and "--ecraser" in capsys.readouterr().err
     assert sortie.read_text() == "# à moi\n"
     assert outil.main([*args, "--ecraser"]) == 0 and sortie.read_bytes() == (PYTHON / fichier).read_bytes()
-
-
-def test_gabarit_de_la_surcouche_a_jour() -> None:
-    """Le bas de modele_aero.py (« commun à tous les codes ») est le même dans le gabarit et le fichier livré."""
-    coupe = "# -- commun à tous les codes"
-    gabarit = (PROJET / "OUTILS" / "gabarits" / "modele_aero.txt").read_text(encoding="utf-8")
-    livre = (SURCOUCHE / "modele_aero.py").read_text(encoding="utf-8")
-    assert gabarit.count(coupe) == livre.count(coupe) == 1
-    assert gabarit.split(coupe)[1] == livre.split(coupe)[1]
 
 
 @avec_compilateur
@@ -1754,7 +1772,8 @@ def test_nouveau_code_de_bout_en_bout(tmp_path: Path) -> None:
                  "aerdsp", "--lois", "aerdsp", "--nom", "MONCODE", "--version", "2.1")
     assert res.returncode == 0, res.stdout + res.stderr
     assert sorted(str(p.relative_to(python)) for p in python.glob("[1-3]_*/*")) == [
-        "1_ELEMENTAIRE/exemple_pdv_elementaire.yaml", "1_ELEMENTAIRE/modele_aero_elementaire.py",
+        "1_ELEMENTAIRE/exemple_elementaire.py", "1_ELEMENTAIRE/exemple_pdv_elementaire.yaml",
+        "1_ELEMENTAIRE/modele_aero_elementaire.py", "2_SURCOUCHE/exemple_calcul_aero.py",
         "2_SURCOUCHE/exemple_pdv.yaml", "2_SURCOUCHE/modele_aero.py",
         "3_DONNEES/defauts_calcul.yaml", "3_DONNEES/defauts_init.yaml", "3_DONNEES/lois_dispersion.yaml"]
     classe = (python / "1_ELEMENTAIRE" / "modele_aero_elementaire.py").read_text(encoding="utf-8")
@@ -1781,11 +1800,14 @@ def test_nouveau_code_de_bout_en_bout(tmp_path: Path) -> None:
     assert "arg_biais: bcx," in texte and re.search(r"CY: +\{arg_biais: null, +arg_fe: fcy,", texte)  # appariés
     lois.write_text(texte.replace("  # À RENSEIGNER", ""), encoding="utf-8")  # lois neutres gardées telles quelles
     surcouche = python / "2_SURCOUCHE" / "modele_aero.py"
-    texte = surcouche.read_text(encoding="utf-8").replace("À RENSEIGNER : sens (unité)", "sens (unité)")
-    for a, v in Elem.DEFAUTS_CALCUL.items():  # la référence des PARAMETRES, celle de defauts_calcul.yaml
-        texte = re.sub(rf'("{a}": +)\([^,]+,', lambda m, v=v: f"{m.group(1)}({v!r},", texte, count=1)
+    texte = surcouche.read_text(encoding="utf-8")
+    assert texte.count("À RENSEIGNER") == 5, texte  # le nez, les domaines, les codes d'erreur, deux relectures
+    texte = texte.replace("X_NEZ: ClassVar[float] = 0.0  # À RENSEIGNER", "X_NEZ: ClassVar[float] = 4.9")
+    texte = texte.replace("(-1.0, -2.0,", "(-3.7, -3.9,").replace("0.0,     \"CDG depuis le nez, x", "-3.5,    \"CDG depuis le nez, x")
+    texte = "\n".join(li for li in texte.splitlines() if "À RENSEIGNER" not in li) + "\n"
     surcouche.write_text(texte, encoding="utf-8")
-    for script in ("generer_yaml_elementaire.py", "generer_yaml_calcul_aero.py"):  # points de vol, valeurs remplies
+    for script in ("generer_yaml_elementaire.py", "generer_yaml_calcul_aero.py", "generer_exemple_elementaire.py",
+                   "generer_exemple_surcouche.py"):  # points de vol, valeurs remplies
         res = lancer(f"../OUTILS/{script}", "--ecraser")
         assert res.returncode == 0, res.stdout + res.stderr
     res = lancer("../OUTILS/verifier_modele.py")
@@ -1798,6 +1820,13 @@ def test_nouveau_code_de_bout_en_bout(tmp_path: Path) -> None:
         assert res.returncode == 0, res.stdout + res.stderr
         d = _lire_csv(csv)
         assert len(d) == 26 and set(d[f"{prefixe}ierr"]) == {IERR_NOMINAL} and d[f"{prefixe}cx"].nunique() > 1
+    livre = ma.ModeleAero(mf.importer_bibliotheque("moncode", python), verbose=False).calcul_aero(d[list(STANDARD)])
+    for c in ma.ModeleAero.SORTIES:
+        assert d[c].tolist() == livre[c].tolist(), c
+    for script in ("1_ELEMENTAIRE/exemple_elementaire.py", "2_SURCOUCHE/exemple_calcul_aero.py"):
+        res = lancer(script)
+        assert res.returncode == 0 and "À RENSEIGNER" not in (python / script).read_text(encoding="utf-8"), res.stderr
+        assert "version 2.1" in res.stdout and "100 calcul(s)" in res.stdout
 
 
 @avec_compilateur
@@ -1820,9 +1849,9 @@ def test_verifier_modele_nomme_les_fautes(bibliotheques: dict[str, Any], monkeyp
 
     assert probleme() == []
     assert "référence des PARAMETRES : xg = 1.05, mais 1.2" in probleme(
-        PARAMETRES={**H.PARAMETRES, "xg_mm": (1050.0, 1000.0, 1400.0, "CDG (mm)")})[0]
+        PARAMETRES={**H.PARAMETRES, "xcdg": (-3.85, -3.9, -3.5, "CDG (m)")})[0]
     assert "bornes des PARAMETRES : dm va de" in probleme(
-        PARAMETRES={**H.PARAMETRES, "dm": (0.0, -30.0, 20.0, "braquage (deg)")})[0]
+        PARAMETRES={**H.PARAMETRES, "DM": (0.0, -30.0, 20.0, "braquage (deg)")})[0]
     assert "ne rend pas : dn" in probleme(vers_elementaire=lambda s, e: H.vers_elementaire(s, e).drop(columns="dn"))[0]
     assert "en trop" in probleme(vers_elementaire=lambda s, e: H.vers_elementaire(s, e).assign(zz=0.0))[0]
     assert "non rendue(s) : Cq" in probleme(SORTIES={**H.SORTIES, "Cq": "?"})[0]
@@ -2095,9 +2124,9 @@ def test_n_tirage(modele: Any, haut: Any) -> None:
         attendu = (res[arg_b] if arg_b else 0.0) + res[arg_f] * res[nom_]
         assert np.array_equal(res[dsp], attendu, equal_nan=True), coeff
     # calcul_aero : la même chose en paramètres d'usage
-    std = pd.DataFrame([{**STANDARD, "alpha": a, "yg_mm": 0.0, "zg_mm": 0.0} for a in (0.0, 5.0)])
+    std = pd.DataFrame([{**STANDARD, "alpha_deg": a, "ycdg": 0.0, "zcdg": 0.0} for a in (0.0, 5.0)])
     sortie = haut.calcul_aero(std, n_tirage=4, graine=1)
-    assert len(sortie) == 8 and sorted(set(sortie["tirage"])) == [0, 1, 2, 3] and set(sortie["etat"]) == {"nominal"}
+    assert len(sortie) == 8 and sorted(set(sortie["tirage"])) == [0, 1, 2, 3] and set(sortie["elem_ierr"]) == {0}
     assert set(sortie["i_disp"]) == {1} and sortie["elem_bcx"].nunique() == 4
     explicite = haut.calcul_aero(std, 4, i_disp=1, graine=1)  # i_disp = 1 : la même chose, dite
     pd.testing.assert_frame_equal(explicite, sortie)
@@ -2108,7 +2137,7 @@ def test_n_tirage(modele: Any, haut: Any) -> None:
             haut.calcul_aero(std, n, i_disp=i_disp)
     # une grandeur délivrée est la somme des mêmes tables dispersées que dans l'élémentaire
     plat = haut.vers_cfd_dispersion(sortie)
-    assert {"CX_Biais", "CX_FE", "CX", "CX_nominal", "tirage", "mach"} <= set(plat.columns)
+    assert {"CX_Biais", "CX_FE", "CX", "CX_nominal", "tirage", "mach", "Mach"} <= set(plat.columns)
     assert plat["CX_FE"].tolist() == sortie["elem_fcx"].tolist()
 
 
@@ -2380,8 +2409,8 @@ def test_modele_sans_dispersion_du_tout(bibliotheques: dict[str, Any], monkeypat
     with pytest.raises(ErreurDispersion, match="sans dispersion"):
         modele.calcul_aero_elementaire(df, n_tirage=3)
     monkeypatch.setattr(ma, "ModeleAeroElementaire", SansDispersion)
-    haute = ma.ModeleAero(bibliotheques["t0"]).calcul_aero(pd.DataFrame([STANDARD]))
-    assert haute["etat"].item() == "nominal" and "tirage" not in haute and haute["i_disp"].item() == 0
+    haute = ma.ModeleAero(bibliotheques["t0"], verbose=False).calcul_aero(pd.DataFrame([STANDARD]))
+    assert haute["elem_ierr"].item() == 0 and "tirage" not in haute and haute["i_disp"].item() == 0
 
 
 @avec_compilateur

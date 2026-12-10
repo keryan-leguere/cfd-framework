@@ -11,10 +11,20 @@
 
 nom: "Fusée académique FA-1"
 
-# Le modèle aéro a son propre repère (xg_mm, yg_mm, zg_mm de calcul_aero : axes FLU, origine
-# au culot pour celui-ci). Une seule donnée pour passer de l'un à l'autre : où est le nez.
-repere:
-  nez_modele_mm: 4900.0    # abscisse du nez dans le repère du modèle aéro (mm, x vers l'avant)
+# Le modèle aéro. Sans cette section : le MODELE_AERO qui contient ce dossier.
+# Autre modèle, voir INTERFACE.md (--modele, en ligne de commande, l'emporte sur « source ») :
+#
+# modele:
+#   source: /chemin/MODELE_AERO            # un autre dossier de ce paquet, réel ou lien ; rien d'autre à dire
+#
+# modele:
+#   source: mon_modele.py:calcul_aero      # n'importe quelle fonction df -> df, relative à ce fichier
+#   lref: 0.2                              # m, obligatoire : celle des coefficients de moment
+#   sref: 0.0314159                        # m², obligatoire
+#   nom: "Mon modèle"                      # le reste est facultatif
+#   version: "3.2"
+#   xref: -3.7                             # m depuis le nez : point de référence des moments des tables
+#   domaines: {1: subsonique, 2: transsonique, 3: supersonique}
 
 # États de masse. Un par configuration ; chacun devient une courbe (ou une vignette de carte).
 configurations:

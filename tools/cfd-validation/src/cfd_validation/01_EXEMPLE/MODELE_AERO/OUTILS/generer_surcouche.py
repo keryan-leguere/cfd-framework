@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Écrit PYTHON/2_SURCOUCHE/modele_aero.py : le squelette de la surcouche, qui marche tel quel.
+"""Écrit PYTHON/2_SURCOUCHE/modele_aero.py : la surcouche, sous la forme standard.
 
+    python OUTILS/generer_surcouche.py                                       # modèle en place
     python OUTILS/generer_surcouche.py --module moncode --calcul moncal --ecraser
-    python OUTILS/generer_surcouche.py --sortie /ailleurs/modele_aero.py     # modèle en place
 
-Chaque argument du calcul devient un paramètre du même nom, chaque sortie une sortie
-du même nom. Il reste quatre morceaux à adapter, un argument à la fois, le fichier
-tournant à chaque étape : ``PARAMETRES``, ``SORTIES``, ``vers_elementaire``,
-``vers_sorties``. Le bas du fichier (« commun à tous les codes ») ne se touche pas.
+Les 19 paramètres et les 26 sorties sont les mêmes pour tous les codes (``squelettes.py``). Les
+arguments et sorties du Fortran reconnus à leur nom sont reliés ; les autres portent
+``À RENSEIGNER``. Un nom ne prouve ni l'unité, ni le signe, ni l'axe : relire chaque ligne de
+``vers_elementaire`` et ``vers_sorties``, puis ``CARACTERISTIQUE_MODELE/caracteriser.py --controler``.
 
-Une surcouche déjà adaptée serait perdue : le script refuse de la remplacer sans
+Une surcouche corrigée à la main serait perdue : le script refuse de la remplacer sans
 ``--ecraser``.
 """
 

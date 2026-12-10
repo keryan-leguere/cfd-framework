@@ -179,7 +179,7 @@ def tables_point(at: Any) -> dict[str, Any] | None:
     for c in at.confs:
         der[c.nom] = at.derivees(c)
         p = a.calculer(a.plan(a.config(c), mach=g.mach, alpha=g.alpha))
-        p["x_cp"] = st.centre_de_poussee(p, c.xg)
+        p["x_cp"] = st.centre_de_poussee(p, c.xg, at.aero.l_ref)
         pol[c.nom] = p
         eq[c.nom] = at.equilibre(c)
         man[c.nom] = eqm.manoeuvrabilite(eq[c.nom], c, q, a.s_ref, v.nz_max, v.butee_dm)
@@ -244,11 +244,11 @@ def ecrire_site(at: Any, chemin: Path, sections: Sequence[tuple[str, str, str]],
 
     from .planches import blocs_identite
 
-    modele = at.aero.modele.elementaire
+    modele = at.aero.source
     dom = at.domaines
     donnees: dict[str, Any] = {
         "titre": f"Carte d'identité aérodynamique : {at.v.nom}",
-        "sous_titre": f"modèle {modele.NOM} {modele.VERSION}, module {modele.bibliotheque.__name__}",
+        "sous_titre": f"modèle {modele.titre}, {modele.origine}",
         "identite": [{"titre": t, "lignes": lignes} for t, lignes in blocs_identite(at)],
         "chiffres": [{"section": s, "libelle": k, "valeur": x} for s, b in at.bilans.items() for k, x in b.chiffres],
         "avertissements": [list(m) for m in at.v.avertissements],

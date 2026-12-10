@@ -43,23 +43,23 @@ ALPHAS = np.arange(-10.0, 10.0 + 0.5, 1.0)
 #: Le reste du point : dérapage et braquages non nuls, propulsion allumée, pour que
 #: CY, CN, ΔCX propulsion et ΔCm gouvernes soient tous lus, donc tous dispersés.
 POINT = {
-    "altitude":    0.0,
-    "beta":        2.0,
-    "dl":          0.0,
-    "dm":          5.0,
-    "dn":          0.0,
-    "ipropu":      1,
-    "pp1":         0.0,
-    "pp2":         0.0,
-    "pp3":         0.0,
-    "p":           0.0,
-    "q":           0.0,
-    "r":           0.0,
+    "Altitude_m":  0.0,
+    "beta_deg":    2.0,
+    "DL":          0.0,
+    "DM":          5.0,
+    "DN":          0.0,
+    "P_deg":       0.0,
+    "Q_deg":       0.0,
+    "R_deg":       0.0,
     "alpha_point": 0.0,
     "beta_point":  0.0,
-    "xg_mm":       1150.0,
-    "yg_mm":       0.0,
-    "zg_mm":       0.0,
+    "xcdg":        -3.75,  # m depuis le nez
+    "ycdg":        0.0,
+    "zcdg":        0.0,
+    "iPropu":      1,
+    "PP1":         0.0,
+    "PP2":         0.0,
+    "PP3":         0.0,
 }
 #: Libellé de la courbe nominale : le hook retrouve la courbe à décorer par lui.
 SERIE = "Modèle nominal"
@@ -74,7 +74,7 @@ GRANDEURS = {
 
 def polaire() -> pd.DataFrame:
     """Les points de vol en paramètres standard : chaque Mach × chaque alpha."""
-    lignes = [{"mach": m, "alpha": float(a), **POINT} for m in MACHS for a in ALPHAS]
+    lignes = [{"Mach": m, "alpha_deg": float(a), **POINT} for m in MACHS for a in ALPHAS]
     return pd.DataFrame(lignes)
 
 
@@ -89,12 +89,12 @@ def dictionnaires(reference: pd.DataFrame) -> dict[str, Any]:
             for col, (nom, sym) in GRANDEURS.items()
         },
         "sweep_dict": {
-            "alpha": {"col_name": "alpha", "literal_name": "Incidence", "symbol": r"$\alpha$", "unit": "°",
+            "alpha_deg": {"col_name": "alpha_deg", "literal_name": "Incidence", "symbol": r"$\alpha$", "unit": "°",
                       "x_save_name": "alpha", "polar_prefix": "ALPHA_POLAR", "label": r"$\alpha$",
                       "save_name": "ALPHA"},
         },
         "flight_point_dict": {
-            "mach": {"values": list(MACHS), "label": "M", "save_name": "M", "unit": "-"},
+            "Mach": {"values": list(MACHS), "label": "M", "save_name": "M", "unit": "-"},
         },
     }
 
@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     reference = modele.calcul_aero(df)
     print(f"1. lot      : {len(disperse)} lignes ({args.n} tirages × {len(ALPHAS)} alpha × {len(MACHS)} Mach)")
     print(f"2. référence: {len(reference)} lignes (tirage neutre)")
-    groupes = disperse.groupby(["mach", "alpha"])[list(GRANDEURS)]
+    groupes = disperse.groupby(["Mach", "alpha_deg"])[list(GRANDEURS)]
     ecart = groupes.max() - groupes.min()
     print("   étendue max du faisceau : "
           + ", ".join(f"{c} {ecart[c].max():.4f}" for c in GRANDEURS))

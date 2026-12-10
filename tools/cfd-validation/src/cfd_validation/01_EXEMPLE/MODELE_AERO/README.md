@@ -47,15 +47,19 @@ MODELE_AERO/
 ├── CARACTERISTIQUE_MODELE/  carte d'identité aéro de la fusée par calcul_aero seul : polaires,
 │   │                        stabilité, équilibrage, manœuvrabilité, dynamique, performances
 │   ├── caracteriser.py      le script (voir CARACTERISTIQUE_MODELE/README.md)
-│   └── vehicule.yaml        données hors aéro : masses, CDG, inerties, butées, propulsion, CAO
+│   ├── vehicule.yaml        données hors aéro : masses, CDG, inerties, butées, propulsion, CAO
+│   └── INTERFACE.md         y brancher un modèle qui ne suit pas ce paquet (EXEMPLE_EXTERNE/)
 ├── OUTILS/
 │   ├── generer_tables.py    régénère SOURCES/aero_tables.f
-│   ├── generer_tout.py      pose d'un coup les sept fichiers d'un nouveau code dans PYTHON/
+│   ├── charger_modele.py    charge un modèle depuis n'importe quel script, par son chemin
+│   ├── generer_tout.py      pose d'un coup les neuf fichiers d'un nouveau code dans PYTHON/
 │   ├── verifier_modele.py   dit ce qui manque ou se contredit dans les trois dossiers
 │   ├── generer_classe.py            1_ELEMENTAIRE/modele_aero_elementaire.py
 │   ├── generer_yaml_elementaire.py  1_ELEMENTAIRE/exemple_pdv_elementaire.yaml
-│   ├── generer_surcouche.py         2_SURCOUCHE/modele_aero.py (squelette)
+│   ├── generer_exemple_elementaire.py  1_ELEMENTAIRE/exemple_elementaire.py
+│   ├── generer_surcouche.py         2_SURCOUCHE/modele_aero.py (forme standard)
 │   ├── generer_yaml_calcul_aero.py  2_SURCOUCHE/exemple_pdv.yaml
+│   ├── generer_exemple_surcouche.py  2_SURCOUCHE/exemple_calcul_aero.py
 │   ├── generer_yaml_defauts.py      3_DONNEES/defauts_init.yaml
 │   ├── generer_yaml_calcul.py       3_DONNEES/defauts_calcul.yaml
 │   ├── generer_yaml_lois.py         3_DONNEES/lois_dispersion.yaml
@@ -101,8 +105,21 @@ from modele_aero_elementaire import ModeleAeroElementaire   # PYTHON/1_ELEMENTAI
 from modele_aero import ModeleAero                          # PYTHON/2_SURCOUCHE
 
 ModeleAeroElementaire().calcul_aero_elementaire(df_f)       # le Fortran tel quel : + sorties, sondes
-ModeleAero().calcul_aero(df, csv="res.csv")                 # paramètres, sorties d'usage, puis elem_*
+ModeleAero().calcul_aero(df, csv="res.csv")                 # paramètres, sorties standard, puis elem_*
 ```
+
+D'un script placé n'importe où, pour un modèle ou plusieurs à la fois :
+
+```python
+import sys; sys.path.insert(0, "/chemin/MODELE_AERO/OUTILS")   # ou copier charger_modele.py à côté du script
+from charger_modele import charger_modele
+
+v1, v2 = charger_modele("/chemin/MODELE_V1"), charger_modele("lien_vers_V2")
+ecart = v2.ModeleAero().calcul_aero(df)["CA"] - v1.ModeleAero().calcul_aero(df)["CA"]
+```
+
+Les deux calculent côte à côte même s'ils portent les mêmes noms ; un modèle recompilé ou
+modifié est rechargé au prochain `charger_modele`. Détails : `PYTHON/README.md`, § 3.
 
 ## Avec CMake
 

@@ -51,7 +51,7 @@ def marques() -> list[str]:
 def elementaire(module: str | None, dossier: Path | None) -> tuple[list[str], Any]:
     """Les problèmes de la classe élémentaire et de ses données, et le modèle s'il se charge."""
     classe = sq.charger_classe(sq.CLASSE_ELEMENTAIRE)
-    modele = classe(module, dossier, sondes=True)
+    modele = classe(module, dossier, sondes=True, verbose=False)
     problemes = []
     types = {a.nom: a for s in (*modele.signatures_init, modele.signature_calcul) for a in s.entrees}
     complets = classe.defauts_complets()
@@ -89,7 +89,7 @@ def elementaire(module: str | None, dossier: Path | None) -> tuple[list[str], An
 def surcouche(modele: Any) -> list[str]:
     """Les problèmes de ``modele_aero.py`` face à la classe élémentaire ``modele``."""
     classe = sq.charger_classe(sq.CLASSE_SURCOUCHE)
-    haut = classe(modele.bibliotheque)
+    haut = classe(modele.bibliotheque, verbose=False)
     problemes = []
     reference = {p: v for p, (v, *_) in classe.PARAMETRES.items()}
     converti = haut.vers_elementaire(pd.DataFrame([reference]))

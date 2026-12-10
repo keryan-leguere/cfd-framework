@@ -9,6 +9,9 @@ python caracteriser.py                     # tout, grilles complètes (~3 min) �
 python caracteriser.py --rapide            # grilles clairsemées : un essai (~1 min)
 python caracteriser.py --sections D F      # quelques sections
 python caracteriser.py --vehicule autre.yaml --sortie /tmp/carte --jobs 4 --formats png
+python caracteriser.py --modele /chemin/MODELE_AERO         # un autre modèle de ce paquet
+python caracteriser.py --modele mon_modele.py:calcul_aero   # n'importe quelle fonction df → df
+python caracteriser.py --controler         # les conventions du modèle seulement
 ```
 
 Le module compilé de `PYTHON/` doit être construit au préalable (`bash PYTHON/construire.sh`).
@@ -19,29 +22,20 @@ Il faut aussi `cfd-plot`. `cfd-trajcast` est facultatif : sans lui, pas de silho
 
 `VALIDATION/` vérifie le **code** : que le Fortran lit bien ses tables, interpole, sature et
 applique les formules attendues. Ici, on regarde ce que le code **dit de la fusée**. Le
-modèle est appelé **de l'extérieur**, uniquement par la surcouche standard
-`ModeleAero.calcul_aero` (`PYTHON/2_SURCOUCHE/modele_aero.py`). Le dossier n'importe rien de
-`VALIDATION/`, ne lit aucune sonde et ne passe aucun argument Fortran.
+modèle est appelé **de l'extérieur**, par une seule fonction `calcul_aero(df) → df` à la forme
+standard : celle de la surcouche (`PYTHON/2_SURCOUCHE/modele_aero.py`), ou la vôtre. Le dossier
+n'importe rien de `VALIDATION/`, ne lit aucune sonde et ne passe aucun argument Fortran.
+
+**Pour brancher un modèle qui ne suit pas ce paquet : [`INTERFACE.md`](INTERFACE.md)**, avec un exemple
+complet dans `EXEMPLE_EXTERNE/`. Avant tout calcul, les conventions du modèle (axes, unités,
+moments au CDG) sont vérifiées sur ses réponses ; une faute arrête le script et dit laquelle.
 
 ## Entrées
 
-**Le modèle** : les paramètres standard de `calcul_aero`.
-
-- Point de vol et attitude : `mach`, `altitude`, `alpha`, `beta`.
-- Braquages et propulsion : `dl`, `dm`, `dn`, `ipropu`, `pp1`–`pp3`.
-- Vitesses angulaires : `p`, `q`, `r`, `alpha_point`, `beta_point`.
-- Centre de gravité : `xg_mm`, `yg_mm`, `zg_mm`.
-
-Les dispersions passent par `i_disp` et `n_tirage`. En sortie :
-
-- les coefficients `CA`, `CN`, `CY`, `Cl`, `Cm`, `Cn` (moments statiques), `Cx`, `Cz`, `finesse` ;
-- les efforts au CDG (`fx`…`mz`) ;
-- l'atmosphère standard et la pression dynamique ;
-- `Clp`, `Cmq`, `Cmap`, `Cnr`, `Cnbp`, les dérivées d'amortissement (1/rad) ;
-- `Cl_tot`, `Cm_tot`, `Cn_tot`, les moments amortissement compris ;
-- `idomai`, le domaine du point.
-
-`PYTHON/README.md` donne le détail.
+**Le modèle** : 19 colonnes en entrée (`Mach`, `Altitude_m`, `alpha_deg`… `xcdg`… `PP3`), 26 en
+sortie (coefficients statiques, amortissements, totaux, efforts au CDG, `iDomai`). Noms, unités
+et signes : `INTERFACE.md`. La vitesse, la pression dynamique et les axes aérodynamiques
+(`Cx`, `Cz`, finesse) sont calculés ici.
 
 **`vehicule.yaml`** : ce que le modèle aéro ne sait pas. Chaque section est **facultative**.
 Si elle est absente ou incomplète, le script émet un avertissement, saute les figures qui en
@@ -49,7 +43,7 @@ dépendent et va au bout. Les avertissements sont repris dans `SORTIE/RESUME.txt
 
 | Section | Contenu | Sans elle |
 |:--|:--|:--|
-| `repere` | `nez_modele_mm` : où est le nez dans le repère du modèle aéro | obligatoire dès qu'une configuration est donnée |
+| `modele` | `source`, `lref`, `sref`… d'un autre modèle (INTERFACE.md) | le MODELE_AERO qui contient ce dossier |
 | `configurations` | états de masse : masse, CDG (mm, depuis le nez, FRD : `xg_mm` négatif), Ixx/Iyy/Izz, `ipropu` | pas de stabilité au CDG, d'équilibrage ni de dynamique |
 | `gouvernes` | butées `dm`, `dn`, `dl` (°) | équilibre non borné, nz max limité par le seul domaine |
 | `structure` | `nz_max` admissible (g) | pas d'iso-ligne structurale sur les cartes |
@@ -58,9 +52,8 @@ dépendent et va au bout. Les avertissements sont repris dans `SORTIE/RESUME.txt
 | `etude` | grilles : Mach, Mach des polaires, altitudes, α, β, braquages, tirages | valeurs par défaut |
 
 **Repère** de `vehicule.yaml`, des figures et du site : origine au **nez**, axes corps **FRD** — x
-vers l'avant, donc négatif le long du corps, y à droite, z vers le bas. Le modèle aéro a le sien
-(`xg_mm`, `yg_mm`, `zg_mm` de `calcul_aero` : FLU, origine au culot pour celui-ci) ; le passage de
-l'un à l'autre se fait à un seul endroit, `carac/aero.py`, avec la seule donnée `repere.nez_modele_mm`.
+vers l'avant, donc négatif le long du corps, y à droite, z vers le bas. C'est aussi celui de
+`calcul_aero` ; seule l'unité change, mm dans le YAML, m pour `xcdg`, `ycdg`, `zcdg`.
 Un `xg_mm` positif serait devant le nez : la configuration est écartée avec un avertissement.
 **Convention de dessin : le nez à gauche**, sur toutes les figures (silhouette, encarts,
 diagramme de stabilité, dont l'axe des positions est donc croissant vers la gauche).
@@ -134,10 +127,14 @@ en escalier.
 ```
 caracteriser.py     le script : options, ordre des sections, résumé, rapport PDF
 vehicule.yaml       données hors aéro de l'exemple (valeurs fictives)
+INTERFACE.md        brancher un autre modèle : colonnes, unités, repère, contrôle
+EXEMPLE_EXTERNE/    un modèle sans lien avec ce paquet, son adaptateur et son vehicule.yaml
 MAQUETTE/Aim9.stl   CAO de l'exemple
 carac/
   vehicule.py       lecture de vehicule.yaml (avertissements, jamais d'erreur)
-  aero.py           appels de calcul_aero : point neutre, plans croisés, dérivées
+  modele.py         d'où vient calcul_aero : dossier MODELE_AERO, ou fichier.py:fonction
+  aero.py           noms standard ↔ noms courts, appel, point neutre, plans croisés
+  contrat.py        le modèle respecte-t-il la forme standard ? (avant tout calcul)
   stabilite.py      dérivées de stabilité, foyers, marges, centre de poussée
   equilibre.py      équilibre en δm, nz, point à la butée, vol en palier, gains
   dynamique.py      modes à deux états (incidence, lacet), roulis
@@ -153,6 +150,8 @@ carac/
 
 Les tests sont dans `tests/test_caracteristique_modele.py` :
 
+- le branchement : quatorze fautes de convention injectées, chacune attrapée et nommée ; le
+  modèle externe de l'exemple, du YAML au site ;
 - les modules de calcul sur des cas faits à la main (racine d'équilibre, foyer et marge, mode
   à deux états, point à la butée, niveaux) ;
 - le script en mode rapide sur le vrai modèle, y compris avec un `vehicule.yaml` réduit à une

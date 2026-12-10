@@ -1,5 +1,8 @@
 # CARACTERISTIQUE_MODELE — plan
 
+> Plan initial, gardé pour mémoire. Les noms des paramètres et des sorties ont changé depuis :
+> la forme en vigueur est dans `INTERFACE.md`.
+
 > Plan initial, gardé pour mémoire. Depuis, l'amortissement, les efforts et le domaine de vol
 > sont passés de la surcouche au Fortran, la surcouche est dans `PYTHON/2_SURCOUCHE/`, et
 > `vehicule.yaml` est en FRD, origine au nez. Ce qui est produit est décrit dans `README.md`.

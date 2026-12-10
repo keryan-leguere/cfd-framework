@@ -5,11 +5,16 @@
     python caracteriser.py --site-seul            # le site HTML seul, sans figures (quelques secondes)
     python caracteriser.py --sections B D F       # quelques sections seulement
     python caracteriser.py --vehicule autre.yaml --sortie /tmp/carte --jobs 4
+    python caracteriser.py --modele /chemin/MODELE_AERO            # un autre modèle du paquet
+    python caracteriser.py --modele mon_modele.py:calcul_aero      # n'importe quelle fonction df → df
+    python caracteriser.py --controler            # le modèle respecte-t-il la forme standard ? rien d'autre
 
-Le modèle est appelé **de l'extérieur**, par sa surcouche standard ``calcul_aero``
-(PYTHON/2_SURCOUCHE/modele_aero.py) : Mach, altitude, α, β, braquages, propulsion, vitesses
-angulaires, CDG. Aucun script de VALIDATION/ n'est utilisé — ceux-là vérifient le
-code ; celui-ci regarde ce que le code dit de la fusée.
+Le modèle est appelé **de l'extérieur**, par une fonction ``calcul_aero(df) -> df`` à la forme
+standard : la surcouche de ce MODELE_AERO par défaut, ou une fonction à soi (INTERFACE.md).
+Avant tout calcul, ``carac/contrat.py`` vérifie sur ses réponses que les conventions (axes,
+unités, moments au CDG) sont les bonnes ; une faute arrête le script (code 2).
+Aucun script de VALIDATION/ n'est utilisé — ceux-là vérifient le code ; celui-ci regarde ce que
+le code dit de la fusée.
 
 Les données hors aéro (masses, CDG, inerties, butées, propulsion, CAO) sont dans
 ``vehicule.yaml``. Ce qui y manque est annoncé en avertissement, et le script va au bout
@@ -40,18 +45,22 @@ import sys
 import time
 import warnings
 from pathlib import Path
+from typing import Any
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 ICI = Path(__file__).resolve().parent
 sys.path.insert(0, str(ICI))
 
+from carac import contrat  # noqa: E402
 from carac import silhouette as sh  # noqa: E402
-from carac.aero import Aero, charger_modele  # noqa: E402
+from carac.aero import Aero  # noqa: E402
 from carac.figures import SECTIONS, Atelier  # noqa: E402
+from carac.modele import ErreurModele, charger_source  # noqa: E402
 from carac.site import ecrire_site  # noqa: E402
 from carac.vehicule import ErreurVehicule, lire_vehicule  # noqa: E402
 from rich.console import Console  # noqa: E402
+from rich.markup import escape  # noqa: E402
 from rich.panel import Panel  # noqa: E402
 from rich.table import Table  # noqa: E402
 
@@ -67,6 +76,10 @@ def analyseur() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="caracteriser.py", description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--vehicule", type=Path, default=ICI / "vehicule.yaml", help="données hors aéro (YAML)")
+    p.add_argument("--modele", metavar="SOURCE", default=None,
+                   help="un dossier MODELE_AERO, ou fichier.py:fonction (défaut : vehicule.yaml, sinon ce MODELE_AERO)")
+    p.add_argument("--controler", action="store_true", help="contrôle la forme standard du modèle, et s'arrête")
+    p.add_argument("--passer-outre", action="store_true", help="continue malgré une faute de la forme standard")
     p.add_argument("--sortie", type=Path, default=ICI / "SORTIE", help="dossier des figures (défaut : SORTIE/)")
     p.add_argument("--sections", nargs="+", metavar="X", choices=list(METHODES), default=list(METHODES),
                    help="sections à produire, parmi A … I (défaut : toutes)")
@@ -105,10 +118,24 @@ def main(argv: list[str] | None = None) -> int:
     for section, message in v.avertissements:
         console.print(f"  [yellow]⚠ {section} : {message}[/]")
 
-    modele = charger_modele()
-    aero = Aero(modele, v.nez_modele_mm or 0.0)
-    console.print(f"Modèle [cyan]{modele.elementaire.NOM} {modele.elementaire.VERSION}[/] ({modele.elementaire.bibliotheque.__name__}), "
-                  f"Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m², moments des tables en x = {aero.x_ref:g} m depuis le nez")
+    try:
+        source = charger_source(args.modele, v.modele, args.vehicule.resolve().parent)
+        aero = Aero(source, (float(v.grilles.mach[0]), float(v.grilles.mach[-1])), avertir)
+        reference = "" if aero.x_ref is None else f", moments des tables en x = {aero.x_ref:g} m depuis le nez"
+        console.print(f"Modèle [cyan]{escape(source.titre)}[/] ({escape(source.origine)}), "
+                      f"Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m²{reference}")
+        conforme = controler(aero, v, avertir, detail=args.controler)
+    except ErreurModele as erreur:
+        console.print(f"[red]modèle : {escape(str(erreur))}[/]")
+        return 1
+    if args.controler:
+        return 0 if conforme else 2
+    if not conforme:
+        if not args.passer_outre:
+            console.print("[red]Le modèle ne respecte pas la forme standard : les figures seraient fausses.[/] "
+                          "Voir INTERFACE.md ; --passer-outre pour continuer quand même.")
+            return 2
+        avertir("modele", "forme standard non respectée (--passer-outre) : résultats à ne pas croire")
     ecart = aero.depend_de_l_altitude(v.grilles.mach, v.grilles.altitudes)
     if ecart > 0.0:
         avertir("modele", f"les coefficients dépendent de l'altitude (écart {ecart:.2e}) : les cartes M × Z "
@@ -162,13 +189,38 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def controler(aero: Aero, v: Any, avertir: Any, *, detail: bool) -> bool:
+    """Le contrat de la forme standard (``carac/contrat.py``) ; vrai s'il n'y a pas de faute."""
+    base = aero.config(next(iter(v.configurations.values()))) if v.configurations else {"xcdg": aero.x_ref or -1.0}
+    bas, haut = (float(v.grilles.mach[i]) for i in (0, -1))
+    controles = contrat.verifier(aero, [round(bas + f * (haut - bas), 3) for f in (0.1, 0.5, 0.9)], base)
+    fautes = contrat.fautes(controles)
+    regarder = [c for c in controles if c.etat == contrat.A_REGARDER]
+    if detail or fautes:
+        t = Table(title="Forme standard du modèle", title_justify="left", show_edge=False, header_style="blue")
+        for col in ("", "Contrôle", "Relation", "Constat"):
+            t.add_column(col)
+        marque = {contrat.TENU: "[green]✓[/]", contrat.A_REGARDER: "[yellow]?[/]", contrat.FAUTE: "[red]✗[/]"}
+        for c in controles if detail else fautes:
+            t.add_row(marque[c.etat], escape(c.nom), escape(c.relation), escape(c.detail))
+        console.print(t)
+    if not detail:
+        positions = [f"{c.nom.split(' (')[0].lower()} {c.detail}" for c in controles if c.detail.startswith("x = ")]
+        console.print(f"  efforts appliqués en : {' ; '.join(positions)}")
+        for c in regarder:
+            avertir("modele", f"{c.nom} : {c.detail}")
+    console.print(f"{'[red]✗' if fautes else '[green]✓'}[/] forme standard : {len(controles) - len(fautes) - len(regarder)} "
+                  f"relation(s) tenue(s), {len(fautes)} faute(s), {len(regarder)} à regarder")
+    return not fautes
+
+
 class _Vide:
     chiffres: tuple[tuple[str, str], ...] = ()
 
 
 def ecrire_resume(chemin: Path, v: object, aero: Aero, chiffres: list[tuple[str, str]]) -> None:
     lignes = [f"Carte d'identité aérodynamique — {v.nom}",  # type: ignore[attr-defined]
-              f"Modèle {aero.modele.elementaire.NOM} {aero.modele.elementaire.VERSION}, Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m²",
+              f"Modèle {aero.source.titre}, Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m²",
               "", "CHIFFRES CLÉS"]
     largeur = max((len(k) for k, _ in chiffres), default=10)
     lignes += [f"  {k:<{largeur}}  {val}" for k, val in chiffres]
@@ -193,7 +245,7 @@ def rapport(atelier: Atelier, chemin: Path, titres: dict[str, tuple[str, str, st
         if not sections:
             return
         pdf_report(sections, chemin, title=f"Carte d'identité aérodynamique — {atelier.v.nom}",
-                   subtitle=f"Modèle {atelier.aero.modele.elementaire.NOM} {atelier.aero.modele.elementaire.VERSION}",
+                   subtitle=f"Modèle {atelier.aero.source.titre}",
                    divider_depth=1)
     console.print(f"[green]✓[/] rapport {chemin} ({sum(len(s.items) for s in sections)} figures)")
 

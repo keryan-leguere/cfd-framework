@@ -55,12 +55,12 @@ table { border-collapse: collapse; width: 100%; font-size: 7.7pt } td { padding:
  <section class="b" style="--c:#0b62a4"><h2><span class="f">PYTHON/1_ELEMENTAIRE/</span><span>le Fortran tel quel, en colonnes</span></h2>
   <div class="r"><span class="f">modele_aero_elementaire.py</span><span>Nom, version, module, phases, sondes, dispersions. Rien d'autre.<small>Outil : <code>generer_classe.py</code></small></span><span class="p gen">GÉNÉRÉ</span></div>
   <div class="r"><span class="f">exemple_pdv_elementaire.yaml</span><span>Points de vol en arguments Fortran.<small>Outil : <code>generer_yaml_elementaire.py</code></small></span><span class="p gen">GÉNÉRÉ</span></div>
-  <div class="r"><span class="f">exemple_elementaire.py</span><span>L'appel le plus court, nominal puis dispersé.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">exemple_elementaire.py</span><span>L'appel le plus court, nominal puis dispersé.<small>Outil : <code>generer_exemple_elementaire.py</code></small></span><span class="p lan">À LANCER</span></div>
  </section>
- <section class="b" style="--c:#1d7a46"><h2><span class="f">PYTHON/2_SURCOUCHE/</span><span>les grandeurs d'usage : CA, CN, Cm, altitude, mm…</span></h2>
-  <div class="r"><span class="f">modele_aero.py</span><span>Quatre morceaux à écrire : <code>PARAMETRES</code>, <code>SORTIES</code>, <code>vers_elementaire</code>, <code>vers_sorties</code>.<small>Outil : <code>generer_surcouche.py</code> écrit un squelette qui tourne déjà</small></span><span class="p rem">À REMPLIR</span></div>
+ <section class="b" style="--c:#1d7a46"><h2><span class="f">PYTHON/2_SURCOUCHE/</span><span>la forme standard : 19 entrées, 26 sorties, FRD au nez</span></h2>
+  <div class="r"><span class="f">modele_aero.py</span><span>À donner : <code>X_NEZ</code>, les domaines ; à relire : <code>vers_elementaire</code>, <code>vers_sorties</code>.<small>Outil : <code>generer_surcouche.py</code> relie les noms qu'il reconnaît</small></span><span class="p rem">À REMPLIR</span></div>
   <div class="r"><span class="f">exemple_pdv.yaml</span><span>Points de vol en paramètres d'usage.<small>Outil : <code>generer_yaml_calcul_aero.py</code></small></span><span class="p gen">GÉNÉRÉ</span></div>
-  <div class="r"><span class="f">exemple_calcul_aero.py · exemple_dispersion.py</span><span>Un balayage nominal ; un lot de tirages et ses polaires en faisceau.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">exemple_calcul_aero.py · exemple_dispersion.py</span><span>Un balayage nominal ; des polaires en faisceau.<small>Outil du premier : <code>generer_exemple_surcouche.py</code></small></span><span class="p lan">À LANCER</span></div>
  </section>
  <section class="b" style="--c:#a33a2a"><h2><span class="f">PYTHON/3_DONNEES/</span><span>des nombres, rien que des nombres</span></h2>
   <div class="r"><span class="f">defauts_init.yaml</span><span>Valeurs des phases d'init : référence, longueur, surface, biais.<small>Outil : <code>generer_yaml_defauts.py</code></small></span><span class="p rem">À REMPLIR</span></div>
@@ -83,7 +83,7 @@ table { border-collapse: collapse; width: 100%; font-size: 7.7pt } td { padding:
   <div style="--c:#0b62a4"><code>1_ELEMENTAIRE</code> · tirages : <b>cfd-validation</b><br>lit <code>3_DONNEES/</code></div><i>▼ <code>modele_f2py.py</code></i>
   <div style="--c:#8a5a00"><code>aerolib*.so</code> ◄ <code>SOURCES/</code></div></div></div>
  <div class="bloc"><h3>Ce que rend <code>calcul_aero</code>, de gauche à droite</h3><table>
-  <tr><td>1</td><td>paramètres d'entrée : <code>mach, altitude, xg_mm…</code> puis <code>tirage, i_disp</code></td></tr>
+  <tr><td>1</td><td>paramètres d'entrée : <code>Mach, alpha_deg, xcdg…</code> puis <code>tirage, i_disp</code></td></tr>
   <tr><td>2</td><td>paramètres de sortie : <code>CA, CN, CY, Cl, Cm, Cn…</code>, amortissement <code>Clp, Cmq…</code>, efforts, domaine</td></tr>
   <tr><td>3</td><td>entrées du Fortran : <code>elem_mach, elem_xg…</code></td></tr>
   <tr><td>4</td><td>sorties du Fortran et sondes : <code>elem_cx, elem_ierr…</code></td></tr></table>
@@ -109,13 +109,13 @@ table { border-collapse: collapse; width: 100%; font-size: 7.7pt } td { padding:
  <section class="b" style="--c:#6a3d9a"><h2><span class="f">CARACTERISTIQUE_MODELE/</span><span>la carte d'identité de la fusée (surcouche)</span></h2>
   <div class="r"><span class="f">caracteriser.py</span><span>Polaires, stabilité, équilibre, manœuvre, performances, dispersions.<small>Le site seul, en 30 s : <code>--site-seul</code> ; une partie : <code style="white-space:nowrap">--sections D F</code></small></span><span class="p lan">À LANCER</span></div>
   <div class="r"><span class="f">vehicule.yaml</span><span>Masses, CDG (origine au nez, FRD), inerties, butées, propulsion, CAO, grilles. Une section absente saute ses figures, sans erreur.</span><span class="p rem">À REMPLIR</span></div>
-  <div class="r"><span class="f">carac/</span><span>Calculs et tracés.</span><span class="p fix">COMMUN</span></div>
-  <p class="pied">Écrit <code>SORTIE/CARTE_IDENTITE.html</code>, <b>le site où tout explorer</b>, les figures, <code>CARTE_IDENTITE.pdf</code>, <code>RESUME.txt</code>.</p>
+  <p class="pied">Écrit <code>SORTIE/CARTE_IDENTITE.html</code>, <b>le site où tout explorer</b>, les figures, <code>CARTE_IDENTITE.pdf</code>, <code>RESUME.txt</code>.<br>Y brancher un modèle étranger, une fonction <code>df → df</code> : <code>INTERFACE.md</code> et <code>EXEMPLE_EXTERNE/</code>.</p>
  </section>
  <section class="b" style="--c:#00707a"><h2><span class="f">OUTILS/</span><span>pour remplir, vérifier, regarder</span></h2>
-  <div class="r"><span class="f">generer_tout.py</span><span>Les sept fichiers de <code>PYTHON/</code> pour un nouveau code, d'un coup.<small>Un seul fichier à refaire : le <code>generer_…</code> nommé sur la carte</small></span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">generer_tout.py</span><span>Les neuf fichiers de <code>PYTHON/</code> pour un nouveau code, d'un coup.<small>Un seul fichier à refaire : le <code>generer_…</code> nommé sur la carte</small></span><span class="p lan">À LANCER</span></div>
   <div class="r"><span class="f">verifier_modele.py</span><span>Compare les trois dossiers au module compilé ; dit ce qui manque.</span><span class="p lan">À LANCER</span></div>
-  <div class="r"><span class="f">domaines_validite.py</span><span>Le domaine couvert par les tables, argument par argument.</span><span class="p lan">À LANCER</span></div>
+  <div class="r"><span class="f">charger_modele.py</span><span>Un modèle ou plusieurs, depuis tout script.</span><span class="p fix">COMMUN</span></div>
+  <div class="r"><span class="f">domaines_validite.py</span><span>Le domaine couvert par les tables.</span><span class="p lan">À LANCER</span></div>
   <div class="r"><span class="f">inspecter_modele.py</span><span>Une page HTML : tables, lois et résultats des tests.</span><span class="p lan">À LANCER</span></div>
  </section>
  <section class="b" style="--c:#3d4650"><h2><span class="f">CMakeLists.txt · DOC/</span><span>tout lancer, tout lire</span></h2>
@@ -134,7 +134,7 @@ table { border-collapse: collapse; width: 100%; font-size: 7.7pt } td { padding:
   --nom MONCODE --ecraser</pre></div>
   <div><b>4. Écrire les valeurs</b>Les marques <code>À RENSEIGNER</code> des trois YAML de <code>3_DONNEES/</code>, puis :<pre>python ../OUTILS/verifier_modele.py</pre>Code 0 : rien ne manque.</div>
   <div><b>5. Déclarer et valider</b><code>tables_modele.py</code>, <code>formules_modele.py</code>, <code>dispersion_modele.py</code>, puis :<pre>bash VALIDATION/RUN_VALIDATION.sh</pre>Attendu : « TOUT EST À 100 % ».</div>
-  <div><b>6. La surcouche</b>Les quatre morceaux de <code>modele_aero.py</code>, un argument à la fois : le fichier tourne à chaque étape. Relancer <code>verifier_modele.py</code>.</div>
+  <div><b>6. La surcouche</b>Dans <code>modele_aero.py</code> : le nez, les domaines ; relire chaque unité, chaque signe. Puis <code>verifier_modele.py</code> et <code>caracteriser.py --controler</code>.</div>
   <div><b>7. La carte d'identité</b>Remplir <code>vehicule.yaml</code>, puis :<pre>cd CARACTERISTIQUE_MODELE
 python caracteriser.py</pre></div>
  </div></section>

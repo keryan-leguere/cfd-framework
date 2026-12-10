@@ -309,7 +309,7 @@ class Atelier:
             for c in self.confs:
                 t = self.aero.calculer(self.aero.plan(self.aero.config(c), mach=self.g.mach_polaires,
                                                       alpha=self.g.alpha))
-                t["x_cp"] = st.centre_de_poussee(t, c.xg)
+                t["x_cp"] = st.centre_de_poussee(t, c.xg, self.aero.l_ref)
                 tables[c.nom] = t
             self._cache["pol_a"] = tables
         return cast("dict[str, pd.DataFrame]", self._cache["pol_a"])
@@ -687,8 +687,8 @@ class Atelier:
         s = "I_DISPERSIONS"
         self._dossier(s)
         b = self._bilan(s)
-        if not self.aero.modele.elementaire.DISPERSIONS:
-            self.avertir("dispersions", "le modèle ne déclare pas de lois de dispersion : section sautée")
+        if self.aero.source.dispersee is None:
+            self.avertir("dispersions", "le modèle ne se disperse pas (pas de lois, ou pas d'argument n_tirage) : section sautée")
             return b
         try:
             from cfd_dispersion.batch import hook_dispersion_tableau

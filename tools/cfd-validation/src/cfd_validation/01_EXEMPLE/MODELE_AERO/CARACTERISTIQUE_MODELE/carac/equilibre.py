@@ -191,16 +191,17 @@ def palier(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float) -> pd.D
 def gains(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float, *, alpha_lin: float = 2.0) -> pd.DataFrame:
     """Gains de pilotage autour du neutre : dα_eq/dδm et dnz/dδm (par degré), par (Mach, altitude).
 
-    Pente de la courbe équilibrée entre α = 0 et ``alpha_lin`` (zone linéaire).
+    Pente de la courbe équilibrée entre α = 0 et ``alpha_lin`` (zone linéaire) — à défaut, entre
+    les valeurs de la grille les plus proches.
     """
     lignes = []
     for mach, g in eq.groupby("mach", sort=True):
         g = g.set_index("alpha")
-        if 0.0 not in g.index or alpha_lin not in g.index:
-            continue
-        d_dm = float(g["dm_eq"][alpha_lin]) - float(g["dm_eq"][0.0])
-        d_cn = float(g["CN_eq"][alpha_lin]) - float(g["CN_eq"][0.0])
-        lignes.append({"mach": mach, "dalpha_ddm": alpha_lin / d_dm if d_dm else np.nan,
+        bas = min(g.index, key=abs)
+        haut = min((a for a in g.index if a > bas), key=lambda a: abs(a - alpha_lin), default=bas)
+        d_dm = float(g["dm_eq"][haut]) - float(g["dm_eq"][bas])
+        d_cn = float(g["CN_eq"][haut]) - float(g["CN_eq"][bas])
+        lignes.append({"mach": mach, "dalpha_ddm": (haut - bas) / d_dm if d_dm else np.nan,
                        "dCN_ddm": d_cn / d_dm if d_dm else np.nan})
     d = pd.DataFrame(lignes).merge(q, on="mach")
     d["dnz_ddm"] = d["pdyn"] * s_ref * d["dCN_ddm"] / (config.masse * G0)

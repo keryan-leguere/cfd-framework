@@ -836,14 +836,22 @@ not part of the Bash framework's runtime:
       `1_ELEMENTAIRE/modele_aero_elementaire.py` (`ModeleAeroElementaire`, ~70 lines, configuration only: name,
       version, module, phases, probes, `FICHIER_DEFAUTS`, `FICHIER_CALCUL`, `DISPERSIONS`;
       `calcul_aero_elementaire(df, n_tirage=None, *, graine, methode, csv)` in Fortran args) — **what
-      `VALIDATION/` calls**; `2_SURCOUCHE/modele_aero.py` (`ModeleAero`: `PARAMETRES`, `SORTIES`,
-      `vers_elementaire`, `vers_sorties`, the only four pieces to write for another code;
-      `calcul_aero(df, n_tirage, …)` returns inputs, outputs `CA CN CY Cl Cm Cn … Clp Cmq Cmap Cnr Cnbp, Cl_tot … fx…mz, idomai`,
-      then elementary inputs and outputs prefixed **`elem_`**; atmosphere by **cfd-atm**, no ISA here) —
-      **what `CARACTERISTIQUE_MODELE/` calls**; `3_DONNEES/` (`defauts_init.yaml`, one section per init phase;
+      `VALIDATION/` calls**; `2_SURCOUCHE/modele_aero.py` (`ModeleAero`) has the **standard form, the same for every
+      code** (user decision): 19 inputs `Mach, Altitude_m, alpha_deg, beta_deg, DL, DM, DN, P_deg, Q_deg, R_deg,
+      alpha_point, beta_point, xcdg, ycdg, zcdg, iPropu, PP1–PP3` (CDG in **m from the nose, FRD**, `xcdg` < 0), 26
+      outputs `CA CN CY Cl Cm Cn`, `Clp Clr Cmq Cnp Cnr`, `Cmap Cnbp`, `*_tot`, `Fx…Mz`, `iDomai` (moments at the
+      CDG), then elementary columns prefixed **`elem_`**. Per code only `X_NEZ` (nose in the Fortran frame, 4.9),
+      `DOMAINES`, `ETATS`, `PARAMETRES_IGNORES`, `SORTIES_NULLES` (here `Clr`, `Cnp`: not in the Fortran, returned 0 and
+      said on screen), `vers_elementaire`, `vers_sorties`; atmosphere by **cfd-atm** — **what
+      `CARACTERISTIQUE_MODELE/` calls**. Both classes take `verbose=True` (constructor or call):
+      `cfd_validation.SuiviCalcul` (`report/suivi_calcul.py`, `report/banniere.py`) prints the ASCII-art name + version
+      once per model, the plan, a progress bar and the domain/error tally; tests and loops pass `verbose=False`.
+      `3_DONNEES/` (`defauts_init.yaml`, one section per init phase;
       `defauts_calcul.yaml`, per AERCAL arg `{defaut, min, max, combinaisons}`, `combinaisons: non` = never
       discretised; `lois_dispersion.yaml`).
-      **`OUTILS/`**: `generer_tout.py` writes the seven files of a new code from the compiled module
+      **`OUTILS/`**: `charger_modele.py` (`charger_modele(path) -> Modele`, standalone, real path or link: reload on
+      content change, several same-named models side by side, never touches the caller's `sys.modules`);
+      `generer_tout.py` writes the nine files of a new code from the compiled module
       (`--module --calcul --init --lois --nom`), one `generer_*.py` per file (without options: rewrites the
       file in place identically — shipped files are drift-tested; `--ecraser` needed to replace a differing
       one), templates in `OUTILS/gabarits/`, `verifier_modele.py` (three directories vs compiled module; exit
@@ -922,9 +930,13 @@ not part of the Bash framework's runtime:
       `x_modele`, `etude` grids): every section optional — missing data is a **warning** and the
       script goes on without the dependent figures (tested with a YAML reduced to mass + CDG).
       **`vehicule.yaml`, figures and site are in FRD with the origin at the nose** (user rule: x < 0 along
-      the body); `repere.nez_modele_mm` is the one datum linking them to the model's own frame (FLU,
-      origin at the base) and `carac/aero.py::config` the only place converting (a positive `xg_mm` is
-      dropped with a warning). **Drawn nose-left** everywhere (user convention: `silhouette.dessiner` inverts x, the stability diagram's position axis too).
+      the body); the same frame as `calcul_aero`, mm → m aside (a positive `xg_mm` is dropped with a
+      warning). **Any model can be plugged in** (`INTERFACE.md`, runnable `EXEMPLE_EXTERNE/`): `--modele DIR |
+      file.py:function` or the YAML's `modele:` section, one function df → df of the standard form
+      (`carac/modele.py`); `carac/aero.py::NOMS` is the only map to the internal short names.
+      `carac/contrat.py` checks the conventions on the model's *answers* before any computation (forces vs
+      coefficients, moment transport when the CDG moves 1 cm, damping in rad and L/2V, row order) and names
+      the likely mistake; exit 2, `--controler` runs it alone, `--passer-outre` continues. **Drawn nose-left** everywhere (user convention: `silhouette.dessiner` inverts x, the stability diagram's position axis too).
       Vocabulary (user request): braquage *en tangage* / *en lacet*, never profondeur/direction.
       Sections: A identity sheet + `idomai`
       strips; B polars, CA0(M) with transonic zoom, M × α maps (+ delta); C control surfaces (δn has

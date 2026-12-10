@@ -15,7 +15,7 @@ PYTHON/
 │   └── exemple_pdv_elementaire.yaml   points de vol en arguments Fortran
 │
 ├── 2_SURCOUCHE/       LES GRANDEURS D'USAGE — ce qu'utilise CARACTERISTIQUE_MODELE/
-│   ├── modele_aero.py                 paramètres, sorties, conversions
+│   ├── modele_aero.py                 la forme standard : 19 paramètres, 26 sorties
 │   ├── exemple_calcul_aero.py
 │   ├── exemple_dispersion.py          tirages, polaires en faisceau (batch_plot)
 │   ├── exemple_pdv.yaml               points de vol en paramètres d'usage
@@ -190,7 +190,7 @@ Le fichier ne fait que **configurer** :
 
 | Ligne | Ce qu'elle dit |
 |---|---|
-| `NOM`, `VERSION` | repris dans les rapports et dans la sortie de la surcouche |
+| `NOM`, `VERSION` | repris dans les rapports et dans l'affichage des calculs |
 | `BIBLIOTHEQUE`, `DOSSIER` | le module de `construire.sh`, et où le chercher |
 | `PHASES_INIT` | les ENTRY d'initialisation, dans l'ordre d'appel (0, 1 ou plusieurs) |
 | `PHASE_CALCUL` | l'ENTRY du calcul, une seule |
@@ -237,39 +237,92 @@ modele = ModeleAero()
 modele.calcul_aero(df)                                       # nominal
 modele.calcul_aero(df, n_tirage=300, graine=1)               # dispersé
 modele.calcul_aero(df, csv="resultats.csv")                  # et en fichier
+modele.calcul_aero(df, verbose=False)                        # sans affichage
 ```
+
+**La forme est la même pour tous les codes**, quel que soit le Fortran dessous. Repère : axes corps
+FRD (x vers l'avant, y à droite, z vers le bas), origine **au nez**.
+
+| Paramètres | Unité |
+|---|---|
+| `Mach`, `Altitude_m` | –, m (atmosphère standard) |
+| `alpha_deg`, `beta_deg` | ° |
+| `DL`, `DM`, `DN` | ° — braquages en roulis, en tangage, en lacet |
+| `P_deg`, `Q_deg`, `R_deg`, `alpha_point`, `beta_point` | °/s |
+| `xcdg`, `ycdg`, `zcdg` | m depuis le nez ; `xcdg` < 0 |
+| `iPropu`, `PP1`, `PP2`, `PP3` | – |
+
+| Sorties | |
+|---|---|
+| `CA CN CY Cl Cm Cn` | statiques ; `CA = −CX`, `CN = −CZ` ; moments **au CDG** |
+| `Clp Clr Cmq Cnp Cnr` | amortissement (1/rad, vitesse réduite par L/2V) |
+| `Cmap Cnbp` | amortissement temporel, en `alpha_point` et `beta_point` |
+| `CA_tot CN_tot CY_tot Cl_tot Cm_tot Cn_tot` | avec l'amortissement |
+| `Fx Fy Fz Mx My Mz` | efforts au CDG, axes FRD (N, N·m), avec les totaux |
+| `iDomai` | domaine de vol, 0 hors domaine |
 
 Colonnes rendues, dans l'ordre :
 
 | # | Colonnes | Exemple |
 |---|---|---|
-| 1 | les paramètres d'entrée (toutes les colonnes de `df`) | `mach`, `altitude`, `xg_mm` |
+| 1 | les paramètres d'entrée (toutes les colonnes de `df`) | `Mach`, `Altitude_m`, `xcdg` |
 | | puis `tirage` et `i_disp` (0 nominal, 1 dispersé) | |
-| 2 | les paramètres de sortie | `CA`, `CN`, `Cm`, `finesse`, `fx`, `domaine` |
+| 2 | les 26 sorties | `CA`, `CN`, `Cm`, `Cm_tot`, `Fx`, `iDomai` |
 | 3 | les entrées élémentaires, préfixées `elem_` | `elem_xg`, `elem_vit`, `elem_bcx` |
 | 4 | les sorties élémentaires et les sondes, préfixées `elem_` | `elem_cx`, `elem_ierr`, `elem_valid_tab_cx` |
 
-Le fichier a **quatre morceaux propres au code**, et un bas de fichier commun à tous :
+Ce qui est propre au code tient en quelques lignes, au-dessus d'un bas de fichier commun à tous :
 
 | Morceau | Contenu |
 |---|---|
-| `PARAMETRES` | nom → (référence, min, max, sens). Ni la référence ni les bornes ne servent à calculer |
-| `SORTIES` | nom → sens, dans l'ordre des colonnes |
+| `X_NEZ` | abscisse du nez dans le repère du Fortran (m) : ici 4,9, l'origine étant au culot |
+| `PARAMETRES` | références et bornes du code ; elles ne servent pas à calculer (noms et ordre fixes) |
+| `PARAMETRES_IGNORES`, `SORTIES_NULLES` | ce que ce code ne prend pas, ou ne modélise pas |
+| `DOMAINES`, `ETATS` | `iDomai` et le code d'erreur, en clair, pour l'affichage |
 | `vers_elementaire` | paramètres → arguments du Fortran : unités, axes, atmosphère |
-| `vers_sorties` | sorties du Fortran → sorties d'usage : noms, signes, libellés |
+| `vers_sorties` | sorties du Fortran → sorties standard : noms et signes |
 
 Une sortie oubliée dans `SORTIES`, ou un argument oublié dans `vers_elementaire`, est
 signalée par `OUTILS/verifier_modele.py`.
 
-Rien n'est modélisé ici. `Cl`, `Cm`, `Cn` sont les moments **statiques** rendus par AERCAL ;
-les efforts `fx … mz` sont calculés par le Fortran avec l'amortissement, et `Cl_tot`,
-`Cm_tot`, `Cn_tot` s'en déduisent (`mx / (pdyn · sref · lref)`…). Les dérivées d'amortissement
-`Clp`, `Cmq`, `Cmap`, `Cnr`, `Cnbp` (1/rad) sont rendues telles que le Fortran les a lues. Un paramètre que le code
-n'utilise pas (`PARAMETRES_IGNORES` : `dl`, `pp1` à `pp3`) est accepté ; une valeur non
-nulle donne un avertissement. Le CDG garde le suffixe `_mm` : le Fortran a aussi des
-`xg, yg, zg`, en mètres et en FRD ; les mêler aux paramètres est refusé.
+Rien n'est modélisé ici. `Cl`, `Cm`, `Cn` sont les moments **statiques** rendus par AERCAL ; les
+efforts `Fx … Mz` sont calculés par le Fortran avec l'amortissement, et les `_tot` s'en déduisent
+(`mx / (pdyn · sref · lref)`…). Ce Fortran n'a pas les amortissements croisés `Clr` et `Cnp` :
+ils sont rendus **nuls**, ce que supposent ses moments, et l'affichage le rappelle. Un paramètre
+que le code n'utilise pas (`DL`, `PP1` à `PP3`) est accepté ; une valeur non nulle donne un
+avertissement, comme un `xcdg` positif (CDG devant le nez).
 
 Pour une autre atmosphère : `ATMOSPHERE = AtmosphereModel.isa_offset(10.0)`.
+
+### L'affichage d'un calcul
+
+Les deux couches affichent ce qu'elles font : nom et version du modèle en tête (une fois par
+modèle), ce qui varie et ce qui est fixe, le nombre de calculs, une barre d'avancement, puis le
+temps et le compte des domaines et des codes d'erreur. `verbose=False` les rend muettes, à la
+construction (pour tous les appels) ou à l'appel. Dans un fichier ou un tube, la barre disparaît
+et le reste s'écrit en clair. `calcul_yaml.py` a l'option `--silencieux`.
+
+### L'appeler d'un autre dossier : `OUTILS/charger_modele.py`
+
+```python
+import sys; sys.path.insert(0, "/chemin/MODELE_AERO/OUTILS")   # ou copier charger_modele.py à côté du script
+from charger_modele import charger_modele
+
+m = charger_modele("/chemin/MODELE_AERO")      # réel, relatif, ~ ou lien symbolique
+df = m.ModeleAero().calcul_aero(points)        # et m.ModeleAeroElementaire, m.ErreurModele
+```
+
+| Situation | Ce qui se passe |
+|---|---|
+| même dossier rappelé, rien de changé | le même objet, sans rien recharger |
+| `.py`, YAML ou module compilé modifié | tout est rechargé, même retouché dans la seconde |
+| objet construit avant la modification | garde son code et son Fortran ; les YAML d'init et de lois, eux, sont relus à chaque calcul |
+| lien redirigé vers un autre dossier | l'autre modèle |
+| deux modèles aux mêmes noms (`ModeleAero`, `aerolib`) | chacun ses classes, ses données et son état Fortran |
+| le script a déjà un module `modele_aero` | il le garde, le modèle chargé n'y touche pas |
+| dossier faux, lien cassé, module non construit | une erreur qui dit quoi et où |
+
+`python OUTILS/charger_modele.py CHEMIN` dit ce qui serait chargé, et d'où.
 
 ## 4. `3_DONNEES` : les valeurs
 
@@ -340,16 +393,16 @@ fonction: calcul_aero              # ou calcul_aero_elementaire
 sortie: SORTIE/mes_pdv.csv         # relatif au YAML
 sondes: false                      # true : les valid_tab_* et valid_dsp_* en plus
 tirage: {n: 20, graine: 2026}      # facultatif ; absent : un tirage neutre
-commun: {beta: 0.0, altitude: 0.0}  # … et les autres paramètres
+commun: {beta_deg: 0.0, Altitude_m: 0.0}  # … et les autres paramètres
 pdv:
   - nom: balayage_alpha            # colonne « bloc » du CSV
-    mach: [0.8, 1.2]               # liste
-    alpha: {de: 0, a: 10, pas: 2}  # plage, bornes comprises ; ou {de, a, n}
+    Mach: [0.8, 1.2]                   # liste
+    alpha_deg: {de: 0, a: 10, pas: 2}  # plage, bornes comprises ; ou {de, a, n}
 ```
 
 Chaque bloc est le produit croisé de ses clés, la dernière variant le plus vite ;
 `commun` complète chaque bloc. Une clé mal écrite est refusée avec son emplacement
-(`pdv[0].alpha : …`), code 1.
+(`pdv[0].alpha_deg : …`), code 1.
 
 ## 6. Brancher un autre code
 
@@ -359,7 +412,7 @@ Presque tout se génère ; il reste des nombres à écrire.
 ligne `Cf2py intent(in)`, et `Cf2py intent(out)` pour les sorties du calcul. Sources en
 ASCII, dans `SOURCES/`. Puis `bash construire.sh moncode`.
 
-**b. Les sept fichiers, d'un coup.**
+**b. Les neuf fichiers, d'un coup.**
 
 ```bash
 python ../OUTILS/generer_tout.py --module moncode              # liste les routines du module
@@ -368,27 +421,40 @@ python ../OUTILS/generer_tout.py --module moncode --calcul moncal \
 ```
 
 `--lois` : la phase qui reçoit biais et facteurs ; ne pas la donner si le code n'a pas de
-dispersion. À ce stade, `calcul_aero` tourne déjà : mêmes noms qu'en Fortran, valeurs à 0.
+dispersion. À ce stade, `calcul_aero` tourne déjà, sous la forme standard.
 
 **c. Les valeurs.** Remplacer les marques `À RENSEIGNER` de `3_DONNEES/`. Puis :
 
 ```bash
 python ../OUTILS/verifier_modele.py          # ce qui manque ou se contredit ; code 0 quand tout est bon
 python ../OUTILS/generer_yaml_elementaire.py --ecraser
+python ../OUTILS/generer_exemple_elementaire.py --ecraser
 ```
 
 La validation peut commencer (`../VALIDATION/README.md`) : elle n'a pas besoin de la suite.
 
-**d. La surcouche.** Dans `2_SURCOUCHE/modele_aero.py`, adapter `PARAMETRES`, `SORTIES`,
-`vers_elementaire`, `vers_sorties`, un argument à la fois : le fichier tourne à chaque
-étape. Relancer `verifier_modele.py`, puis `generer_yaml_calcul_aero.py --ecraser`.
+**d. La surcouche.** Elle a déjà les 19 paramètres et les 26 sorties standard. Les arguments et
+sorties du Fortran reconnus à leur nom (`alpha`, `xg`, `pdyn`, `cx`, `mz`…) sont reliés ; un argument
+non reconnu vaut 0, une sortie non reconnue NaN, et chacun porte `À RENSEIGNER`. Dans
+`2_SURCOUCHE/modele_aero.py`, il reste à donner `X_NEZ`, les domaines et les codes d'erreur, et à
+**relire chaque ligne** de `vers_elementaire` et `vers_sorties` : un nom reconnu ne prouve ni
+l'unité ni le signe. Puis :
+
+```bash
+python ../OUTILS/verifier_modele.py                              # arguments, bornes, sorties
+python ../CARACTERISTIQUE_MODELE/caracteriser.py --controler     # axes, unités, moments au CDG
+python ../OUTILS/generer_yaml_calcul_aero.py --ecraser
+python ../OUTILS/generer_exemple_surcouche.py --ecraser
+```
 
 | Fichier | Outil qui l'écrit | À la main |
 |---|---|---|
 | `1_ELEMENTAIRE/modele_aero_elementaire.py` | `generer_classe.py` | rien |
 | `1_ELEMENTAIRE/exemple_pdv_elementaire.yaml` | `generer_yaml_elementaire.py` | rien |
-| `2_SURCOUCHE/modele_aero.py` | `generer_surcouche.py` (squelette) | les quatre morceaux |
+| `1_ELEMENTAIRE/exemple_elementaire.py` | `generer_exemple_elementaire.py` | rien |
+| `2_SURCOUCHE/modele_aero.py` | `generer_surcouche.py` | le nez, les domaines, une relecture |
 | `2_SURCOUCHE/exemple_pdv.yaml` | `generer_yaml_calcul_aero.py` | rien |
+| `2_SURCOUCHE/exemple_calcul_aero.py` | `generer_exemple_surcouche.py` | rien |
 | `3_DONNEES/defauts_init.yaml` | `generer_yaml_defauts.py` | les valeurs |
 | `3_DONNEES/defauts_calcul.yaml` | `generer_yaml_calcul.py` | défauts et domaines |
 | `3_DONNEES/lois_dispersion.yaml` | `generer_yaml_lois.py` | les lois |
