@@ -334,7 +334,7 @@ class Film:
         """Rend la vidéo du vol ``[de ; a]`` (défaut : ``video.de``/``video.a``, sinon tout le vol).
 
         ``processus`` : processus de rendu, convention de :mod:`~cfd_trajcast.engine.parallele`
-        (``None`` ou ``-1`` : tous les cœurs ; ``0`` : réglage prudent ; ``1`` : en série).
+        (``None`` ou ``-2`` : tous les cœurs sauf un ; ``-1`` : tous ; ``0`` : réglage prudent ; ``1`` : en série).
         ``ips`` : cadence imposée (sinon ``video.ips``, 15 au plus en aperçu).
         """
         debut = time.perf_counter()

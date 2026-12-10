@@ -36,13 +36,13 @@ from cfd_trajcast.data.trajectoire import Trajectoire
 from cfd_trajcast.data.vent import DeclarationVent, vent_enu
 from cfd_trajcast.engine.figure_ensemble import (
     COULEURS_EVENEMENTS,
-    DPI_PNG,
     FORMATS_FIGURE,
     MARQUEURS_EVENEMENTS,
     ErreurFigure,
     _cfd_plot,
     _nombre,
     _secondes,
+    dpi_png,
     sans_mise_en_page,
 )
 from cfd_trajcast.engine.schema_ensemble import _resoudre_poses
@@ -135,11 +135,17 @@ class DonneesVent:
 
 
 def direction_texte(azimut: float, module: float, sens: str) -> str:
-    """« 6,2 m/s vers 235° » ; « calme » sous 0,05 m/s."""
+    """« 6,2 m/s vers 235° » puis, à la ligne, « vient de 055° » — l'inverse avec
+    ``sens="depuis"`` : « 6,2 m/s depuis 055° », « va vers 235° ». « calme » sous 0,05 m/s.
+
+    ``azimut`` (rad) : celui de la flèche, dans la convention ``sens``.
+    """
     if module < 0.05:
         return "calme"
     degres = round(math.degrees(azimut)) % 360
-    return f"{_nombre(module, 1)}\u00a0m/s {sens} {degres:03d}°"
+    oppose = (degres + 180) % 360
+    autre = "vient de" if sens == "vers" else "va vers"
+    return f"{_nombre(module, 1)}\u00a0m/s {sens} {degres:03d}°\n{autre} {oppose:03d}°"
 
 
 def _vertical_texte(vz: float) -> str:
@@ -260,7 +266,7 @@ def _dessiner(cp: Any, d: DonneesVent, choisis: tuple[float, ...], largeur_cm: f
     h_profil = min(0.42 * utile, 3.2)
     marge_haut = 0.30 + (0.25 if titre else 0.0)  # noms des événements (et titre) au-dessus du profil
     sous_profil = 0.55  # graduations et titre de l'axe du temps
-    titre_rose, sous_rose = 0.36, 0.78  # titre + « N » au-dessus ; « S » + trois lignes dessous
+    titre_rose, sous_rose = 0.36, 0.91  # titre + « N » au-dessus ; « S » + quatre lignes dessous
     h_case = titre_rose + diametre + sous_rose
     hauteur = marge_haut + h_profil + sous_profil + rangees * h_case
 
@@ -349,7 +355,7 @@ def figure_vent(
             base.parent.mkdir(parents=True, exist_ok=True)
             for fmt in formats:
                 sortie = base.parent / f"{base.name}.{fmt}"  # pas de with_suffix (« vol_M0.85 »)
-                fig.savefig(sortie, format=fmt, dpi=DPI_PNG, bbox_inches=emprise)
+                fig.savefig(sortie, format=fmt, dpi=dpi_png(emprise.width, emprise.height), bbox_inches=emprise)
                 fichiers.append(sortie)
     return FigureVent(
         fichiers=tuple(fichiers), instants=tuple(choisis), rayon=d.rayon, sens=sens,
@@ -388,8 +394,8 @@ def animation_vent(
     vent courant, la trace des vents déjà rencontrés se dessine derrière elle, le profil
     se trace au fil du vol, et les événements s'allument quand ils sont atteints.
 
-    ``processus`` : convention de :mod:`~cfd_trajcast.engine.parallele` (tous les cœurs par
-    défaut ; chaque image ne dépend que de son instant, la vidéo se fabrique par tronçons).
+    ``processus`` : convention de :mod:`~cfd_trajcast.engine.parallele` (tous les cœurs sauf un
+    par défaut ; chaque image ne dépend que de son instant, la vidéo se fabrique par tronçons).
     ``tenir_fin`` : une seconde de pause sur la dernière image.
     """
     from cfd_trajcast.engine.parallele import par_troncons
@@ -457,7 +463,7 @@ def animation_vent(
 
         # État courant, sous le profil, et les événements atteints à droite de lui.
         horloge = fig.text(gauche, 0.30, "", fontsize=15, va="top")
-        fig.text(gauche, 0.22, "Altitude\nVent\n", fontsize=10, va="top", linespacing=1.6, color="0.35")
+        fig.text(gauche, 0.22, "Altitude\nVent", fontsize=10, va="top", linespacing=1.6, color="0.35")
         lignes = fig.text(gauche + 0.07, 0.22, "", fontsize=10, va="top", linespacing=1.6)
         x_evt = gauche + 0.30
         etiquettes = []

@@ -23,6 +23,8 @@ from cfd_trajcast.core.camera import (
     ParametresEnsemble,
     boite_ensemble,
     cadre_ensemble,
+    glisser_sur_plan,
+    origine_ensemble,
     projeter,
     vers_ned,
 )
@@ -57,14 +59,38 @@ def _dimensions(svg: str) -> tuple[float, float]:
 
 # -- géométrie partagée ------------------------------------------------------------------
 def test_boite_contient_le_vol_et_le_sol(traj: Trajectoire) -> None:
-    b = boite_ensemble(traj.positions, sol_altitude=-50.0)
+    b = boite_ensemble(traj.positions, sol_altitude=-50.0, plan="sol")
     ned = vers_ned(traj.positions)
     assert np.all(b.bas <= ned.min(axis=0)) and np.all(b.haut >= ned.max(axis=0))
-    assert b.sol == 50.0 and b.haut[2] >= 50.0
+    assert b.sol == 50.0 == b.haut[2]  # le plan est le plancher de la boîte
     for axe in range(3):
         g = b.graduations(axe)
-        assert g[0] == b.bas[axe] and g[-1] == pytest.approx(b.haut[axe])
+        assert g[0] >= b.bas[axe] - 1e-9 and g[-1] <= b.haut[axe] + 1e-9
         np.testing.assert_allclose(g / b.pas, np.round(g / b.pas), atol=1e-9)
+
+
+def test_plan_horizontal(traj: Trajectoire) -> None:
+    """Par défaut au point le plus bas du vol : Bas = 0 en NED local pour un vol parti du sol."""
+    locale = origine_ensemble(traj.positions, ParametresEnsemble().repere)
+    assert boite_ensemble(traj.positions, origine=locale).sol == 0.0
+    # Départ à 3 000 m puis descente de 1 000 m : le plan est sous le vol, pas 3 000 m plus bas.
+    p = np.column_stack([np.linspace(0, 5000, 50), np.zeros(50), np.linspace(3000, 2000, 50)])
+    b = boite_ensemble(p, origine=origine_ensemble(p, "ned_local"))
+    assert b.sol == b.haut[2] == pytest.approx(1000.0)
+    assert boite_ensemble(p, plan=0.0).sol == 0.0
+    # Une cote au-dessus du vol est ramenée sous lui.
+    assert boite_ensemble(p, plan=-2500.0).sol == pytest.approx(-2000.0)
+    with pytest.raises(ValueError, match="plan"):
+        ParametresEnsemble(plan="milieu")
+
+
+def test_la_maquette_agrandie_glisse_sur_le_plan() -> None:
+    # Verticale, centre au plan, 100 m de demi-longueur : on remonte de 100 m.
+    assert glisser_sur_plan(0.0, 1.0, -100.0, 100.0) == pytest.approx(100.0)
+    assert glisser_sur_plan(60.0, 1.0, -100.0, 100.0) == pytest.approx(40.0)
+    assert glisser_sur_plan(100.0, 1.0, -100.0, 100.0) == 0.0  # assez haute : sur le vol, exactement
+    assert glisser_sur_plan(0.0, 0.0, -100.0, 100.0) == 0.0    # à plat : rien à gagner
+    assert glisser_sur_plan(0.0, -1.0, -100.0, 100.0) == pytest.approx(-100.0)  # en piqué : on recule
 
 
 def test_projection_centre_et_sens() -> None:
@@ -112,7 +138,7 @@ def test_schema_svg_valide(traj: Trajectoire, maquette: Maquette, tmp_path: Path
     s = schema_ensemble(traj, maquette, titre="Vol <test> & co", sous_titre="sous-titre")
     racine = ET.fromstring(s.svg.split("?>", 1)[1])  # XML bien formé, texte échappé
     textes = [t.text for t in racine.iter(f"{SVG}text")]
-    assert "Vol <test> & co" in textes and "Nord (m)" in textes and "Bas (m)" in textes
+    assert "Vol <test> & co" in textes and "Nord (m)" in textes and "Bas local (m)" in textes
     assert any(t and t.startswith("Apogée · 40,6") for t in textes)
     assert len(list(racine.iter(f"{SVG}circle"))) == 3  # un point par événement
     assert len(list(racine.iter(f"{SVG}polyline"))) == 2  # le vol et sa trace au sol
@@ -254,7 +280,7 @@ def test_options_processus_et_ips_de_la_ligne_de_commande() -> None:
     a = build_parser()
     for commande in ("rendre", "ensemble", "vent"):
         args = a.parse_args([commande, "c.yaml"])
-        assert args.processus == -1 and args.ips is None, commande
+        assert args.processus == -2 and args.ips is None, commande
         args = a.parse_args([commande, "c.yaml", "-j", "2", "--ips", "24"])
         assert args.processus == 2 and args.ips == 24.0
     with pytest.raises(SystemExit):
@@ -345,3 +371,18 @@ def test_theme_de_la_ligne_de_commande_vaut_pour_la_video(tmp_path: Path, exempl
     code = main(["ensemble", str(exemple / "CONFIG_ENSEMBLE.yaml"), "--schema", "--svg", str(tmp_path / "s.svg"),
                  "--video", "--theme", "sombre", "--mp4", str(tmp_path / "v.mp4")])
     assert vus == ["sombre"] and code == EXIT_ERREUR_ENTREE
+
+
+@pytest.mark.parametrize("etire", [(1.0, 1.0), (20.0, 0.2), (0.01, 1.0)])
+def test_grille_vtk_a_bornes_rondes(traj: Trajectoire, etire: tuple[float, float]) -> None:
+    """VTK gradue à intervalles égaux entre les bornes : chaque valeur lue doit être ronde."""
+    from cfd_trajcast.engine.rendu.pyvista_interactif import bornes_rondes
+
+    boite = boite_ensemble(traj.positions * np.array([etire[0], 1.0, etire[1]]))
+    bas, haut, nombres = bornes_rondes(boite)
+    assert np.all(bas <= boite.bas + 1e-6) and np.all(haut >= boite.haut - 1e-6)
+    assert haut[2] == boite.sol == 0.0  # la grille s'arrête au plan horizontal
+    for axe in range(3):
+        valeurs = np.linspace(bas[axe], haut[axe], nombres[axe])
+        rangs = valeurs / (boite.pas / 20)  # 100 m pour une grille de 2 000 m
+        np.testing.assert_allclose(rangs, np.round(rangs), atol=1e-6)

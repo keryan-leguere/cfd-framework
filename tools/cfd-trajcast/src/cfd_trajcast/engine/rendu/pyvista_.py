@@ -19,15 +19,17 @@ import numpy as np
 from numpy.typing import NDArray
 
 from cfd_trajcast.core import rotations as rot
-from cfd_trajcast.core.camera import ENU_VERS_NED, echelle_ensemble, ned_ensemble
+from cfd_trajcast.core.camera import echelle_ensemble, ned_ensemble
 from cfd_trajcast.engine.decor_ensemble import (
     construire_decor,
     melange,
+    pose_maquette,
     preparer_ensemble,
     rasteriser,
     reduire,
     segments_boite,
     surechantillonnage,
+    unite,
 )
 from cfd_trajcast.engine.effets import Ciel, composer_ciel, lueur
 from cfd_trajcast.engine.jets import coques_flamme, fumee, lumiere_jets, phase_active, scintillement
@@ -82,6 +84,7 @@ class _VueEnsemble:
     parcouru: Any
     echelle: float
     origine: NDArray[np.float64]
+    sol: float
     facteur: int
     calque: Calque | None
 
@@ -111,6 +114,8 @@ class MoteurPyVista:
             p.set_background(style.ciel_bas, top=style.ciel_haut)
         else:
             p.set_background(style.ciel_bas)
+        # Traits à l'échelle de l'image : en 4K, une grille d'un pixel disparaissait.
+        trait = max(1.0, unite(*taille))
         m = scene.maquette
         faces = np.hstack([np.full((len(m.faces), 1), 3), m.faces]).ravel()
         materiau: dict[str, Any] = (
@@ -128,13 +133,13 @@ class MoteurPyVista:
         mobiles: list[tuple[Any, NDArray[np.float64]]] = []
         if scene.trace is not None and style.trace:
             trace = pv.lines_from_points(scene.trace)
-            p.add_mesh(trace, color="#5a6b7d", line_width=2)
+            p.add_mesh(trace, color="#5a6b7d", line_width=2 * trait)
             mobiles.append((trace, scene.trace))
         if style.sol == "grille" and scene.sol is not None:
             points_sol, segments = scene.sol
             lignes = np.hstack([np.full((len(segments), 1), 2), segments]).ravel()
             sol = pv.PolyData(points_sol.copy(), lines=lignes)
-            p.add_mesh(sol, color=style.sol_couleur, line_width=1)
+            p.add_mesh(sol, color=style.sol_couleur, line_width=trait)
             mobiles.append((sol, points_sol))
         elif style.sol in ("terrain", "damier", "uni") and scene.trace is not None:
             plan_sol, absolus = self._sol_texture(p)
@@ -183,6 +188,9 @@ class MoteurPyVista:
             texture.repeat = True
             texture.mipmap = True
             texture.interpolate = True
+            if hasattr(texture, "SetMaximumAnisotropicFiltering"):
+                # Le sol se voit en rasant : sans cela, les mipmaps le lissent dès le milieu de l'image.
+                texture.SetMaximumAnisotropicFiltering(16.0)
             p.add_mesh(sol, texture=texture, ambient=0.3)
         return sol, np.asarray(sol.points, dtype=float).copy()
 
@@ -287,17 +295,17 @@ class MoteurPyVista:
         facteur = surechantillonnage(taille)
         rendu = (taille[0] * facteur, taille[1] * facteur)
         e = preparer_ensemble(scene, params, rendu)
-        u = rendu[1] / 1080
+        u = unite(*rendu)
         p = pv.Plotter(off_screen=True, window_size=rendu)
         th = THEMES_ENSEMBLE[scene.style.ensemble_theme]
         p.set_background(th["fond"])
         boite, trace, origine = e.boite, e.trace, e.origine
-        mini, maxi, bas_sol, marge = boite.mini, boite.maxi, boite.sol, boite.marge
-        # Sol (D = 0) sous l'emprise du vol, et trace au sol.
+        mini, maxi, bas_sol = boite.bas, boite.haut, boite.sol
+        # Plan horizontal : le plancher de la boîte. Sans éclairage : c'est un aplat, et VTK
+        # l'assombrissait (sa normale regarde vers le bas).
         p.add_mesh(pv.Plane(center=((mini[0] + maxi[0]) / 2, (mini[1] + maxi[1]) / 2, bas_sol),
-                            direction=(0, 0, 1), i_size=maxi[0] - mini[0] + 2 * marge,
-                            j_size=maxi[1] - mini[1] + 2 * marge),
-                   color=th["sol"], opacity=0.7)
+                            direction=(0, 0, 1), i_size=maxi[0] - mini[0], j_size=maxi[1] - mini[1]),
+                   color=th["sol"], opacity=0.7, lighting=False)
         # Boîte graduée : grilles des faces du fond (le vol passe devant), puis les douze arêtes.
         grilles, aretes = segments_boite(boite, e.camera.position)
         if len(grilles):
@@ -320,7 +328,7 @@ class MoteurPyVista:
         c.position, c.focal_point, c.up = tuple(cam.position), tuple(cam.vise), tuple(cam.haut)
         c.view_angle = cam.champ
         calque = rasteriser(construire_decor(e, scene.style.ensemble_theme, echelle=echelle), *rendu)
-        self._ensembles[cle] = _VueEnsemble(p, fusee, parcouru, echelle, origine, facteur, calque)
+        self._ensembles[cle] = _VueEnsemble(p, fusee, parcouru, echelle, origine, boite.sol, facteur, calque)
         return self._ensembles[cle]
 
     def _image_ensemble(self, k: int, nom: str, taille: tuple[int, int]) -> NDArray[np.uint8]:
@@ -334,8 +342,8 @@ class MoteurPyVista:
             points = np.vstack([points, points])
         vue.parcouru.copy_from(self._pv.lines_from_points(points))
         matrice = np.eye(4)
-        matrice[:3, :3] = vue.echelle * (ENU_VERS_NED @ rot.vers_matrice(plan.attitudes[k]))
-        matrice[:3, 3] = ned_ensemble(plan.positions[k], vue.origine)
+        matrice[:3, :3], matrice[:3, 3] = pose_maquette(
+            scene.maquette.sommets, ned_ensemble(plan.positions[k], vue.origine), plan.attitudes[k], vue.echelle, vue.sol)
         vue.fusee.user_matrix = matrice
         vue.plotter.renderer.ResetCameraClippingRange()
         vue.plotter.render()

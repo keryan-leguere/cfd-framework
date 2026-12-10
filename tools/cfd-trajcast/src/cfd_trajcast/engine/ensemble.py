@@ -26,9 +26,9 @@ d'ensemble. **Pas de logo** : la vue d'ensemble est un document, pas une vitrine
 **Format automatique** (``resolution`` de la vue, ``auto`` par défaut) : la hauteur est
 celle de ``video.resolution``, la largeur celle que demande le vol — boîte graduée,
 graduations, titres et étiquettes compris (:func:`~cfd_trajcast.engine.decor_ensemble.
-largeur_naturelle`), plus la bande de télémétrie. Un vol presque vertical donne une
-image haute et étroite au lieu d'une colonne perdue dans un 16:9 ; un vol plus large que
-``video.resolution`` garde cette largeur et perd de la hauteur (la moitié au plus).
+taille_naturelle`), plus la bande de télémétrie. Un vol presque vertical donne une
+image haute et étroite au lieu d'une colonne perdue dans un 16:9 ; un vol long garde
+la largeur de ``video.resolution`` et perd la hauteur dont il n'a pas besoin (la moitié au plus).
 ``resolution: video`` reprend ``video.resolution`` telle quelle, ``[l, h]`` l'impose.
 La vidéo animée sans rendu 3D (:meth:`VueEnsemble.animer`) suit la même règle.
 """
@@ -56,7 +56,7 @@ from cfd_trajcast.data.configuration import (
 )
 from cfd_trajcast.data.maquette import Maquette
 from cfd_trajcast.data.trajectoire import Trajectoire
-from cfd_trajcast.engine.decor_ensemble import largeur_naturelle
+from cfd_trajcast.engine.decor_ensemble import taille_naturelle
 from cfd_trajcast.engine.figure_ensemble import (
     FORMATS_FIGURE,
     AnimationEnsemble,
@@ -173,7 +173,7 @@ class VueEnsemble:
 
     # -- figure paper et vidéo sans rendu ----------------------------------------------------
     def figure(self, chemin: str | Path, *, formats: Sequence[str] = FORMATS_FIGURE, largeur_cm: float = 12.0,
-               poses: int | Sequence[float | str] | None = None, projection: str = "ortho",
+               hauteur_max_cm: float | None = None, poses: int | Sequence[float | str] | None = None, projection: str = "ortho",
                titre: str = "", legende: bool = True) -> FigureEnsemble:
         """Figure paper (Matplotlib + cfd-plot) : ``chemin``.pdf/.svg/.png.
 
@@ -181,7 +181,7 @@ class VueEnsemble:
         est rendue dans ``FigureEnsemble.legende``.
         """
         return figure_ensemble(self.trajectoire, self.maquette, self.parametres, chemin,
-                               sol_altitude=self.style.sol_altitude, poses=poses, largeur_cm=largeur_cm,
+                               sol_altitude=self.style.sol_altitude, poses=poses, largeur_cm=largeur_cm, hauteur_max_cm=hauteur_max_cm,
                                formats=formats, projection=projection, titre=titre, legende=legende)
 
     def animer(self, chemin: str | Path, *, de: float | None = None, a: float | None = None,
@@ -194,7 +194,7 @@ class VueEnsemble:
         Cadence, vitesse/durée et ralentis viennent de ``video`` comme pour :meth:`rendre`, le
         format de ``resolution`` (argument, sinon celle de la vue : auto par défaut) ;
         ``ips`` impose la cadence (elle prime sur l'aperçu) ; ``processus`` : convention de
-        :mod:`~cfd_trajcast.engine.parallele` (tous les cœurs par défaut) ; ``titre`` :
+        :mod:`~cfd_trajcast.engine.parallele` (tous les cœurs sauf un par défaut) ; ``titre`` :
         celui de l'étude par défaut, ``""`` pour aucun.
         """
         video = replace(self.video, de=None, a=None)
@@ -228,15 +228,10 @@ class VueEnsemble:
     def taille_auto(self, *, telemetrie: bool, reference: tuple[int, int] | None = None) -> tuple[int, int]:
         """Format automatique : (largeur, hauteur) de la vidéo à une vue dans le cadre
         ``reference`` (``video.resolution`` par défaut), télémétrie comprise ou non."""
-        largeur_ref, hauteur_ref = reference or self.video.resolution
         scene = construire_scene(self.trajectoire, self.maquette, self.style)
-        rapport = largeur_naturelle(scene, self.parametres, hauteur_ref) / hauteur_ref
-        if telemetrie:
-            rapport += PART_TELEMETRIE
-        if rapport * hauteur_ref <= largeur_ref:
-            return _pair(rapport * hauteur_ref), _pair(hauteur_ref)
-        # Plus large que le cadre : sa largeur, et la hauteur qui va avec (la moitié au moins).
-        return _pair(largeur_ref), _pair(max(largeur_ref / rapport, hauteur_ref / 2))
+        largeur, hauteur = taille_naturelle(scene, self.parametres, reference or self.video.resolution,
+                                            PART_TELEMETRIE if telemetrie else 0.0)
+        return _pair(largeur), _pair(hauteur)
 
     def film(self, *, telemetrie: bool | None = None, resolution: tuple[int, int] | None = None,
              duree: float | None = None, vitesse: float | None = None, logo: bool = False) -> Film:
@@ -284,7 +279,7 @@ class VueEnsemble:
                logo: bool = False) -> ResultatRendu:
         """La vidéo MP4 de la vue d'ensemble, tout le vol par défaut (``de``/``a`` pour une partie).
 
-        ``processus`` : tous les cœurs par défaut (:mod:`~cfd_trajcast.engine.parallele`) ;
+        ``processus`` : tous les cœurs sauf un par défaut (:mod:`~cfd_trajcast.engine.parallele`) ;
         ``ips`` : cadence imposée (sinon ``video.ips``, 15 au plus en aperçu).
         """
         film = self.film(telemetrie=telemetrie, resolution=resolution, duree=duree, vitesse=vitesse, logo=logo)

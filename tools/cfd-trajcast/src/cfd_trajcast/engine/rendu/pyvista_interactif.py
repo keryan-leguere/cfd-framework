@@ -23,6 +23,7 @@ divisée par la distance courante.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -31,12 +32,14 @@ import numpy as np
 from numpy.typing import NDArray
 
 from cfd_trajcast.core.camera import (
+    BoiteEnsemble,
     ParametresEnsemble,
     boite_ensemble,
     cadre_ensemble,
     echelle_ensemble,
     ned_ensemble,
     origine_ensemble,
+    pas_inferieur,
     titres_axes_ensemble,
     vers_ned,
 )
@@ -62,6 +65,22 @@ def _base_orthonormee(axes: Tableau, k: int) -> Tableau:
     return np.stack([axes[:, k], axes[:, (k + 1) % 3], axes[:, (k + 2) % 3]], axis=1)
 
 
+def bornes_rondes(boite: BoiteEnsemble) -> tuple[Tableau, Tableau, tuple[int, int, int]]:
+    """(bas, haut, nombre de graduations par axe) de la grille VTK.
+
+    VTK gradue à intervalles égaux d'une borne à l'autre : pour lire « −2000 » et non
+    « −2546 », les bornes sont arrondies à une graduation fine, juste au-delà de la boîte.
+    """
+    pas = pas_inferieur(pas_inferieur(boite.pas))
+    bas, haut = np.floor(boite.bas / pas + 1e-9) * pas, np.ceil(boite.haut / pas - 1e-9) * pas
+    nombres = []
+    for cases in np.round((haut - bas) / pas).astype(int):
+        # Le plus petit saut qui tombe juste avec six graduations au plus.
+        saut = next((k for k in range(1, int(cases) + 1) if cases % k == 0 and cases // k <= 5), 1)
+        nombres.append(int(cases) // saut + 1)
+    return bas, haut, (nombres[0], nombres[1], nombres[2])
+
+
 class VueVtk:
     """La scène 3D d'un :class:`EtatVol` dans un ``QtInteractor`` (widget : :attr:`widget`)."""
 
@@ -83,13 +102,13 @@ class VueVtk:
         p.set_background("white")
         self.origine = origine_ensemble(traj.positions, self.parametres.repere)
         self.trace = ned_ensemble(traj.positions, self.origine)
-        boite = boite_ensemble(traj.positions, sol_altitude, self.origine)
-        mini, maxi, marge = boite.mini, boite.maxi, boite.marge
+        boite = boite_ensemble(traj.positions, sol_altitude, self.origine, self.parametres.plan)
+        mini, maxi, graduations = bornes_rondes(boite)
         self.echelle_auto = echelle_ensemble(traj.positions, etat.maquette.taille, self.parametres)
         # Sol, trace au sol, vol entier en gris, partie parcourue en noir.
         p.add_mesh(pv.Plane(center=((mini[0] + maxi[0]) / 2, (mini[1] + maxi[1]) / 2, boite.sol),
-                            direction=(0, 0, 1), i_size=maxi[0] - mini[0] + 2 * marge,
-                            j_size=maxi[1] - mini[1] + 2 * marge), color="#eeeeee", opacity=0.8)
+                            direction=(0, 0, 1), i_size=maxi[0] - mini[0], j_size=maxi[1] - mini[1]),
+                   color="#eeeeee", opacity=0.8, lighting=False)
         au_sol = self.trace.copy()
         au_sol[:, 2] = boite.sol
         self.trace_sol = p.add_mesh(pv.lines_from_points(au_sol), color="#9e9e9e", line_width=1)
@@ -100,7 +119,7 @@ class VueVtk:
         self.evenements: list[tuple[float, Any]] = []
         for nom, te in ((e.nom, float(e.t)) for e in traj.evenements):
             point = ned_ensemble(traj.etat(np.array([te]))[0], self.origine)
-            acteur = p.add_point_labels(point, [nom], point_size=10, font_size=12, point_color="#0072B2",
+            acteur = p.add_point_labels(point, [nom], point_size=6, font_size=12, point_color="#0072B2",
                                         text_color="black", shape_opacity=0.0, always_visible=True)
             self.evenements.append((te, acteur))
         # Maquette : ses sommets sont recalculés à chaque instant (CDG variable, agrandissement).
@@ -132,12 +151,11 @@ class VueVtk:
                 self.vent_acteur = p.add_mesh(nuage.glyph(orient="vent", scale="vent", factor=facteur),
                                               color="#56B4E9")
         titres = titres_axes_ensemble(self.parametres.repere)
-        p.show_grid(bounds=(boite.bas[0], boite.haut[0], boite.bas[1], boite.haut[1], boite.bas[2], boite.haut[2]),
+        p.show_grid(bounds=(mini[0], maxi[0], mini[1], maxi[1], mini[2], maxi[2]),
                     xtitle=titres[0], ytitle=titres[1], ztitle=titres[2], color="#333333", fmt="%.0f",
-                    n_xlabels=len(boite.graduations(0)), n_ylabels=len(boite.graduations(1)),
-                    n_zlabels=len(boite.graduations(2)))
+                    n_xlabels=graduations[0], n_ylabels=graduations[1], n_zlabels=graduations[2])
         self.horloge = p.add_text("", position="upper_left", font_size=11, color="black")
-        position, vise, haut = cadre_ensemble(traj.positions, self.parametres, 1.4, (boite.bas, boite.haut))
+        position, vise, haut = cadre_ensemble(traj.positions, self.parametres, 1.4, (mini, maxi))
         c = p.camera
         c.position, c.focal_point, c.up = (tuple(float(v) for v in x) for x in (position, vise, haut))
         c.view_angle = self.parametres.champ
@@ -290,7 +308,10 @@ class VueVtk:
         """Capture PNG de la vue (VTK ne fait pas de vectoriel : PDF/SVG viennent de Matplotlib)."""
         chemin = Path(chemin).with_suffix(".png") if Path(chemin).suffix.lower() != ".png" else Path(chemin)
         chemin.parent.mkdir(parents=True, exist_ok=True)
-        self.plotter.screenshot(str(chemin))
+        # La fenêtre seule (souvent 1 000 pixels) serait floue en plein écran : agrandie jusqu'au 4K.
+        largeur, hauteur = self.plotter.window_size
+        echelle = min(4, max(1, math.ceil(min(3840 / max(largeur, 1), 2160 / max(hauteur, 1)))))
+        self.plotter.screenshot(str(chemin), scale=echelle)
         return chemin
 
     def fermer(self) -> None:

@@ -58,8 +58,11 @@ __all__ = [
     "cadre_ensemble",
     "distance_auto",
     "echelle_ensemble",
+    "glisser_sur_plan",
+    "graduer",
     "ned_ensemble",
     "origine_ensemble",
+    "pas_inferieur",
     "pas_rond",
     "piste",
     "piste_embarquee",
@@ -228,18 +231,24 @@ class ParametresEnsemble:
     (la hauteur de ``video.resolution``, la largeur que demande le vol), ``"video"`` =
     ``video.resolution`` telle quelle, ``(largeur, hauteur)`` = imposée. Dans un film à
     plusieurs vues, la case de la disposition décide.
+
+    ``plan`` : où poser le plan horizontal, qui est aussi le **plancher** de la boîte
+    graduée. ``"auto"`` : au point le plus bas du vol — en NED local, Bas = 0 pour un vol qui
+    ne redescend pas sous son départ ; ``"sol"`` : à l'altitude du sol (``style.sol.altitude``) ;
+    un nombre : cette cote sur l'axe Bas du repère affiché. Jamais au-dessus du vol.
     """
 
     azimut: float | None = None
     elevation: float = 20.0
     cadrage: float = 0.85
     echelle_fusee: float | None = None
-    part_fusee: float = 0.1
+    part_fusee: float = 0.15
     champ: float = 30.0
-    #: ``ned`` : NED classique (origine de la trajectoire) ; ``ned_local`` : le même, origine
-    #: verticale au point de départ (Bas = 0 au départ, Nord et Est inchangés).
-    repere: str = "ned"
+    #: ``ned_local`` (défaut) : NED, origine verticale au point de départ (Bas = 0 au départ,
+    #: Nord et Est inchangés) ; ``ned`` : NED classique, origine de la trajectoire.
+    repere: str = "ned_local"
     resolution: tuple[int, int] | str | None = None
+    plan: float | str = "auto"
 
     def __post_init__(self) -> None:
         if isinstance(self.resolution, str):
@@ -253,6 +262,8 @@ class ParametresEnsemble:
                 raise ValueError(f"resolution {largeur}×{hauteur} : dimensions paires d'au moins 16 px")
         if self.repere not in REPERES_ENSEMBLE:
             raise ValueError(f"repere : {', '.join(REPERES_ENSEMBLE)}")
+        if self.plan not in ("auto", "sol") and (isinstance(self.plan, str) or not np.isfinite(self.plan)):
+            raise ValueError("plan : auto, sol, ou une cote sur l'axe Bas (m)")
         if not -80 <= self.elevation <= 80:
             raise ValueError("elevation : entre -80° et 80°")
         if not 0 < self.cadrage <= 1.5:
@@ -388,13 +399,27 @@ def pas_rond(valeur: float) -> float:
     return float(10 * puissance)
 
 
+def pas_inferieur(pas: float) -> float:
+    """Le pas rond (1, 2 ou 5 × 10ⁿ) juste en dessous de ``pas``, lui-même rond."""
+    puissance = 10 ** np.floor(np.log10(pas) + 1e-9)
+    return float({1: 0.5, 2: 1.0, 5: 2.0}[round(pas / puissance)] * puissance)
+
+
+#: Côté minimal de la boîte, en part du plus long : un vol rectiligne ou presque vertical
+#: donnerait sinon une lame, sans place pour le plan horizontal ni pour les graduations.
+PART_COTE_MIN = 0.15
+#: Débord de la boîte autour du vol, en part de sa plus grande étendue.
+PART_MARGE = 0.05
+
+
 @dataclass(frozen=True, eq=False)
 class BoiteEnsemble:
     """La boîte graduée de la vue d'ensemble, en **NED** (m).
 
-    ``mini``/``maxi`` : emprise du vol, sol compris ; ``bas``/``haut`` : les mêmes bornes
-    arrondies au multiple de ``pas``, un pas « rond » commun aux trois axes. ``sol`` : la
-    coordonnée « Bas » du sol ; ``marge`` : le débord du plan du sol autour du vol.
+    ``mini``/``maxi`` : emprise du vol ; ``bas``/``haut`` : les bornes de la boîte, serrée
+    sur le vol (débord :data:`PART_MARGE`, côté d'au moins :data:`PART_COTE_MIN` du plus
+    long). ``sol`` : la cote « Bas » du plan horizontal, qui est **le plancher de la boîte**
+    (``haut[2]``). ``pas`` : le pas « rond » des graduations, commun aux trois axes.
     """
 
     mini: Tableau
@@ -403,31 +428,69 @@ class BoiteEnsemble:
     bas: Tableau
     haut: Tableau
     sol: float
-    marge: float
 
-    def graduations(self, axe: int) -> Tableau:
-        """Les valeurs graduées de l'axe ``axe`` (0 Nord, 1 Est, 2 Bas)."""
-        n = round(float((self.haut[axe] - self.bas[axe]) / self.pas)) + 1
-        return np.asarray(self.bas[axe] + self.pas * np.arange(n), dtype=float)
+    def graduations(self, axe: int, pas: float | None = None) -> Tableau:
+        """Les multiples de ``pas`` dans la boîte, sur l'axe ``axe`` (0 Nord, 1 Est, 2 Bas)."""
+        return graduer(float(self.bas[axe]), float(self.haut[axe]), self.pas if pas is None else pas)
+
+
+def graduer(bas: float, haut: float, pas: float) -> Tableau:
+    """Les multiples de ``pas`` dans ``[bas ; haut]`` (bornes comprises, au jeu d'arrondi près)."""
+    jeu = 1e-6
+    k = np.arange(np.ceil(bas / pas - jeu), np.floor(haut / pas + jeu) + 1)
+    return np.asarray(k * pas + 0.0, dtype=float)
 
 
 def boite_ensemble(positions_enu: ArrayLike, sol_altitude: float = 0.0,
-                   origine: ArrayLike | None = None) -> BoiteEnsemble:
-    """Boîte graduée de la vue d'ensemble : la même pour la vidéo et pour le schéma SVG.
+                   origine: ArrayLike | None = None, plan: float | str = "auto") -> BoiteEnsemble:
+    """Boîte graduée de la vue d'ensemble : la même pour toutes les sorties.
 
-    ``origine`` : celle de :func:`origine_ensemble` (NED classique par défaut).
+    ``origine`` : celle de :func:`origine_ensemble` (NED classique par défaut). ``plan`` :
+    voir :class:`ParametresEnsemble` ; le plan horizontal n'est jamais au-dessus du point le
+    plus bas du vol, sinon il le couperait.
     """
     o = np.zeros(3) if origine is None else np.asarray(origine, dtype=float)
     ned = ned_ensemble(positions_enu, o)
     mini, maxi = ned.min(axis=0), ned.max(axis=0)
-    sol = -float(sol_altitude) - float(o[2])  # le sol en coordonnée « Bas »
-    maxi[2] = max(maxi[2], sol)
-    etendue = float(np.max(maxi - mini))
+    if isinstance(plan, str):
+        voulu = -float(sol_altitude) - float(o[2]) if plan == "sol" else float(maxi[2])
+    else:
+        voulu = float(plan)
+    sol = max(voulu, float(maxi[2]))
+    etendue = float(np.max(np.append(maxi[:2] - mini[:2], sol - mini[2])))
     if not etendue > 0:
         raise ValueError("vue d'ensemble : le vol n'a aucune étendue")
-    pas = pas_rond(etendue / 5)
-    return BoiteEnsemble(mini=mini, maxi=maxi, pas=pas, bas=np.floor(mini / pas) * pas,
-                         haut=np.ceil(maxi / pas) * pas, sol=sol, marge=0.04 * etendue)
+    marge = PART_MARGE * etendue
+    bas, haut = mini - marge, maxi + marge
+    haut[2] = sol
+    cote_min = PART_COTE_MIN * float(np.max(haut - bas))
+    for axe in (0, 1):
+        manque = cote_min - float(haut[axe] - bas[axe])
+        if manque > 0:
+            bas[axe] -= manque / 2
+            haut[axe] += manque / 2
+    bas[2] = min(bas[2], sol - cote_min)  # vers le ciel : le plan ne bouge pas
+    return BoiteEnsemble(mini=mini, maxi=maxi, pas=pas_rond(etendue / 5), bas=bas, haut=haut, sol=sol)
+
+
+def glisser_sur_plan(hauteur: float, montee: float, x_culot: float, x_nez: float) -> float:
+    """De combien avancer (m, le long de l'axe corps) une maquette **agrandie** pour que ni son
+    culot ni son nez ne passe sous le plan horizontal.
+
+    Agrandie 250 fois autour de son centre, une fusée sur sa rampe a la moitié du corps sous
+    le plan. On la fait glisser le long de son axe — elle reste sur sa trajectoire, qui est
+    dans cet axe — de plus en plus peu à mesure qu'elle s'élève, puis plus du tout.
+
+    ``hauteur`` : du point suivi au-dessus du plan ; ``montee`` : composante vers le haut de
+    l'axe corps unitaire ; ``x_culot`` < ``x_nez`` : bouts de la maquette agrandie sur cet
+    axe. Presque à plat (avion qui roule), on ne glisse pas : l'axe est au niveau du plan.
+    """
+    raideur = float(np.clip(abs(montee) / 0.35, 0.0, 1.0))
+    if raideur < 1e-6:
+        return 0.0
+    bout = x_culot if montee > 0 else x_nez
+    sous_le_plan = max(0.0, -(hauteur + bout * montee))
+    return float(sous_le_plan / montee * raideur**2 * (3 - 2 * raideur))
 
 
 def projeter(points: ArrayLike, position: ArrayLike, vise: ArrayLike, haut: ArrayLike,

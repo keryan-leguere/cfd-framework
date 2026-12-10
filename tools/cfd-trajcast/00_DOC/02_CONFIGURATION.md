@@ -102,11 +102,18 @@ les longueurs et les champs qui le prévoient.
 | `poursuite` | `distance`, `cadrage`, `azimut`, `elevation`, `lissage`, `champ` |
 | `sol` | `position` (obligatoire, ENU), `champ`, `cadrage`, `champ_min`, `champ_max` |
 | `embarquee` | `position_corps` (FRD), `visee`, `champ` |
-| `ensemble` | `azimut`, `elevation`, `cadrage`, `echelle_fusee`, `part_fusee`, `champ`, `repere`, `resolution` |
+| `ensemble` | `azimut`, `elevation`, `cadrage`, `echelle_fusee`, `part_fusee`, `champ`, `repere`, `plan`, `resolution` |
 | `orbite` | `distance`, `cadrage`, `azimut`, `elevation`, `vitesse_angulaire`, `champ` |
 | `images_cles` | `cles` (liste de `{t, azimut, elevation, distance, champ}`), `cadrage`, `lissage` |
 
-`repere` (vue `ensemble`) : `ned` (défaut, NED classique) ou `ned_local` : le même NED,
+`plan` (vue `ensemble`) : où poser le plan horizontal, qui est le plancher de la boîte graduée.
+`auto` (défaut) : au point le plus bas du vol, donc à Bas = 0 pour un vol qui part du sol ;
+`sol` : à `style.sol.altitude` ; ou une cote en mètres sur l'axe Bas affiché. Il ne peut pas
+passer au-dessus du vol.
+
+`part_fusee` (vue `ensemble`) : taille de la maquette en part de l'étendue du vol (défaut 0,15).
+
+`repere` (vue `ensemble`) : `ned` (NED classique) ou `ned_local` (défaut) : le même NED,
 origine verticale au point de départ (Bas = 0 au départ, Nord et Est inchangés). Les
 axes restent Nord, Est, Bas (Bas positif vers le sol) ; l'axe s'intitule « Bas local ».
 Vaut pour la vidéo, le schéma SVG et la figure de `cfd-trajcast ensemble`.

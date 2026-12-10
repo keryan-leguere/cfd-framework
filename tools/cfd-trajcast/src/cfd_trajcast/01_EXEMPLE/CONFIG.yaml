@@ -5,7 +5,7 @@
 #   cfd-trajcast check CONFIG.yaml              vérifier (conventions, constats), sans rendu
 #   cfd-trajcast image CONFIG.yaml --t 10       une image, pour régler la caméra
 #   cfd-trajcast rendre CONFIG.yaml --apercu    vidéo d'aperçu (540p, 15 ips)
-#   cfd-trajcast rendre CONFIG.yaml             vidéo finale (tous les cœurs ; -j, --ips)
+#   cfd-trajcast rendre CONFIG.yaml             vidéo finale (tous les cœurs sauf un ; -j, --ips)
 #   cfd-trajcast ensemble CONFIG.yaml           figure du vol entier (PDF, SVG, PNG)
 #
 # Guide par commande : 00_DOC/GUIDE/ ; toutes les clés : 00_DOC/02_CONFIGURATION.md.

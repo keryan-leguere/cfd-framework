@@ -1,7 +1,7 @@
 # Le vol de FUSEE_BI_ETAGE.yaml, de nuit et en 4K (3840×2160) : préréglage `nuit`
 # (ciel étoilé, clair de lune, flammes qui éclairent la maquette, la fumée et le sol,
 # halo de lueur), vue d'ensemble sombre. Rendu parallèle conseillé :
-#   cfd-trajcast rendre FUSEE_NUIT_4K.yaml              (-j -1 : tous les cœurs que la mémoire permet)
+#   cfd-trajcast rendre FUSEE_NUIT_4K.yaml              (tous les cœurs sauf un, si la mémoire le permet)
 #   cfd-trajcast rendre FUSEE_NUIT_4K.yaml -j 2         (machine à peu de mémoire : ≈ 1,8 Go par processus)
 # Aperçu (540p) : cfd-trajcast rendre FUSEE_NUIT_4K.yaml --apercu
 # Guides : 00_DOC/GUIDE/03_RENDRE.md (options de rendu), 00_DOC/05_PROPULSION_ET_SCENARIOS.md

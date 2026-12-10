@@ -4,7 +4,7 @@ La vue d'ensemble existe sous quatre formes, de la plus légère à la plus lour
 
 | Sortie | Commande | Dépendances | Pour |
 |---|---|---|---|
-| **Figure paper** (PDF, SVG, PNG 300 dpi) | `cfd-trajcast ensemble CONFIG` | Matplotlib + cfd-plot | un article, un rapport |
+| **Figure paper** (PDF, SVG, PNG net en 4K) | `cfd-trajcast ensemble CONFIG` | Matplotlib + cfd-plot | un article, un rapport |
 | Schéma SVG maison | `… ensemble CONFIG --schema` | aucune | quand cfd-plot manque (repli automatique) |
 | **Vidéo sans rendu 3D** (figure animée) | `… ensemble CONFIG --video --sans-rendu` | Matplotlib + cfd-plot + ffmpeg | une machine sans GPU ni OpenGL |
 | Vidéo rendue (PyVista) | `… ensemble CONFIG --video` | VTK + EGL ou X | une présentation |
@@ -16,15 +16,26 @@ Depuis Python : `VueEnsemble.figure(base)`, `.svg(chemin)`, `.animer(chemin)`, `
 
 `vues.<nom>.repere` (vue `mode: ensemble`) :
 
-- `ned` (défaut) : NED classique, origine de la trajectoire. Un vol qui part de 1 500 m
+- `ned` : NED classique, origine de la trajectoire. Un vol qui part de 1 500 m
   d'altitude commence à Bas = −1 500 m.
-- `ned_local` : le **même** NED, origine **verticale** au point de départ : Bas = 0 au
+- `ned_local` (défaut) : le **même** NED, origine **verticale** au point de départ : Bas = 0 au
   départ. Nord et Est ne sont pas décalés. L'axe s'intitule « Bas local (m) ».
 
 Dans les deux cas, les figures restent en NED classique : axes Nord, Est, Bas, Bas
 positif vers le sol, donc des valeurs négatives au-dessus du sol. Le repère vaut pour les
 quatre sorties : `core/camera.origine_ensemble` donne le décalage et
-`boite_ensemble(…, origine=)` en tient compte, sol compris (`sol = −altitude_sol − Bas₀`).
+`boite_ensemble(…, origine=)` en tient compte.
+
+**Plan horizontal** (`vues.<nom>.plan`). C'est le plancher de la boîte : il en couvre toute la
+base et porte la trace horizontale du vol. `auto` (défaut) le pose au point le plus bas du
+vol, soit Bas = 0 en NED local pour un vol qui part du sol. `sol` le pose à
+`style.sol.altitude`, et un nombre à cette cote de l'axe Bas. Il ne passe jamais au-dessus
+du vol. Les bornes de la boîte suivent le vol à 5 % près au lieu d'être arrondies à la
+graduation suivante, ce qui laissait jusqu'à un pas de vide de chaque côté.
+
+La maquette agrandie autour de son centre passerait sous ce plan au départ. Elle glisse
+donc le long de son axe, juste assez pour y poser son culot (`core/camera.glisser_sur_plan`),
+et revient exactement sur le vol dès qu'elle a pris assez de hauteur.
 
 ## 2. Figure paper
 
@@ -46,20 +57,26 @@ Ce qui la rend publiable :
   trièdre affiché (Est, Nord, Haut) est direct. Avec Nord en x, l'image serait le miroir
   du vol, et un virage à droite s'y lirait à gauche
   (`tests/test_figure_ensemble.py::test_image_non_miroir`).
-- **Largeur tenue.** `--largeur-cm` est la largeur finale du fichier, légende comprise.
-  Matplotlib dessine la 3D dans un carré : `cfd_plot.fit_box3d` zoome la boîte pour
-  qu'elle remplisse ce carré, `cfd_plot.bbox3d` rogne sur ce qui est vraiment dessiné, et
-  trois passes corrigent la boîte de ce que prennent graduations, titres et légende (en
-  points, donc fixes).
-- **Graduations proportionnelles aux côtés.** Le côté court a moins de graduations,
-  sans graduations mineures, et les fonds sont blancs (`cfd_plot.tidy_axes3d`). Les nombres
-  sont en français : espace fine pour les milliers, vrai signe moins, virgule décimale.
-  Les étiquettes de l'axe Bas sont écartées d'une demi-étiquette, sans quoi « −7 000 »
-  chevaucherait l'axe.
+- **La boîte d'abord.** Textes et légende ont une taille fixe, en points ; la boîte prend
+  tout le reste. La légende va à droite d'un vol haut et dessous, sur plusieurs colonnes,
+  pour un vol long : du côté qui laisse la plus grande boîte. `--largeur-cm` est la largeur
+  du fichier, légende comprise. La hauteur suit le vol, jusqu'à `--hauteur-max-cm`
+  (défaut : 1,7 fois la largeur) ; au-delà, c'est la figure qui devient plus étroite.
+- **Graduations posées par le paquet** (`engine/artistes_ensemble.Graduations`). Matplotlib
+  écarte nombres et titres en proportion des côtés de la boîte : sur un vol long, « Bas (m) »
+  partait à plusieurs centimètres de son axe et les nombres se chevauchaient. Ils sont
+  maintenant mesurés et posés à distance fixe de l'arête. Les nombres sont en français :
+  espace fine pour les milliers, vrai signe moins, virgule décimale.
+- **PNG net en plein écran 4K.** La résolution est d'au moins 600 points par pouce, et
+  monte (1 200 au plus) jusqu'à ce que l'image atteigne 3 840 × 2 160 dans un sens. À
+  300 ppp, une figure de 14 cm faisait 1 640 pixels, flous une fois agrandis. Pour un
+  document, préférez le PDF ou le SVG.
 - **Événements.** Couleur Okabe-Ito et forme de marqueur propres à chacun : la figure
   se lit aussi en noir et blanc. Ils sont nommés dans la légende avec leur instant
-  (« Apogée (40,6 s) »), au lieu d'étiquettes flottantes qui se chevauchent. Un fil à
-  plomb pointillé les relie au sol.
+  (« Apogée (40,6 s) »), au lieu d'étiquettes flottantes qui se chevauchent. Le marqueur est
+  petit et posé **à côté** du vol, relié par un trait fin, là où il ne couvre ni la maquette
+  ni un autre marqueur (`engine/etiquettes.placer`). Un fil à plomb pointillé relie le vol
+  au plan horizontal.
 - **Maquette.** Agrandie (facteur dans la légende), ombrée en gris (Lambert à deux faces :
   l'orientation des faces d'un STL n'est pas garantie). Par défaut, elle est posée aux
   événements, sauf deux poses à moins d'une maquette l'une de l'autre (Mach 1 et fin de
@@ -88,13 +105,12 @@ Cadence, durée ou vitesse et **ralentis** viennent de la section `video`, comme
 vidéo rendue (`core/temps.instants_de_vol`) ; `--ips N` impose la cadence.
 
 **Format automatique** (`resolution: auto`, le défaut de la vue `ensemble`) : l'image
-garde la hauteur de `video.resolution` et prend la largeur que demande son contenu,
-mesuré une fois avant la première image — boîte graduée avec graduations et titres
-d'axes (`cfd_plot.bbox3d`), plus le texte le plus large du panneau et le titre. Le vol de
-référence (7 km de haut, 2 km de portée) donne 866 × 1080 au lieu d'un 1920 × 1080 aux
-deux tiers vide. `resolution: video` (ou un format imposé) reprend la mise en page fixe.
+tient dans `video.resolution` et s'ajuste à son contenu, mesuré une fois avant la première
+image. Un vol haut garde la hauteur et perd de la largeur : le vol de référence (7 km de
+haut, 2 km de portée) donne 906 × 1080 au lieu d'un 1920 × 1080 aux deux tiers vide. Un vol
+long garde la largeur et perd de la hauteur (la moitié au plus). `resolution: video` (ou un format imposé) reprend la mise en page fixe.
 
-**Processus** : `-j` (défaut −1, tous les cœurs). Chaque image ne dépend que de son
+**Processus** : `-j` (défaut −2, tous les cœurs sauf un). Chaque image ne dépend que de son
 instant ; l'animation se fabrique par tronçons dans des processus séparés, recollés sans
 réencodage, la seconde de pause finale ajoutée au dernier tronçon seulement.
 
@@ -105,17 +121,17 @@ une police fixe et, avant VTK 9.6, en texte 3D flou. `engine/decor_ensemble.py` 
 la boîte graduée avec la caméra du rendu (`CameraEcran`) et dessine en 2D, à la
 française (vrai moins, espace fine, virgule) : graduations sur les arêtes de la
 silhouette, titres d'axes le long de l'arête (de bas en haut pour la verticale),
-étiquettes d'événements dans un cartouche, déplacées avec un trait de rappel quand elles
-se gêneraient, et la note « Maquette agrandie × N ». Un axe trop court pour trois
-graduations reçoit des graduations intermédiaires (`valeurs_graduees`).
+un point discret par événement et son étiquette à côté, reliée par un trait fin et placée
+hors de la silhouette de la maquette, et la note « Maquette agrandie × N ». Un axe trop
+court pour quatre graduations reçoit des graduations intermédiaires (`valeurs_graduees`).
 
 La scène est rendue **suréchantillonnée** — ×2 en 1080p, ×3 en 540p, ×4 en dessous —,
 décor posé à cette taille puis moyenné par blocs : traits et textes anticrénelés, quel
 que soit `style.antialiasing` (la scène est légère). Les épaisseurs de trait et les corps
-de texte sont proportionnels à la hauteur de l'image.
+de texte sont proportionnels à la taille de l'image (`unite`).
 
 Format automatique et télémétrie : comme l'animation, la vue d'ensemble seule prend la
-largeur que demande le vol (`largeur_naturelle`) ; la bande de télémétrie fait la moitié
+largeur que demande le vol, ou la hauteur s'il est long (`taille_naturelle`) ; la bande de télémétrie fait la moitié
 de la hauteur en largeur, à droite. Pas de logo dans la vue d'ensemble seule
 (`VueEnsemble.rendre(..., logo=True)` le remet) ; le titre de l'étude rétrécit pour tenir
 dans la vue au lieu de déborder sur la télémétrie.
@@ -129,7 +145,7 @@ par processus.
 
 ## 4. Dépendance à cfd-plot
 
-`engine/figure_ensemble.py` est le seul module qui importe cfd-plot et `mpl_toolkits`
+`engine/figure_ensemble.py` est le seul module qui importe cfd-plot
 (règle vérifiée dans `tests/test_architecture.py`). Sans cfd-plot, la figure et
 l'animation lèvent `ErreurFigure` avec la commande d'installation, et
 `cfd-trajcast ensemble` se replie sur le schéma SVG maison en le signalant.

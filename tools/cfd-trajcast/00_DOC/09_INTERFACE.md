@@ -84,7 +84,7 @@ Repères (colonnes en ENU, orthonormés directs, `core/reperes_locaux.py`) :
 ## Exports
 
 Menu **Exporter** :
-- la vue courante (PDF, SVG, PNG 300 dpi ; PNG seulement en VTK), telle qu'affichée ;
+- la vue courante (PDF, SVG, PNG net en 4K ; PNG seulement en VTK), telle qu'affichée ;
 - les courbes ;
 - le panneau vent ;
 - la figure paper du vol entier (`VueEnsemble.figure`) ;

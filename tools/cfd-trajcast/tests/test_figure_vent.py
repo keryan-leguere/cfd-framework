@@ -89,8 +89,10 @@ def test_rayon_arrondi_avec_marge(vmax: float, rayon: float) -> None:
 
 
 def test_direction_texte() -> None:
-    assert fv.direction_texte(math.radians(235.0), 6.24, "vers") == "6,2\u00a0m/s vers 235°"
-    assert fv.direction_texte(math.radians(5.0), 6.0, "depuis").endswith("depuis 005°")
+    assert fv.direction_texte(math.radians(235.0), 6.24, "vers") == "6,2\u00a0m/s vers 235°\nvient de 055°"
+    # L'inverse quand la flèche montre d'où vient le vent.
+    assert fv.direction_texte(math.radians(5.0), 6.0, "depuis").endswith("depuis 005°\nva vers 185°")
+    assert fv.direction_texte(math.radians(179.6), 6.0, "vers").endswith("vers 180°\nvient de 000°")
     assert fv.direction_texte(1.0, 0.01, "vers") == "calme"
 
 

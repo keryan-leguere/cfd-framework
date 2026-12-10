@@ -39,8 +39,8 @@ def main() -> None:
     #    Sans fichier YAML, depuis des objets déjà construits :
     #      VueEnsemble(trajectoire, maquette, parametres=ParametresEnsemble(azimut=200, elevation=25))
 
-    # 2. La figure paper (Matplotlib + style `paper` de cfd-plot) : PDF, SVG et PNG 300 dpi, 12 cm
-    #    de large, NED classique (ou local avec `repere: ned_local` dans la vue), proportions
+    # 2. La figure paper (Matplotlib + style `paper` de cfd-plot) : PDF, SVG et PNG net en 4K, 12 cm
+    #    de large, NED local, Bas = 0 au départ (ou classique avec `repere: ned` dans la vue), proportions
     #    vraies, projection orthographique. Le titre va dans la légende de l'article : la
     #    légende proposée est rendue avec la figure.
     if cfd_plot_disponible():

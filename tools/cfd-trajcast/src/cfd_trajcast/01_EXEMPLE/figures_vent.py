@@ -35,7 +35,7 @@ def main() -> None:
     #    Sans YAML : VueVent(trajectoire, DeclarationVent(colonnes=("VN", "VE", "VZ"), vz="haut"))
 
     # 2. Figure par défaut : une rose par événement (Mach 1, fin de propulsion, apogée) sous le
-    #    profil altitude(t), flèche = où va l'air. PDF, SVG et PNG 300 dpi, 16 cm de large.
+    #    profil altitude(t), flèche = où va l'air. PDF, SVG et PNG net en 4K, 16 cm de large.
     f = vue.figure(SORTIE / "vent_evenements")
     print(f"{', '.join(p.name for p in f.fichiers)} : {f.taille_cm[0]:.1f} × {f.taille_cm[1]:.1f} cm\n"
           f"  légende : {f.legende}")

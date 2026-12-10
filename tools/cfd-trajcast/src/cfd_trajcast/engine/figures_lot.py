@@ -37,11 +37,11 @@ from numpy.typing import NDArray
 
 from cfd_trajcast.engine.analyse_lot import AnalyseLot
 from cfd_trajcast.engine.figure_ensemble import (
-    DPI_PNG,
     FORMATS_FIGURE,
     ErreurFigure,
     _cfd_plot,
     _nombre,
+    dpi_png,
 )
 
 __all__ = ["FIGURES_LOT", "FORMATS_LOT", "FigureLot", "tracer_figures_lot"]
@@ -111,7 +111,7 @@ def _ecrire(fig: Any, chemin: Path, formats: Sequence[str]) -> tuple[Path, ...]:
     fichiers = []
     for fmt in formats:
         sortie = chemin.parent / f"{chemin.name}.{fmt}"  # pas de with_suffix (« M0.85 »)
-        fig.savefig(sortie, format=fmt, dpi=DPI_PNG, bbox_inches="tight", pad_inches=0.03)
+        fig.savefig(sortie, format=fmt, dpi=dpi_png(*fig.get_size_inches()), bbox_inches="tight", pad_inches=0.03)
         fichiers.append(sortie)
     return tuple(fichiers)
 

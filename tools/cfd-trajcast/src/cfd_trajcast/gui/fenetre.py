@@ -367,7 +367,7 @@ class FenetrePrincipale(QMainWindow):
         from cfd_trajcast.gui.exports import demander_fichier
 
         vtk = self.moteur == "vtk" and self.vue_vtk is not None
-        filtres = "Image PNG (*.png)" if vtk else "PDF (*.pdf);;SVG (*.svg);;PNG 300 dpi (*.png)"
+        filtres = "Image PNG (*.png)" if vtk else "PDF (*.pdf);;SVG (*.svg);;PNG 4K (*.png)"
         chemin = demander_fichier(self, "Exporter la vue", self._nom("vue").with_suffix(".png" if vtk else ".pdf"),
                                   filtres)
         if chemin is None or self.vue is None:
@@ -381,7 +381,7 @@ class FenetrePrincipale(QMainWindow):
         from cfd_trajcast.gui.exports import demander_fichier
 
         chemin = demander_fichier(self, "Exporter les courbes", self._nom("courbes").with_suffix(".pdf"),
-                                  "PDF (*.pdf);;SVG (*.svg);;PNG 300 dpi (*.png)")
+                                  "PDF (*.pdf);;SVG (*.svg);;PNG 4K (*.png)")
         if chemin is None:
             return None
         ecrit = exporter_figure(self.telemetrie.canevas.figure, chemin)
@@ -396,7 +396,7 @@ class FenetrePrincipale(QMainWindow):
             QMessageBox.information(self, "Vent", "Pas de vent déclaré dans ce fichier.")
             return None
         chemin = demander_fichier(self, "Exporter le panneau vent", self._nom("vent").with_suffix(".pdf"),
-                                  "PDF (*.pdf);;SVG (*.svg);;PNG 300 dpi (*.png)")
+                                  "PDF (*.pdf);;SVG (*.svg);;PNG 4K (*.png)")
         if chemin is None:
             return None
         ecrit = exporter_figure(self.vent.canevas.figure, chemin)

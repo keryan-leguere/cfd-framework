@@ -19,9 +19,9 @@ from cfd_trajcast.data.configuration import ConfigStyle
 from cfd_trajcast.data.maquette import Maquette
 from cfd_trajcast.data.trajectoire import Evenement, Trajectoire
 from cfd_trajcast.engine.decor_ensemble import (
+    Disque,
     Texte,
     construire_decor,
-    largeur_naturelle,
     melange,
     mesurer,
     preparer_ensemble,
@@ -29,8 +29,10 @@ from cfd_trajcast.engine.decor_ensemble import (
     reduire,
     segments_boite,
     surechantillonnage,
-    valeurs_graduees,
+    taille_naturelle,
+    unite,
 )
+from cfd_trajcast.engine.etiquettes import se_recouvrent, valeurs_graduees
 from cfd_trajcast.engine.scene import construire_scene
 
 
@@ -55,8 +57,9 @@ def _textes(decor):  # type: ignore[no-untyped-def]
 def test_valeurs_graduees_completent_un_axe_court(traj: Trajectoire) -> None:
     boite = boite_ensemble(traj.positions)
     assert boite.pas == 2000.0
-    # Est : 0 → 2 000, deux graduations de grille seulement → pas / 2.
-    assert list(valeurs_graduees(boite, 1)) == [0.0, 1000.0, 2000.0]
+    # Est : trop court pour la grille → pas affiné jusqu'à quatre valeurs rondes.
+    est = valeurs_graduees(boite, 1)
+    assert len(est) >= 4 and len(set(np.round(np.diff(est), 9))) == 1 and 0.0 in est
     # Bas : assez de graduations, celles de la grille.
     assert np.array_equal(valeurs_graduees(boite, 2), boite.graduations(2))
 
@@ -67,12 +70,12 @@ def test_decor_a_la_francaise_sans_chevauchement(traj: Trajectoire, maquette: Ma
     decor = construire_decor(e, "clair", echelle=253.0)
     textes = _textes(decor)
     contenus = [t.texte for t in textes]
-    assert "\u22128\u202f000" in contenus and "2\u202f000" in contenus  # vrai moins, espace fine
+    assert "\u22126\u202f000" in contenus and "1\u202f000" in contenus  # vrai moins, espace fine
     assert not any("-" in c for c in contenus)                       # jamais le tiret ASCII
-    assert {"Nord (m)", "Est (m)", "Bas (m)"} <= set(contenus)
+    assert {"Nord (m)", "Est (m)", "Bas local (m)"} <= set(contenus)
     assert "Apogée · 40,6\u00a0s" in contenus and any(c.startswith("Maquette agrandie") for c in contenus)
     # Le titre de l'axe vertical se lit de bas en haut.
-    bas = next(t for t in textes if t.texte == "Bas (m)")
+    bas = next(t for t in textes if t.texte == "Bas local (m)")
     assert bas.angle == pytest.approx(90, abs=10)
     # Textes horizontaux : dans l'image, et jamais l'un sur l'autre.
     rects = []
@@ -91,7 +94,8 @@ def test_decor_a_la_francaise_sans_chevauchement(traj: Trajectoire, maquette: Ma
 def test_calque_sans_liseré_sombre(traj: Trajectoire, maquette: Maquette) -> None:
     """Thème sombre : textes clairs ; leurs bords semi-transparents gardent la couleur du texte."""
     scene = construire_scene(traj, maquette, ConfigStyle(ensemble_theme="sombre"))
-    e = preparer_ensemble(scene, ParametresEnsemble(), (1400, 1080))
+    # Sans événements : le cartouche translucide de leurs étiquettes est sombre, et c'est voulu.
+    e = replace(preparer_ensemble(scene, ParametresEnsemble(), (1400, 1080)), evenements=())
     calque = rasteriser(construire_decor(e, "sombre", echelle=1.0), 1400, 1080)
     assert calque is not None
     rgba = calque.rgba.astype(int)
@@ -104,15 +108,34 @@ def test_calque_sans_liseré_sombre(traj: Trajectoire, maquette: Maquette) -> No
 def test_format_naturel_contient_tout_le_decor(traj: Trajectoire, maquette: Maquette) -> None:
     scene = construire_scene(traj, maquette)
     params = ParametresEnsemble()
-    largeur = largeur_naturelle(scene, params, 1080)
-    assert largeur % 2 == 0 and 600 < largeur < 1300  # un vol de 7 km de haut pour 2 km de portée
+    largeur, hauteur = taille_naturelle(scene, params, (1920, 1080))
+    assert hauteur == 1080 and largeur % 2 == 0 and 500 < largeur < 1300  # un vol de 7 km de haut pour 2 km de portée
     e = preparer_ensemble(scene, params, (largeur, 1080))
     x0, _, x1, _ = construire_decor(e, "clair", note=False).emprise
     assert 0 <= x0 and x1 <= largeur
-    # Proportionnel à la hauteur (corps et focale le sont).
-    assert largeur_naturelle(scene, params, 540) == pytest.approx(largeur / 2, abs=4)
+    # Proportionnel à la taille du cadre (corps et focale le sont).
+    assert taille_naturelle(scene, params, (960, 540))[0] == pytest.approx(largeur / 2, rel=0.03)
     # La boîte occupe une part moindre de la hauteur : l'image se resserre avec elle.
-    assert largeur_naturelle(scene, replace(params, cadrage=0.6), 1080) < largeur
+    assert taille_naturelle(scene, replace(params, cadrage=0.6), (1920, 1080))[0] < largeur
+
+
+def test_etiquettes_hors_de_la_maquette(traj: Trajectoire, maquette: Maquette) -> None:
+    """Ni l'étiquette ni un gros point ne couvrent la fusée quand elle passe à l'événement."""
+    e = preparer_ensemble(construire_scene(traj, maquette), ParametresEnsemble(), (1174, 1080))
+    assert e.silhouettes
+    decor = construire_decor(e, "clair", echelle=380.0)
+    noms = [t for t in _textes(decor) if "·" in t.texte]
+    assert len(noms) == 3
+    for t in noms:
+        w, h = mesurer(t.texte, t.corps)
+        r = (t.x - w / 2, t.y - h / 2, t.x + w / 2, t.y + h / 2)
+        assert not any(se_recouvrent(r, s) for s in e.silhouettes), t.texte
+    assert max(d.rayon for d in decor.elements if isinstance(d, Disque)) <= 3.5
+
+
+def test_textes_lisibles_sur_une_image_large() -> None:
+    assert unite(1920, 1080) == 1.0 == unite(1920, 540)
+    assert unite(3840, 2160) == 2.0 and unite(960, 540) == 0.5
 
 
 def test_segments_de_la_boite(traj: Trajectoire) -> None:

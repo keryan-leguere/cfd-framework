@@ -142,8 +142,8 @@ def test_figure_ecrit_les_trois_formats(tmp_path: Path, traj: Trajectoire, maque
     assert [p.name for p in f.fichiers] == ["vol_M0.85.pdf", "vol_M0.85.svg", "vol_M0.85.png"]
     assert all(p.stat().st_size > 1000 for p in f.fichiers)
     assert f.fichiers[0].read_bytes()[:5] == b"%PDF-"
-    # Largeur demandée tenue (la légende en fait partie), hauteur dictée par les proportions du vol.
-    assert 8.0 <= f.taille_cm[0] <= 12.0 and f.taille_cm[1] > f.taille_cm[0]
+    # Vol haut : hauteur plafonnée à 1,7 fois la largeur demandée, jamais plus large qu'elle.
+    assert 7.0 <= f.taille_cm[0] <= 10.0 + 1e-6 and f.taille_cm[1] == pytest.approx(17.0, abs=0.1)
     # Mach 1 et la fin de propulsion sont à quelques mètres : une seule maquette pour les deux.
     assert f.poses == (3.744, 40.565)
     assert "NED local" in f.legende and "agrandie" in f.legende and "3,7\u00a0s" in f.legende
@@ -248,3 +248,88 @@ def test_cli_repli_sur_le_schema_sans_cfd_plot(tmp_path: Path, monkeypatch: pyte
 def test_cli_formats_invalides() -> None:
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["ensemble", "x.yaml", "--formats", "jpg"])
+
+
+# -- mise en page ----------------------------------------------------------------------------
+def _allonge(traj: Trajectoire, portee: float, hauteur: float) -> Trajectoire:
+    """Le même vol, étiré vers l'Est et aplati."""
+    return replace(traj, positions=traj.positions * np.array([portee, 1.0, hauteur]))
+
+
+def _figure(traj: Trajectoire, maquette: Maquette, monkeypatch: pytest.MonkeyPatch, **options: object):  # type: ignore[no-untyped-def]
+    """La figure construite, saisie au passage (``figure_ensemble`` ne rend que ses fichiers)."""
+    vues = []
+    origine = fe._mettre_en_page
+
+    def espion(fig, ax, scene, graduations, *a, **k):  # type: ignore[no-untyped-def]
+        origine(fig, ax, scene, graduations, *a, **k)
+        vues.append((fig, ax, scene, graduations))
+
+    monkeypatch.setattr(fe, "_mettre_en_page", espion)
+    f = fe.figure_ensemble(traj, maquette, None, None, **options)  # type: ignore[arg-type]
+    return f, *vues[0]
+
+
+@pytest.mark.parametrize(("portee", "hauteur"), [(1.0, 1.0), (12.0, 0.3), (5.0, 1.0)])
+def test_le_vol_occupe_la_figure(traj: Trajectoire, maquette: Maquette, monkeypatch: pytest.MonkeyPatch,
+                                 portee: float, hauteur: float) -> None:
+    """Haut ou long, le vol remplit la figure ; rien ne dépasse, la légende ne couvre pas la boîte."""
+    f, fig, ax, _, graduations = _figure(_allonge(traj, portee, hauteur), maquette, monkeypatch)
+    with cfd_plot.style_context("paper"):  # la police des mesures est celle de l'écriture
+        fig.canvas.draw()
+        e = graduations.emprise()
+        leg = fig.legends[0].get_window_extent()
+    l_px, h_px = fig.get_size_inches() * fig.dpi
+    x0, y0, x1, y1 = fe._boite_px(ax)
+    assert f.taille_cm[0] <= 12.0 + 1e-6 and f.taille_cm[1] <= 1.7 * 12.0 + 0.01
+    assert (x1 - x0) / l_px > 0.45 and max((x1 - x0) / l_px, (y1 - y0) / h_px) > 0.7
+    assert e.x0 >= -1 and e.y0 >= -1 and e.x1 <= l_px + 1 and e.y1 <= h_px + 1
+    assert leg.x0 >= x1 - 1 or leg.y1 <= y0 + 1
+    assert leg.x1 <= l_px + 1 and leg.y0 >= -1
+    # Un vol long met sa légende dessous : à droite, elle réduisait la boîte au tiers.
+    if portee == 12.0:
+        assert leg.y1 <= y0 + 1 and (x1 - x0) / l_px > 0.75
+
+
+def test_les_marqueurs_ne_cachent_pas_la_maquette(traj: Trajectoire, maquette: Maquette,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    from cfd_trajcast.engine.artistes_ensemble import MarqueurEvenement
+    from cfd_trajcast.engine.etiquettes import se_recouvrent
+
+    f, fig, ax, scene, _ = _figure(traj, maquette, monkeypatch)
+    marqueurs = [a for a in fig.artists if isinstance(a, MarqueurEvenement)]
+    assert len(marqueurs) == 3
+    silhouettes = fe._rects_maquette(ax, scene, f.poses)
+    demi = 2.0 * fig.dpi / 72
+    rects = []
+    for m in marqueurs:
+        x, y = m.position_px()[1]
+        rects.append((x - demi, y - demi, x + demi, y + demi))
+    assert not any(se_recouvrent(r, s) for r in rects for s in silhouettes)
+    assert not any(se_recouvrent(a, b) for i, a in enumerate(rects) for b in rects[i + 1:])
+
+
+def test_le_plan_horizontal_est_le_plancher(traj: Trajectoire, maquette: Maquette) -> None:
+    scene = fe._Scene(traj, maquette, ParametresEnsemble(), 0.0, 400)
+    assert scene.sol == 0.0 == scene.haut[2]  # Bas = 0 au départ, et rien sous le plan
+    for t in (0.0, 1.0, 3.744):
+        tri, _ = scene.fusee(t)
+        assert tri[..., 2].max() <= 0.02 * np.ptp(tri[..., 2]) + 1e-6, t  # culot posé, pas enterré
+
+
+def test_png_net_en_4k(traj: Trajectoire, maquette: Maquette, tmp_path: Path) -> None:
+    """En plein écran, l'image est ajustée à l'écran : elle doit en atteindre la largeur ou la hauteur."""
+    from PIL import Image
+
+    for nom, vol in (("haut", traj), ("long", _allonge(traj, 12.0, 0.3))):
+        f = fe.figure_ensemble(vol, maquette, None, tmp_path / nom, formats=("png",))
+        with Image.open(f.fichiers[0]) as image:
+            assert image.width >= 3840 or image.height >= 2160, (nom, image.size)
+    assert fe.dpi_png(4.7, 0.5) == 3840 / 4.7 // 1 + 1 and fe.dpi_png(1.0, 1.0) == fe.DPI_PNG_MAX
+    assert fe.dpi_png(20.0, 15.0) == fe.DPI_PNG
+
+
+def test_hauteur_max(traj: Trajectoire, maquette: Maquette) -> None:
+    assert fe.figure_ensemble(traj, maquette, hauteur_max_cm=12.0).taille_cm[1] == pytest.approx(12.0, abs=0.1)
+    with pytest.raises(fe.ErreurFigure, match="hauteur_max_cm"):
+        fe.figure_ensemble(traj, maquette, hauteur_max_cm=1.0)

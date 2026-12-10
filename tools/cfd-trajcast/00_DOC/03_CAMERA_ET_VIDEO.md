@@ -15,7 +15,7 @@ images clés, orbite, ralentis).
 cfd-trajcast rendre CONFIG.yaml                 # CONFIG.mp4 à côté du YAML
 cfd-trajcast rendre CONFIG.yaml --apercu        # 540p, 15 ips, encodage rapide
 cfd-trajcast rendre CONFIG.yaml --de 0 --a 10   # seulement 0 → 10 s de vol
-cfd-trajcast rendre CONFIG.yaml -j 4            # 4 processus (défaut -1 : tous les cœurs ; -j 1 : en série)
+cfd-trajcast rendre CONFIG.yaml -j 4            # 4 processus (défaut -2 : tous les cœurs sauf un ; -j 1 : en série)
 cfd-trajcast rendre CONFIG.yaml --ips 60        # cadence imposée (sinon video.ips ; prime sur --apercu)
 cfd-trajcast image CONFIG.yaml --t 12.5         # une image, pour régler la caméra
 cfd-trajcast diagnostic                         # ce que la machine sait faire
@@ -143,12 +143,14 @@ vues:
     azimut: auto          # ° depuis le Nord vers l'Est, d'où l'on regarde ; auto = route + 110°
     elevation: 20         # ° au-dessus de l'horizontale
     cadrage: 0.85         # part du cadre occupée par la boîte graduée
-    echelle_fusee: auto   # auto : fusée ≈ part_fusee (0.1) de l'étendue du vol ; ou un facteur
+    echelle_fusee: auto   # auto : fusée ≈ part_fusee (0.15) de l'étendue du vol ; ou un facteur
     champ: 30
+    repere: ned_local     # Bas = 0 au point de départ (défaut) ; ou ned
+    plan: auto            # plan horizontal : point le plus bas du vol ; sol ; ou une cote Bas (m)
 ```
 
 Une vue « macro » à caméra **fixe** : boîte graduée en mètres sur les axes
-**Nord, Est, Bas** (le Bas est négatif au-dessus du sol), sol et trace au sol,
+**Nord, Est, Bas** (le Bas est négatif au-dessus du départ), plan horizontal et trace du vol dessus,
 trajectoire complète en gris, partie déjà parcourue en orange, événements nommés,
 et la fusée qui avance et s'oriente. À cette échelle une fusée de 3 m serait
 invisible : elle est **agrandie**, et le facteur est écrit dans la vue (« fusée

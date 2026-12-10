@@ -46,7 +46,7 @@ vent:
 | `--duree` | `video` du YAML | durée de la vidéo (s) pour la portion montrée |
 | `--de`, `--a` | tout le vol | portion du vol montrée (s) |
 | `--ips` | `video.ips` (30) | images par seconde ; prime sur `--apercu` |
-| `-j`, `--processus` | `-1` (tous les cœurs) | `-2` tous sauf un, `0` prudent, `N`, `1` en série |
+| `-j`, `--processus` | `-2` (tous les cœurs sauf un) | `-1` tous, `0` prudent, `N`, `1` en série |
 | `--sans-cache` | — | refaire la simulation RocketPy |
 
 ## Exemples
@@ -64,8 +64,8 @@ cfd-trajcast vent CONFIG_GUI.yaml --video --de 0 --a 45 --duree 20 --ips 60
 
 - La flèche part du centre ; sa longueur est le vent **horizontal** (même échelle sur
   toutes les roses d'une figure : deux flèches de même longueur, même force).
-- Sous chaque rose : vitesse et direction (« 15,5 m/s vers 016° »), vent vertical,
-  altitude. L'azimut se compte depuis le Nord, dans le sens horaire.
+- Sous chaque rose : vitesse et direction (« 15,5 m/s vers 016° »), direction opposée
+  (« vient de 196° » ; avec `--sens depuis`, « va vers … »), vent vertical, altitude. L'azimut se compte depuis le Nord, dans le sens horaire.
 - La courbe grise est l'hodographe : le vent horizontal sur tout le vol.
 - Chaque instant porte un numéro, une couleur et un marqueur, repris sur le profil.
 - Le terminal propose une légende d'article (instants, sens de la flèche, rayon).
@@ -76,7 +76,7 @@ cfd-trajcast vent CONFIG_GUI.yaml --video --de 0 --a 45 --duree 20 --ips 60
 from cfd_trajcast import VueVent
 vue = VueVent.depuis_yaml("CONFIG_GUI.yaml")
 vue.figure("vent", instants=[2.0, "Apogée"], sens="depuis", largeur_cm=12)
-vue.animer("vent.mp4", apercu=True, de=0, a=45, processus=-1, ips=30)
+vue.animer("vent.mp4", apercu=True, de=0, a=45, processus=-2, ips=30)
 ```
 
 `01_EXEMPLE/figures_vent.py` montre les deux. Pour aller plus loin :

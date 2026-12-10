@@ -16,8 +16,8 @@ Le calque est dessiné à la résolution du rendu suréchantillonné, puis rédu
 traits et textes y gagnent le même anticrénelage que la scène.
 
 Ce module sert aussi à **dimensionner** la vidéo de la vue d'ensemble seule
-(:func:`largeur_naturelle`) : la largeur que demandent la boîte, ses graduations et ses
-étiquettes pour une hauteur donnée.
+(:func:`taille_naturelle`) : la largeur — ou la hauteur, pour un vol long — que demandent la
+boîte, ses graduations et ses étiquettes.
 """
 
 from __future__ import annotations
@@ -29,15 +29,28 @@ from typing import Any, Union
 import numpy as np
 from numpy.typing import NDArray
 
+from cfd_trajcast.core import rotations as rot
 from cfd_trajcast.core.camera import (
+    ENU_VERS_NED,
     BoiteEnsemble,
     ParametresEnsemble,
     boite_ensemble,
     cadre_ensemble,
+    echelle_ensemble,
+    glisser_sur_plan,
     ned_ensemble,
     origine_ensemble,
     projeter,
     titres_axes_ensemble,
+)
+from cfd_trajcast.engine.etiquettes import (
+    Rect,
+    attache,
+    emprises,
+    espacer_valeurs,
+    normale_au_vol,
+    placer,
+    valeurs_graduees,
 )
 from cfd_trajcast.engine.montage import Calque
 from cfd_trajcast.engine.scene import THEMES_ENSEMBLE, Scene
@@ -56,26 +69,26 @@ __all__ = [
     "Texte",
     "Trait",
     "construire_decor",
-    "largeur_naturelle",
     "melange",
     "mesurer",
+    "pose_maquette",
     "preparer_ensemble",
     "rasteriser",
     "reduire",
     "segments_boite",
     "surechantillonnage",
-    "valeurs_graduees",
+    "taille_naturelle",
+    "unite",
 ]
 
 Tableau = NDArray[np.float64]
-Rect = tuple[float, float, float, float]
 
 #: Espace fine insécable (U+202F) : DejaVu Sans l'a.
 _FINE = "\u202f"
 #: Corps des textes, en pixels d'une image de 1080 lignes (proportionnels au-delà).
 CORPS_GRADUATION = 19.0
 CORPS_TITRE_AXE = 22.0
-CORPS_EVENEMENT = 20.0
+CORPS_EVENEMENT = 18.0
 CORPS_NOTE = 17.0
 #: Marge autour du contenu quand la vidéo est dimensionnée sur lui (px à 1080 lignes).
 MARGE_CONTENU = 18.0
@@ -107,6 +120,20 @@ class Ensemble3D:
     camera: CameraEcran
     evenements: tuple[tuple[str, float, Tableau], ...]
     titres: tuple[str, str, str]
+    #: Silhouettes (pixels) de la maquette posée à chaque événement : les étiquettes les évitent.
+    silhouettes: tuple[Rect, ...] = ()
+
+
+def pose_maquette(sommets: Tableau, position_ned: Tableau, attitude: Tableau, echelle: float,
+                  sol: float) -> tuple[Tableau, Tableau]:
+    """(rotation × échelle, translation) corps → NED de la maquette agrandie, qui glisse sur
+    son axe pour ne pas passer sous le plan horizontal (:func:`~cfd_trajcast.core.camera.glisser_sur_plan`)."""
+    r = ENU_VERS_NED @ rot.vers_matrice(attitude)
+    axe = r[:, 0]
+    x = echelle * np.asarray(sommets)[:, 0]
+    position = np.asarray(position_ned, dtype=float)
+    glisse = glisser_sur_plan(sol - float(position[2]), -float(axe[2]), float(x.min()), float(x.max()))
+    return np.asarray(echelle * r, dtype=float), position + glisse * axe
 
 
 def preparer_ensemble(scene: Scene, params: ParametresEnsemble, taille: tuple[int, int]) -> Ensemble3D:
@@ -116,7 +143,7 @@ def preparer_ensemble(scene: Scene, params: ParametresEnsemble, taille: tuple[in
     largeur, hauteur = taille
     origine = origine_ensemble(scene.trace, params.repere)
     trace = ned_ensemble(scene.trace, origine)
-    boite = boite_ensemble(scene.trace, scene.style.sol_altitude, origine)
+    boite = boite_ensemble(scene.trace, scene.style.sol_altitude, origine, params.plan)
     position, vise, haut = cadre_ensemble(scene.trace, params, largeur / hauteur, (boite.bas, boite.haut))
     camera = CameraEcran(position, vise, haut, float(params.champ), largeur, hauteur)
     instants = scene.instants_evenements or tuple(float("nan") for _ in scene.evenements)
@@ -124,8 +151,18 @@ def preparer_ensemble(scene: Scene, params: ParametresEnsemble, taille: tuple[in
         (nom, float(t), ned_ensemble(np.array(pos, dtype=float), origine))
         for (nom, pos), t in zip(scene.evenements, instants)
     )
+    silhouettes: list[Rect] = []
+    if scene.trace_t is not None and scene.trace_attitudes is not None:
+        sommets = np.asarray(scene.maquette.sommets, dtype=float)
+        sommets = sommets[::max(1, len(sommets) // 3000)]
+        echelle = echelle_ensemble(scene.trace, scene.maquette.taille, params)
+        for _, t, p in evenements:
+            if np.isfinite(t):
+                k = int(np.argmin(np.abs(scene.trace_t - t)))
+                m, centre = pose_maquette(sommets, p, scene.trace_attitudes[k], echelle, boite.sol)
+                silhouettes += emprises(camera(centre + sommets @ m.T))
     return Ensemble3D(origine=origine, trace=trace, boite=boite, camera=camera, evenements=evenements,
-                      titres=titres_axes_ensemble(params.repere))
+                      titres=titres_axes_ensemble(params.repere), silhouettes=tuple(silhouettes))
 
 
 def segments_boite(boite: BoiteEnsemble, camera: Tableau) -> tuple[Tableau, Tableau]:
@@ -274,29 +311,13 @@ class Decor:
 
 
 # -- mise en page -------------------------------------------------------------------------
-def valeurs_graduees(boite: BoiteEnsemble, axe: int) -> Tableau:
-    """Valeurs étiquetées sur l'axe ``axe`` : les graduations de la grille (pas commun aux trois
-    axes, proportions vraies) ; un axe qui n'en aurait que deux reçoit des valeurs
-    intermédiaires (pas/2, pas/5 ou pas/10), sans ligne de grille — un vol de 2 km de portée
-    pour 7 km de haut aurait sinon « 0 » pour seule graduation lisible."""
-    valeurs = boite.graduations(axe)
-    if len(valeurs) >= 3:
-        return valeurs
-    etendue = float(boite.haut[axe] - boite.bas[axe])
-    for diviseur in (2, 5, 10):
-        pas = boite.pas / diviseur
-        n = round(etendue / pas) + 1
-        if n >= 3:
-            return np.asarray(boite.bas[axe] + pas * np.arange(n), dtype=float)
-    return valeurs
-
-
 def _graduations(d: Decor, e: Ensemble3D, th: dict[str, str], u: float) -> None:
     """Graduations et titres sur une arête de silhouette par axe : la plus basse à l'écran pour
     Nord et Est, la plus à gauche pour Bas (comme le schéma SVG)."""
     boite, cam = e.boite, e.camera
     fond = _faces_du_fond(boite, cam.position)
     aretes = []
+    aretes3d: list[Tableau] = []
     for axe in range(3):
         autres = [i for i in range(3) if i != axe]
         for ca in (0, 1):
@@ -306,19 +327,20 @@ def _graduations(d: Decor, e: Ensemble3D, th: dict[str, str], u: float) -> None:
                 c0[autres[1]] = c1[autres[1]] = cb
                 c1[axe] = 1
                 aretes.append((axe, (ca, cb), cam(np.array([_coin(boite, c0), _coin(boite, c1)]))))
+                aretes3d.append(_coin(boite, c0))
     centre_ecran = cam(((boite.bas + boite.haut) / 2)[None, :])[0]
     corps, corps_titre = CORPS_GRADUATION * u, CORPS_TITRE_AXE * u
     trait, longueur_trait, ecart = max(1.0, 1.4 * u), 8.0 * u, 5.0 * u
-    for axe in range(3):
+    for axe in (2, 0, 1):  # Bas d'abord : son 0 (le plan horizontal) reste affiché
         autres = [i for i in range(3) if i != axe]
-        candidates = [(cotes, seg) for a, cotes, seg in aretes if a == axe
+        candidates = [(cotes, seg, p3) for (a, cotes, seg), p3 in zip(aretes, aretes3d) if a == axe
                       and ((autres[0], cotes[0]) in fond) != ((autres[1], cotes[1]) in fond)]
         if not candidates:
-            candidates = [(cotes, seg) for a, cotes, seg in aretes if a == axe]
+            candidates = [(cotes, seg, p3) for (a, cotes, seg), p3 in zip(aretes, aretes3d) if a == axe]
         if axe == 2:
-            _, seg = min(candidates, key=lambda c: float(c[1][:, 0].mean()))
+            _, seg, origine3d = min(candidates, key=lambda c: float(c[1][:, 0].mean()))
         else:
-            _, seg = max(candidates, key=lambda c: float(c[1][:, 1].mean()))
+            _, seg, origine3d = max(candidates, key=lambda c: float(c[1][:, 1].mean()))
         direction = seg[1] - seg[0]
         longueur = float(np.hypot(*direction))
         if not np.isfinite(longueur) or longueur < 1e-6:
@@ -327,18 +349,22 @@ def _graduations(d: Decor, e: Ensemble3D, th: dict[str, str], u: float) -> None:
         normale = np.array([-tangente[1], tangente[0]])
         if (seg.mean(axis=0) - centre_ecran) @ normale < 0:
             normale = -normale
-        etendue = boite.haut[axe] - boite.bas[axe]
         debord = 0.0  # ce que les étiquettes occupent le long de la normale
-        for v in valeurs_graduees(boite, axe):
-            s = (v - boite.bas[axe]) / etendue if etendue > 0 else 0.0
-            pied = seg[0] + s * direction
-            texte = _nombre(float(v))
-            w, h = mesurer(texte, corps)
+        valeurs = valeurs_graduees(boite, axe)
+        decimales = max(0, int(np.ceil(-np.log10(valeurs[1] - valeurs[0]) - 1e-9))) if len(valeurs) > 1 else 0
+        textes = [_nombre(float(v), decimales) for v in valeurs]
+        tailles = [mesurer(texte, corps) for texte in textes]
+        # En perspective, le milieu d'une arête n'est pas au milieu de son image : on projette.
+        points = np.repeat(origine3d[None, :], len(valeurs), axis=0)
+        points[:, axe] = valeurs
+        pieds = cam(points)
+        for k in espacer_valeurs(valeurs, pieds, tailles, 0.45 * corps):
+            pied, texte, (w, h) = pieds[k], textes[k], tailles[k]
             dans_normale = abs(normale[0]) * w / 2 + abs(normale[1]) * h / 2
             centre = pied + (longueur_trait + ecart + dans_normale) * normale
             rect = (centre[0] - w / 2, centre[1] - h / 2, centre[0] + w / 2, centre[1] + h / 2)
-            if not d.libre(rect, ecart=0.3 * corps):
-                continue  # trop près de la précédente, ou coin commun avec un autre axe
+            if not d.libre(rect, ecart=0.15 * corps):
+                continue  # le coin commun à deux axes porte déjà la graduation de l'autre
             bout = pied + longueur_trait * normale
             d.poser(Trait(float(pied[0]), float(pied[1]), float(bout[0]), float(bout[1]), th["grille"], trait))
             d.poser(Texte(float(centre[0]), float(centre[1]), texte, corps, th["grille"]), rect)
@@ -357,56 +383,49 @@ def _graduations(d: Decor, e: Ensemble3D, th: dict[str, str], u: float) -> None:
 
 
 def _evenements(d: Decor, e: Ensemble3D, th: dict[str, str], u: float) -> None:
-    """Pastille sur le vol, et cartouche « nom · instant » à côté, sans chevauchement."""
+    """Un point discret sur le vol, et « nom · instant » à côté, relié par un trait fin.
+
+    L'étiquette s'écarte de la maquette (silhouette à chaque événement), du vol, des
+    graduations et des autres étiquettes : la fusée reste visible quand elle y passe.
+    """
+    if not e.evenements:
+        return
     cam = e.camera
-    corps, rayon, marge = CORPS_EVENEMENT * u, 6.0 * u, 7.0 * u
-    points = [(nom, t, cam(p[None, :])[0]) for nom, t, p in e.evenements]
-    pastilles = []
-    for _, _, (x, y) in points:
-        r = (x - rayon, y - rayon, x + rayon, y + rayon)
-        d.occupe.append(r)
-        d.couvrir(*r)
-        pastilles.append(Disque(float(x), float(y), rayon, th["evenement"], th["fond"], max(1.0, 1.6 * u)))
-    for nom, t, (x, y) in points:
+    corps, rayon, marge = CORPS_EVENEMENT * u, 3.2 * u, 5.0 * u
+    trace = cam(e.trace[::max(1, len(e.trace) // 400)])
+    demi = 2.5 * u
+    occupe: list[Rect] = [(float(x) - demi, float(y) - demi, float(x) + demi, float(y) + demi)
+                          for x, y in trace if np.isfinite(x) and np.isfinite(y)]
+    occupe += [*e.silhouettes, *d.occupe]
+
+    def dedans(r: Rect) -> bool:
+        return r[0] >= 0 and r[1] >= 0 and r[2] <= cam.largeur and r[3] <= cam.hauteur
+
+    for nom, t, p in e.evenements:
+        point = cam(p[None, :])[0]
         texte = f"{nom} · {_secondes(t)}" if np.isfinite(t) else nom
         w, h = mesurer(texte, corps)
-        bw, bh = w + 2 * marge, h + 0.9 * marge
-        ecart = rayon + 6 * u
-        # Haut-droite d'abord, puis les trois autres coins, puis en s'éloignant verticalement.
-        essais = [(1, -1), (1, 1), (-1, -1), (-1, 1)]
-        essais += [(sx, sy * k) for k in range(2, 9) for sy in (-1, 1) for sx in (1, -1)]
-        choisi = None
-        for sx, sy in essais:
-            pas = 1.0 if abs(sy) == 1 else abs(sy) * 0.6
-            cx = x + sx * (ecart + bw / 2)
-            cy = y + np.sign(sy) * (ecart * 0.4 + bh / 2) * pas
-            rect = (cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2)
-            dedans = rect[0] >= 0 and rect[1] >= 0 and rect[2] <= cam.largeur and rect[3] <= cam.hauteur
-            if dedans and d.libre(rect, ecart=2 * u):
-                choisi = (sx, sy, cx, cy, rect)
-                break
-        if choisi is None:  # rien de libre : en haut à droite, quitte à chevaucher
-            cx, cy = x + ecart + bw / 2, y - ecart * 0.4 - bh / 2
-            choisi = (1, -1, cx, cy, (cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2))
-        sx, sy, cx, cy, rect = choisi
-        if abs(sy) > 1:  # cartouche écarté : un filet le relie à sa pastille
-            bord_x = rect[0] if sx > 0 else rect[2]
-            d.poser(Trait(float(x), float(y), float(bord_x), float(cy), th["evenement"], max(1.0, 1.2 * u)),
-                    occuper=False)
-        d.poser(Texte(float(cx), float(cy), texte, corps, th["texte"], fond=th["fond"],
-                      bord=th["evenement"], marge=marge), rect)
-    for p in pastilles:
-        d.poser(p)
+        i = int(np.argmin(np.hypot(*(trace - point).T)))
+        rect = placer(point, (w + 2 * marge, h + 0.9 * marge), normale_au_vol(trace, i), occupe,
+                      ecart=16.0 * u, pas=9.0 * u, dedans=dedans)
+        occupe.append(rect)
+        bout = attache(rect, point)
+        d.poser(Trait(float(point[0]), float(point[1]), float(bout[0]), float(bout[1]), th["evenement"],
+                      max(1.0, 1.1 * u)), occuper=False)
+        d.poser(Disque(float(point[0]), float(point[1]), rayon, th["evenement"], th["fond"], max(1.0, 0.8 * u)),
+                (float(point[0]) - rayon, float(point[1]) - rayon, float(point[0]) + rayon, float(point[1]) + rayon))
+        d.poser(Texte((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2, texte, corps, th["texte"], fond=th["fond"],
+                      opacite_fond=0.75, marge=marge), rect)
 
 
 def _note_echelle(d: Decor, cam: CameraEcran, echelle: float, th: dict[str, str], u: float) -> None:
-    """« Maquette agrandie × n » dans le premier coin bas libre (hors emprise du contenu)."""
+    """« Maquette agrandie × n » dans le premier coin libre, en bas d'abord (hors emprise du contenu)."""
     texte = f"Maquette agrandie ×{_FINE}{_nombre(echelle)}"
     corps = CORPS_NOTE * u
     w, h = mesurer(texte, corps)
     m = 14.0 * u
-    coins = [(cam.largeur - m - w / 2, cam.hauteur - m - h / 2), (m + w / 2, cam.hauteur - m - h / 2),
-             (cam.largeur - m - w / 2, cam.hauteur - m - 2.4 * h)]
+    droite, gauche, bas, haut = cam.largeur - m - w / 2, m + w / 2, cam.hauteur - m - h / 2, m + h / 2
+    coins = [(droite, bas), (gauche, bas), (droite, haut), (gauche, haut), (droite, bas)]
     for cx, cy in coins:
         rect = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
         if d.libre(rect, ecart=2 * u):
@@ -414,16 +433,24 @@ def _note_echelle(d: Decor, cam: CameraEcran, echelle: float, th: dict[str, str]
     d.poser(Texte(float(cx), float(cy), texte, corps, th["grille"]), rect, compter=False)
 
 
-def construire_decor(e: Ensemble3D, theme: str, *, echelle: float = 1.0, note: bool = True) -> Decor:
-    """Toutes les primitives du décor de la vue ``e`` (coordonnées de l'image de la caméra)."""
+def unite(largeur: float, hauteur: float) -> float:
+    """Échelle des textes et des traits : 1 pour une image de 1080 lignes **ou** de 1920 colonnes.
+
+    La hauteur seule rendait illisible l'image basse et large d'un vol long.
+    """
+    return max(hauteur / 1080, largeur / 1920)
+
+
+def construire_decor(e: Ensemble3D, theme: str, *, echelle: float = 1.0, note: bool = True,
+                     u: float | None = None) -> Decor:
+    """Toutes les primitives du décor de la vue ``e`` (coordonnées de l'image de la caméra) ;
+    ``u`` : échelle des textes (:func:`unite` par défaut)."""
     th = THEMES_ENSEMBLE[theme]
-    u = e.camera.hauteur / 1080
+    u = unite(e.camera.largeur, e.camera.hauteur) if u is None else u
     d = Decor()
     b = e.boite
     coins = np.array([_coin(b, (i, j, k)) for i in (0, 1) for j in (0, 1) for k in (0, 1)])
-    sol = np.array([[b.mini[0] - b.marge, b.mini[1] - b.marge, b.sol], [b.maxi[0] + b.marge, b.mini[1] - b.marge, b.sol],
-                    [b.maxi[0] + b.marge, b.maxi[1] + b.marge, b.sol], [b.mini[0] - b.marge, b.maxi[1] + b.marge, b.sol]])
-    d.couvrir_points(e.camera(np.vstack([coins, sol])))
+    d.couvrir_points(e.camera(coins))
     _graduations(d, e, th, u)
     _evenements(d, e, th, u)
     if note and echelle > 1:
@@ -431,25 +458,42 @@ def construire_decor(e: Ensemble3D, theme: str, *, echelle: float = 1.0, note: b
     return d
 
 
-def largeur_naturelle(scene: Scene, params: ParametresEnsemble, hauteur: int) -> int:
-    """Largeur (px, paire) que demande la vue d'ensemble pour ``hauteur`` lignes.
+def _cote_naturel(scene: Scene, params: ParametresEnsemble, taille: tuple[int, int], u: float, axe: int) -> float:
+    """Côté (px) que demande le contenu de la vue le long de ``axe`` (0 largeur, 1 hauteur).
 
-    La caméra est centrée sur la boîte : la largeur est le double du plus grand débord du
-    contenu (boîte, sol, graduations, titres, cartouches) de part et d'autre du centre, plus
-    une marge — et au moins la largeur de la boîte divisée par ``cadrage``, pour que la
-    contrainte horizontale du cadrage ne réduise pas la vue.
+    La caméra est centrée sur la boîte : c'est le double du plus grand débord du contenu de
+    part et d'autre du centre, plus une marge — et au moins le côté de la boîte divisé par
+    ``cadrage``, pour que le cadrage ne réduise pas la vue.
     """
-    provisoire = 6 * hauteur  # assez large pour que seule la hauteur contraigne le cadrage
-    e = preparer_ensemble(scene, params, (provisoire, hauteur))
-    d = construire_decor(e, scene.style.ensemble_theme, note=False)
-    x0, _, x1, _ = d.emprise
-    centre = provisoire / 2
-    demi = max(centre - x0, x1 - centre) + MARGE_CONTENU * hauteur / 1080
+    e = preparer_ensemble(scene, params, taille)
+    d = construire_decor(e, scene.style.ensemble_theme, note=False, u=u)
+    centre = taille[axe] / 2
+    demi = max(centre - d.emprise[axe], d.emprise[axe + 2] - centre) + MARGE_CONTENU * u
     b = e.boite
     coins = np.array([_coin(b, (i, j, k)) for i in (0, 1) for j in (0, 1) for k in (0, 1)])
-    boite_px = float(np.ptp(e.camera(coins)[:, 0])) / params.cadrage
-    largeur = max(2 * demi, boite_px, 64.0)
-    return int(np.ceil(largeur / 2) * 2)
+    boite_px = float(np.ptp(e.camera(coins)[:, axe])) / params.cadrage
+    return max(2 * demi, boite_px, 64.0)
+
+
+def taille_naturelle(scene: Scene, params: ParametresEnsemble, cadre: tuple[int, int],
+                     bande: float = 0.0) -> tuple[int, int]:
+    """(largeur, hauteur) paires que demande la vue d'ensemble, au plus ``cadre``.
+
+    Un vol haut prend toute la hauteur et la largeur qu'il lui faut ; un vol long, toute la
+    largeur et la hauteur qu'il lui faut (la moitié du cadre au moins). ``bande`` : largeur
+    réservée à droite (télémétrie), en part de la hauteur ; comprise dans le résultat.
+    """
+    l_cadre, h_cadre = cadre
+    u = unite(l_cadre, h_cadre)
+    # Assez large pour que seule la hauteur contraigne le cadrage.
+    largeur = _cote_naturel(scene, params, (6 * h_cadre, h_cadre), u, 0) + bande * h_cadre
+    if largeur <= l_cadre:
+        return int(np.ceil(largeur / 2) * 2), h_cadre
+    hauteur = float(h_cadre)
+    for _ in range(4):  # la bande suit la hauteur, qui suit la largeur qu'elle laisse
+        vue = max(64, round(l_cadre - bande * hauteur))
+        hauteur = min(float(h_cadre), max(_cote_naturel(scene, params, (vue, 6 * l_cadre), u, 1), h_cadre / 2))
+    return l_cadre, int(np.ceil(hauteur / 2) * 2)
 
 
 # -- dessin -------------------------------------------------------------------------------

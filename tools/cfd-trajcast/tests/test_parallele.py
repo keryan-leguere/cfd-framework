@@ -40,14 +40,14 @@ def test_processus_auto(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_resoudre_processus(monkeypatch: pytest.MonkeyPatch) -> None:
-    """-1 tous les cœurs (défaut), -k tous sauf k-1, 0 prudent, N exactement N ; plafonné aux tronçons."""
+    """-2 tous les cœurs sauf un (défaut), -1 tous, -k tous sauf k-1, 0 prudent, N exactement N ; plafonné aux tronçons."""
     from cfd_trajcast.engine import parallele
 
     beaucoup = 64e9
     monkeypatch.setattr(parallele.os, "cpu_count", lambda: 8)
     r = parallele.resoudre_processus
-    assert r(None, 10_000, memoire=beaucoup) == 8 == r(-1, 10_000, memoire=beaucoup)
-    assert r(-2, 10_000, memoire=beaucoup) == 7
+    assert r(None, 10_000, memoire=beaucoup) == 7 == r(-2, 10_000, memoire=beaucoup)
+    assert r(-1, 10_000, memoire=beaucoup) == 8
     assert r(0, 10_000, memoire=beaucoup) == 6           # l'ancien réglage automatique
     assert r(3, 10_000, memoire=beaucoup) == 3 and r(1, 10_000) == 1
     assert r(-1, 40, memoire=beaucoup) == 2              # 40 images : deux tronçons de 30 au plus

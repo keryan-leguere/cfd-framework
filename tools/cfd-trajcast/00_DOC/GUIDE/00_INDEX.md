@@ -28,7 +28,7 @@ cfd-trajcast exemple ex/ && cd ex            # 2. partir de l'exemple
 cfd-trajcast check CONFIG.yaml               # 3. adapter le YAML jusqu'à ce que check passe
 cfd-trajcast image CONFIG.yaml --t 10        # 4. régler les caméras image par image
 cfd-trajcast rendre CONFIG.yaml --apercu     # 5. aperçu rapide (540p, 15 ips)
-cfd-trajcast rendre CONFIG.yaml              # 6. la vidéo finale (tous les cœurs)
+cfd-trajcast rendre CONFIG.yaml              # 6. la vidéo finale (tous les cœurs sauf un)
 cfd-trajcast ensemble CONFIG.yaml            # 7. la figure du vol entier pour le rapport
 ```
 
@@ -58,7 +58,7 @@ Un fichier existant est remplacé.
 |---|---|
 | `--apercu` | 540p au plus, 15 ips au plus, encodage rapide : pour régler, pas pour livrer |
 | `--ips N` | images par seconde ; prime sur `video.ips` du YAML **et** sur le plafond de `--apercu` |
-| `-j N`, `--processus N` | processus qui fabriquent les images : `-1` tous les cœurs (défaut), `-2` tous sauf un, `0` réglage prudent (cœurs − 2, au plus 6), `N` exactement N, `1` en série |
+| `-j N`, `--processus N` | processus qui fabriquent les images : `-2` tous les cœurs sauf un (défaut), `-1` tous, `0` réglage prudent (cœurs − 2, au plus 6), `N` exactement N, `1` en série |
 
 La cadence ne change pas la durée de la vidéo : 60 ips, c'est deux fois plus d'images
 à calculer qu'à 30. Avec `-1`, `-2` et `0`, le nombre de processus est aussi borné par la

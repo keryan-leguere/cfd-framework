@@ -1,7 +1,7 @@
 # `ensemble` — le vol entier : figure, schéma, vidéo
 
 Le vol complet dans une boîte graduée en **NED** (Nord, Est, Bas ; Bas négatif au-dessus
-du sol), en proportions vraies, avec la trace au sol, les événements et la maquette
+du sol), en proportions vraies, avec le plan horizontal sous le vol et sa trace, les événements et la maquette
 agrandie posée le long du vol. Quatre sorties, de la plus légère à la plus lourde :
 
 | Sortie | Commande | Demande | Pour |
@@ -35,7 +35,8 @@ cfd-trajcast ensemble CONFIG.yaml [options]
 |---|---|---|
 | `--sortie` | `<config>_ensemble` | base des fichiers, sans extension |
 | `--formats` | `pdf,svg,png` | formats, séparés par des virgules |
-| `--largeur-cm` | 12 | largeur finale, légende comprise (8,5 : une colonne d'article) |
+| `--largeur-cm` | 12 | largeur de la figure, légende comprise (8,5 : une colonne d'article) |
+| `--hauteur-max-cm` | 1,7 × la largeur | hauteur à ne pas dépasser : un vol presque vertical donne une figure plus étroite |
 | `--projection` | `ortho` | `ortho` (distances lisibles) ou `persp` (perspective) |
 | `--sans-legende` | — | sans l'encadré des événements |
 
@@ -61,7 +62,7 @@ la figure dans l'article.
 | `--apercu` | — | 540p, 15 ips, encodage rapide |
 | `--duree` | `video` du YAML | durée de la vidéo (s) pour tout le vol |
 | `--ips` | `video.ips` (30) | images par seconde ; prime sur `--apercu` |
-| `-j`, `--processus` | `-1` (tous les cœurs) | `-2` tous sauf un, `0` prudent, `N`, `1` en série |
+| `-j`, `--processus` | `-2` (tous les cœurs sauf un) | `-1` tous, `0` prudent, `N`, `1` en série |
 | `--sans-telemetrie` | — | vidéo rendue sans la bande de télémétrie |
 
 La vidéo montre **toujours tout le vol** (`video.de` / `video.a` sont ignorés). Les
@@ -100,7 +101,7 @@ vues:
 ```
 
 Un vol plus large que haut garde la largeur de `video.resolution` et prend la hauteur
-qui va avec (la moitié au moins).
+que demande son contenu (la moitié au moins).
 
 ## Réglages de la vue dans le YAML
 
@@ -110,9 +111,10 @@ qui va avec (la moitié au moins).
 | `elevation` | 20 | ° au-dessus de l'horizontale |
 | `cadrage` | 0,85 | part du cadre occupée par la boîte graduée |
 | `echelle_fusee` | `auto` | agrandissement de la maquette ; le facteur est écrit dans l'image |
-| `part_fusee` | 0,1 | avec `echelle_fusee: auto` : taille de la maquette en part de l'étendue du vol |
+| `part_fusee` | 0,15 | avec `echelle_fusee: auto` : taille de la maquette en part de l'étendue du vol |
 | `champ` | 30 | ° : angle de vue vertical |
-| `repere` | `ned` | `ned_local` : Bas = 0 au point de départ |
+| `repere` | `ned_local` | Bas = 0 au point de départ ; `ned` : origine de la trajectoire |
+| `plan` | `auto` | plan horizontal, plancher de la boîte : `auto` au point le plus bas du vol, `sol` à `style.sol.altitude`, ou une cote Bas (m) |
 | `resolution` | `auto` | voir ci-dessus |
 
 `style.ensemble: clair | sombre` choisit le thème des sorties rendues ; le préréglage
@@ -130,6 +132,9 @@ La vidéo rendue dessine graduations, titres et étiquettes en 2D (vrai signe mo
 espace fine, virgule décimale) et rend la scène 2 à 4 fois plus grande avant de la
 réduire : traits et textes sont lissés, quelle que soit la version de VTK.
 
+Le PNG de la figure a toujours assez de pixels pour un écran 4K en plein écran, quelle que
+soit `video.resolution` (qui ne règle que les vidéos).
+
 ## Depuis Python
 
 ```python
@@ -137,7 +142,7 @@ from cfd_trajcast import VueEnsemble
 vue = VueEnsemble.depuis_yaml("CONFIG_ENSEMBLE.yaml")        # vue="…" pour en choisir une
 vue.figure("vol", formats=("pdf", "svg"), largeur_cm=8.5, poses=6)
 vue.svg("vol.svg", taille=2400, theme="sombre")
-vue.animer("vol_anime.mp4", apercu=True, processus=-1, ips=30)
+vue.animer("vol_anime.mp4", apercu=True, processus=-2, ips=30)
 vue.rendre("vol_ensemble.mp4", resolution=(1080, 1920), telemetrie=False, logo=True)
 vue.image(20.0, "t20.png")
 ```

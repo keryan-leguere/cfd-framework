@@ -51,9 +51,11 @@ vues:
     cadrage: 0.85                  # part du cadre occupée par la boîte graduée (marge pour les titres d'axes)
     echelle_fusee: auto            # auto : fusée ≈ part_fusee de l'étendue du vol (facteur affiché à l'écran)
     # echelle_fusee: 100           # … ou un agrandissement imposé (1 : taille réelle, invisible à cette échelle)
-    # part_fusee: 0.1              # avec auto : taille de la maquette en part de l'étendue du vol
+    # part_fusee: 0.15             # avec auto : taille de la maquette en part de l'étendue du vol
     # champ: 30                    # ° : angle de vue vertical
-    repere: ned                    # ou ned_local : même NED, Bas = 0 au point de départ
+    repere: ned_local              # Bas = 0 au point de départ (défaut) | ned : NED classique
+    # plan: auto                   # plan horizontal = plancher de la boîte : auto (point le plus bas du vol),
+                                   # sol (style.sol.altitude), ou une cote sur l'axe Bas (m)
     # Format de `cfd-trajcast ensemble --video` (vue seule) : auto = la hauteur de
     # video.resolution et la largeur que demande le vol (ici une colonne haute, télémétrie
     # à droite) ; video = video.resolution telle quelle ; ou 1080p, 4k… ; ou [largeur, hauteur].

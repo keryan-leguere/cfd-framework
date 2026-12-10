@@ -5,7 +5,7 @@ l'interface, en deux formes synchronisées par l'instant :
 
 | Sortie | Commande | Dépendances | Pour |
 |---|---|---|---|
-| **Figure paper** (PDF, SVG, PNG 300 dpi) | `cfd-trajcast vent CONFIG` | Matplotlib + cfd-plot | un article, un rapport |
+| **Figure paper** (PDF, SVG, PNG net en 4K) | `cfd-trajcast vent CONFIG` | Matplotlib + cfd-plot | un article, un rapport |
 | **Vidéo sans rendu 3D** | `cfd-trajcast vent CONFIG --video` | Matplotlib + cfd-plot + ffmpeg | une présentation, sur une machine sans GPU |
 
 Depuis Python : `VueVent.depuis_yaml(…).figure(base)` et `.animer(chemin)`.
@@ -16,8 +16,8 @@ Depuis Python : `VueVent.depuis_yaml(…).figure(base)` et `.animer(chemin)`.
 - **La rose** est une polaire orientée comme une carte : le Nord en haut, l'Est à droite.
   La flèche part du centre, et sa longueur est le **vent horizontal** en m/s. La courbe
   grise derrière elle est l'hodographe, c'est-à-dire le vent horizontal sur tout le vol.
-  Sous chaque rose figurent la vitesse et la direction (« 15,5 m/s vers 016° »), le vent
-  vertical (« 0,9 m/s montant ») et l'altitude.
+  Sous chaque rose figurent la vitesse et la direction (« 15,5 m/s vers 016° »), la
+  direction opposée (« vient de 196° »), le vent vertical (« 0,9 m/s montant ») et l'altitude.
 - **Le profil vertical** trace l'altitude en fonction du temps. Les événements y sont
   marqués en pointillé, leurs noms en haut du cadre. Deux événements à moins de 4 % de la
   durée du vol partagent une étiquette (« Mach 1 / Fin de propulsion »).
@@ -35,9 +35,12 @@ Depuis Python : `VueVent.depuis_yaml(…).figure(base)` et `.animer(chemin)`.
   interne du paquet et celle de l'hodographe du GUI.
 - **`--sens depuis`** : la flèche montre **d'où vient le vent** (convention météo).
   L'azimut est retourné de 180°, le module ne change pas.
-  Ce choix d'affichage est indépendant du `sens` de la section `vent` du YAML : celui-ci
-  dit comment **lire** les colonnes, et le vent est toujours converti en vitesse de l'air
-  ENU à la lecture.
+- **Les deux directions sont écrites** dans tous les cas : celle de la flèche d'abord,
+  l'autre dessous. « vers 016° / vient de 196° » avec `vers`, « depuis 196° / va vers 016° »
+  avec `depuis`.
+- **Affichage et lecture sont indépendants** : le `sens` de la section `vent` du YAML dit
+  comment **lire** les colonnes, et le vent est toujours converti en vitesse de l'air ENU
+  à la lecture.
 - **Un seul rayon** pour toutes les roses d'une figure ou d'une vidéo : le plus fort vent
   horizontal du vol, arrondi au pas lisible suivant (1, 2, 2,5, 5 × 10ⁿ), avec 5 % de
   marge. Deux flèches de même longueur sont donc deux vents de même force. Le dernier
@@ -81,7 +84,7 @@ droite, et sous lui l'état courant (t, altitude, vent, vertical) et les événe
 s'allument quand ils sont atteints. Cadence, résolution, vitesse ou durée et ralentis
 viennent de la section `video`, comme `cfd-trajcast ensemble --video --sans-rendu`, avec
 le même calcul des instants (`core/temps.instants_de_vol`). Le titre est celui de l'étude. `--ips N` impose
-la cadence ; `-j` le nombre de processus (défaut −1, tous les cœurs : la vidéo se
+la cadence ; `-j` le nombre de processus (défaut −2, tous les cœurs sauf un : la vidéo se
 fabrique par tronçons, comme la vidéo rendue).
 Le fichier est `<config>_vent_anime[_apercu].mp4`, ou celui donné par `--mp4`.
 

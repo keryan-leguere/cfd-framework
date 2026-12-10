@@ -25,32 +25,33 @@ def bruit_periodique(taille: int, echelle: float, graine: int) -> NDArray[np.flo
     """Bruit lisse périodique dans [0 ; 1] ; ``echelle`` = taille des taches en fraction de tuile."""
     rng = np.random.default_rng(graine)
     blanc = rng.standard_normal((taille, taille))
-    f = np.fft.fftfreq(taille)
-    rayon2 = f[:, None] ** 2 + f[None, :] ** 2
+    rayon2 = np.fft.fftfreq(taille)[:, None] ** 2 + np.fft.rfftfreq(taille)[None, :] ** 2
     # Gaussienne d'écart-type spatial σ = echelle × taille pixels ↔ exp(−2π²σ²f²) en fréquence.
     sigma = echelle * taille
     filtre = np.exp(-2 * np.pi**2 * sigma**2 * rayon2)
-    lisse = np.real(np.fft.ifft2(np.fft.fft2(blanc) * filtre))
+    lisse = np.fft.irfft2(np.fft.rfft2(blanc) * filtre, s=(taille, taille))
     lisse -= lisse.min()
     return np.asarray(lisse / max(float(lisse.max()), 1e-12))
 
 
 @lru_cache(maxsize=8)
-def texture_terrain(couleur: str, taille: int = 1024, graine: int = 7) -> NDArray[np.uint8]:
-    """Champs et sols nus : trois octaves de bruit autour de ``couleur``.
+def texture_terrain(couleur: str, taille: int = 2048, graine: int = 7) -> NDArray[np.uint8]:
+    """Champs et sols nus : cinq octaves de bruit autour de ``couleur``.
 
     Gardée en cache (une par couleur) et rendue en lecture seule : chaque vue et chaque
-    taille d'image la redemandent. 1024 px : une tuile de plusieurs kilomètres (préréglage
-    ``nuit``, contre la répétition visible vue d'en haut) reste détaillée au sol.
+    taille d'image la redemandent. 2048 px et un grain de deux pixels : le sol reste net en 4K,
+    même avec une tuile de plusieurs kilomètres (préréglage ``nuit``).
     """
     base = teinte(couleur)
     terre = np.array([0.55, 0.45, 0.32])
     grand = bruit_periodique(taille, 0.18, graine)
     moyen = bruit_periodique(taille, 0.05, graine + 1)
     fin = bruit_periodique(taille, 0.012, graine + 2)
+    grain = bruit_periodique(taille, 0.004, graine + 3)
+    sable = bruit_periodique(taille, 0.001, graine + 4)
     melange = np.clip((grand - 0.45) * 2.5, 0, 1)[..., None]       # parcelles de terre
     couleur_px = base * (1 - 0.45 * melange) + terre * 0.45 * melange
-    lumiere = (0.82 + 0.22 * moyen + 0.10 * fin)[..., None]
+    lumiere = (0.67 + 0.22 * moyen + 0.12 * fin + 0.14 * grain + 0.14 * sable)[..., None]
     image = np.asarray(np.clip(couleur_px * lumiere, 0, 1) * 255, dtype=np.uint8)
     image.flags.writeable = False
     return image

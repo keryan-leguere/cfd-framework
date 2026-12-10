@@ -15,7 +15,7 @@ cfd-trajcast rendre CONFIG.yaml [--sortie F.mp4] [--apercu] [--de T] [--a T]
 | `--apercu` | — | 540p au plus, 15 ips au plus, encodage rapide |
 | `--de` | `video.de` du YAML, sinon début du vol | premier instant de vol montré (s) |
 | `--a` | `video.a` du YAML, sinon fin du vol | dernier instant de vol montré (s) |
-| `-j`, `--processus` | `-1` (tous les cœurs) | `-2` tous sauf un, `0` prudent, `N` exactement, `1` en série |
+| `-j`, `--processus` | `-2` (tous les cœurs sauf un) | `-1` tous, `0` prudent, `N` exactement, `1` en série |
 | `--ips` | `video.ips` du YAML (30) | images par seconde ; prime sur `--apercu` |
 | `--sans-cache` | — | refaire la simulation RocketPy |
 
@@ -30,7 +30,7 @@ cfd-trajcast rendre CONFIG.yaml                          # la vidéo finale, 108
 cfd-trajcast rendre CONFIG.yaml --de 2 --a 8             # seulement la propulsion
 cfd-trajcast rendre CONFIG.yaml --ips 60                 # plus fluide (deux fois plus long)
 cfd-trajcast rendre CONFIG.yaml --apercu --ips 30        # aperçu 540p mais à 30 ips
-cfd-trajcast rendre CONFIG.yaml -j -2                    # laisser un cœur libre pour travailler
+cfd-trajcast rendre CONFIG.yaml -j -1                    # tous les cœurs, la machine ne sert qu'à cela
 cfd-trajcast rendre CONFIG.yaml -j 1                     # en série (débogage, machine chargée)
 cfd-trajcast rendre CONFIG.yaml --sortie /tmp/essai.mp4
 cfd-trajcast rendre SCENARIOS/FUSEE_NUIT_4K.yaml         # 4K de nuit
@@ -86,7 +86,7 @@ la mémoire limite le nombre de processus.
 ```python
 from cfd_trajcast import Film
 film = Film.depuis_yaml("CONFIG.yaml")
-film.rendre("vol.mp4", apercu=True, processus=-1, ips=30, de=0.0, a=20.0)
+film.rendre("vol.mp4", apercu=True, processus=-2, ips=30, de=0.0, a=20.0)
 ```
 
 Pour aller plus loin : `../03_CAMERA_ET_VIDEO.md` (caméras, dispositions, télémétrie,

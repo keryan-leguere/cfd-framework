@@ -1251,7 +1251,7 @@ not part of the Bash framework's runtime:
       Functions sampled as columns under their RocketPy names. Disk cache (`data/cache.py`,
       `.npz` keyed by SHA-256 of every input + lib versions, `$CFD_TRAJCAST_CACHE`, `0` disables)
       for STEP tessellation and RocketPy flights (key includes input files of the script's folder;
-      `--sans-cache` otherwise). **Parallel render** (`-j`, `Film.rendre(processus=)`): the plan is
+      `--sans-cache` otherwise). **Parallel render** (`-j`, default `-2` = all cores but one, `Film.rendre(processus=)`): the plan is
       computed once, frames depend only on their index, so contiguous chunks are rendered+encoded
       in `spawn` worker processes (EGL does not survive fork) and joined with ffmpeg concat
       `-c copy` (`encodage.concatener`); test compares serial vs parallel frame by frame. On this
@@ -1297,10 +1297,28 @@ not part of the Bash framework's runtime:
       French (thin space, U+2212, decimal comma); no title (the terminal prints a proposed
       caption). The animation reuses `instants_de_vol` (video config, ralentis) and
       `fit_box3d(ax)` zoom-only since the frame size is imposed. `00_DOC/08_FIGURE_ET_ANIMATION.md`.
-    - **`repere: ned | ned_local`** on an `ensemble` view: `ned_local` shifts only the vertical
-      origin to the start point (Bas = 0 at departure, N/E untouched), axes stay classic NED
-      ("Bas local (m)"). `core/camera.origine_ensemble` / `ned_ensemble` /
-      `boite_ensemble(origine=)`; honoured by PyVista, the SVG schema and the figure.
+    - **`repere: ned | ned_local`** (default `ned_local`, user request) on an `ensemble` view:
+      `ned_local` shifts only the vertical origin to the start point (Bas = 0 at departure, N/E
+      untouched), axes stay classic NED ("Bas local (m)"). `core/camera.origine_ensemble` /
+      `ned_ensemble` / `boite_ensemble(origine=, plan=)`; honoured by PyVista, the SVG schema and
+      the figure. **`plan: auto | sol | <Bas m>`**: the horizontal plane **is the box floor**
+      (`haut[2] == sol`) — `auto` = the flight's lowest point, never above the flight. The box is
+      tight (5 % margin, ticks are the round values *inside* it), no longer rounded out to the grid
+      step. The enlarged rocket slides along its own axis (`glisser_sur_plan`) so its tail rests on
+      the plane at lift-off; the GUI does not slide it (its frames sit at the CDG).
+    - **Overview layout** (user feedback: tiny trajectory beside the legend, event dots hiding the
+      rocket, blurry full screen). Axis numbers/titles are our own artist
+      (`engine/artistes_ensemble.Graduations`): Matplotlib's 3-D pads scale with the box spans, so
+      "Bas (m)" drifted centimetres away on long flights. `_mettre_en_page` sizes the box first and
+      puts the legend right or below, whichever leaves the bigger box; `--hauteur-max-cm` (1.7 ×
+      width) makes a near-vertical flight narrower rather than a full page. Event markers are small,
+      offset, with a thin leader, placed by `engine/etiquettes.placer` away from the rocket's
+      silhouette at every event (shared by figure, PyVista decor and SVG). Default `part_fusee`
+      0.15. Auto video format shrinks width *or* height (`taille_naturelle`); text scale is
+      `decor_ensemble.unite` (max of height/1080 and width/1920). **PNG dpi** goes through
+      `figure_ensemble.dpi_png` (≥ 600, raised until the image fills 3840 × 2160 one way, ≤ 1200):
+      300 dpi on 12 cm was 1417 px, hence the blur — `video.resolution` never applied to it.
+      Measure text inside `cp.style_context("paper")`, or the font differs from the written one.
     - **Interactive GUI** (`cfd-trajcast gui [CONFIG]`, `00_DOC/09_INTERFACE.md`, milestones G0–G6,
       control `02_CONTROLE/generer_controle.py --jalon G`): PyQt5 (wheel; PyQt4 is impossible on
       Python 3.9), extra `[gui]` = PyQt5 + pyvistaqt (+ local cfd-plot). New layer `gui/` (same level as
@@ -1338,7 +1356,8 @@ not part of the Bash framework's runtime:
       (user choice). Static figure: one rose per instant (default: events) under a shared profile,
       instant number/colour/marker repeated on both; roses per row = what the width fits
       (`DIAMETRE_MIN`), six at most. Video (`animation_vent`, no 3D render): big rose + revealed
-      profile + state text, instants from the `video` section like `VueEnsemble.animer`. `--sens
+      profile + state text, instants from the `video` section like `VueEnsemble.animer`. Both directions are
+      always written: the arrow's, then the opposite ("vers 016°" / "vient de 196°"). `--sens
       depuis` flips the *display* only (met. convention); the YAML `vent.sens` still governs reading.
       One **common radius** for every rose; wind interpolated **per component**, never on the angle
       (`core/vent_polaire.py`, NumPy). Close events share one top label (`_grouper_evenements`).

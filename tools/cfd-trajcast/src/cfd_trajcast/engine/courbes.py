@@ -25,11 +25,13 @@ from cfd_trajcast.engine.etat_vol import EtatVol
 __all__ = ["Courbes", "PanneauVent", "exporter_figure", "libelle_serie"]
 
 
-def exporter_figure(figure: Any, chemin: str | Path, dpi: int = 300) -> Path:
-    """Une figure de l'interface (courbes, panneau vent) telle qu'affichée, rognée."""
+def exporter_figure(figure: Any, chemin: str | Path, dpi: float | None = None) -> Path:
+    """Une figure de l'interface (courbes, panneau vent) telle qu'affichée, rognée ; un PNG est
+    net sur un écran 4K (:func:`~cfd_trajcast.engine.figure_ensemble.dpi_png`)."""
     chemin = Path(chemin)
     chemin.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(chemin, dpi=dpi, bbox_inches="tight", pad_inches=0.05, facecolor="white")
+    figure.savefig(chemin, dpi=dpi or fe.dpi_png(*figure.get_size_inches()), bbox_inches="tight", pad_inches=0.05,
+                   facecolor="white")
     return chemin
 
 COULEURS = ("#000000", "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9")

@@ -123,8 +123,8 @@ vue.svg("vol.svg")                                      # schéma maison, ≈ 0,
 vue.rendre("vol_ensemble.mp4")                          # rendue en 3D (PyVista), tout le vol
 ```
 
-`repere: ned_local` dans la vue d'ensemble met Bas = 0 au point de départ, sur les axes
-du NED classique (`00_DOC/08_FIGURE_ET_ANIMATION.md`).
+La vue d'ensemble est en NED local : Bas = 0 au point de départ, et le plan horizontal
+sous le vol. `repere: ned` dans la vue revient au NED classique (`00_DOC/08_FIGURE_ET_ANIMATION.md`).
 
 ## En ligne de commande
 
@@ -147,7 +147,7 @@ cfd-trajcast rendre CONFIG_VIRAGE.yaml --apercu      # style conférence, images
 bash SCENARIOS/RUN_SCENARIOS.sh                      # avion, panne en spirale, fusée bi-étage
 cfd-trajcast image CONFIG.yaml --t 12.5
 cd ROCKETPY && cfd-trajcast rendre CONFIG_ROCKETPY.yaml --apercu   # vol RocketPy (≥ 3.10)
-cfd-trajcast rendre CONFIG.yaml -j 4                 # 4 processus (défaut -1 : tous les cœurs)
+cfd-trajcast rendre CONFIG.yaml -j 4                 # 4 processus (défaut -2 : tous les cœurs sauf un)
 cfd-trajcast rendre CONFIG.yaml --ips 60             # 60 images/s (défaut : video.ips du YAML)
 cfd-trajcast exporter CONFIG.yaml                    # trajectoire lue → CSV (ENU, quaternion)
 cfd-trajcast rendre SCENARIOS/FUSEE_NUIT_4K.yaml     # 4K, de nuit
@@ -159,8 +159,8 @@ Codes de retour : 0 succès, 1 entrée illisible, 2 contrôle en erreur (ou, pou
 nez/vitesse, à demander seulement si la trajectoire contient une montée.
 `python -m cfd_trajcast` est l'équivalent sans script console.
 
-**Processus** (`-j`, `rendre`, `ensemble --video`, `vent --video`) : `-1` tous les cœurs
-(défaut), `-2` tous sauf un, `0` réglage prudent (cœurs − 2, au plus 6), `N` exactement N,
+**Processus** (`-j`, `rendre`, `ensemble --video`, `vent --video`) : `-2` tous les cœurs
+sauf un (défaut), `-1` tous, `0` réglage prudent (cœurs − 2, au plus 6), `N` exactement N,
 `1` en série. Les images ne dépendent que de leur instant : la vidéo se fabrique par
 tronçons d'au moins 30 images, recollés sans réencodage. Avec `-1`/`-2`/`0`, le nombre de
 processus est aussi borné par la mémoire disponible (un processus 4K ≈ 1,8 Go) ; un `N`

@@ -94,14 +94,14 @@ d'axe, en gardant l'enveloppe min/max pour qu'un pic bref reste visible.
 ## 3. Rendu parallèle par tronçons
 
 ```bash
-cfd-trajcast rendre CONFIG.yaml            # -j -1 : tous les cœurs (défaut)
-cfd-trajcast rendre CONFIG.yaml -j -2      # tous sauf un
+cfd-trajcast rendre CONFIG.yaml            # -j -2 : tous les cœurs sauf un (défaut)
+cfd-trajcast rendre CONFIG.yaml -j -1      # tous les cœurs
 cfd-trajcast rendre CONFIG.yaml -j 0       # réglage prudent (ci-dessous)
 cfd-trajcast rendre CONFIG.yaml -j 1       # en série
 ```
 
 ```python
-film.rendre("vol.mp4", processus=4)        # None = -1 : tous les cœurs
+film.rendre("vol.mp4", processus=4)        # None = -2 : tous les cœurs sauf un
 ```
 
 Le **plan** est calculé une seule fois. Il contient les caméras lissées, la séquence et
@@ -119,7 +119,7 @@ d'images et écart moyen inférieur à 3/255. Le fichier est un peu plus gros, p
 chaque tronçon commence par une image clé.
 
 Nombre de processus (`engine/parallele.resoudre_processus`, convention de joblib) :
-`-1` tous les cœurs — le défaut, en ligne de commande comme en Python —, `-k` tous sauf
+`-2` tous les cœurs sauf un — le défaut, en ligne de commande comme en Python —, `-1` tous, `-k` tous sauf
 `k − 1`, `N` exactement N, `0` le réglage prudent d'avant : les cœurs moins deux, au plus 6
 (mesure ci-dessous). Dans tous les cas, pas plus de processus que de tronçons d'au moins
 30 images : un rendu court reste en série, car la préparation d'un processus coûte 2 à 3 s
@@ -169,7 +169,7 @@ Leviers, par ordre d'effet :
    débit ici. À CRF 18, la différence n'est pas visible à l'œil sur ces scènes, mais
    vérifiez-le sur les vôtres avant une projection.
 2. Plus de cœurs. Le découpage passe à l'échelle tant que le GPU suit. Sur ce portable,
-   8 processus font un peu moins bien que 6 (`-j 0`) ; sur une station, le défaut `-1`
+   8 processus font un peu moins bien que 6 (`-j 0`) ; sur une station, `-j -1`
    les prend tous.
 3. `--apercu` pour régler les caméras : 540p, 15 ips, `veryfast`.
 

@@ -41,6 +41,7 @@ from cfd_trajcast.core.camera import (
     boite_ensemble,
     cadre_ensemble,
     echelle_ensemble,
+    glisser_sur_plan,
     ned_ensemble,
     origine_ensemble,
     projeter,
@@ -48,6 +49,15 @@ from cfd_trajcast.core.camera import (
 )
 from cfd_trajcast.data.maquette import Maquette
 from cfd_trajcast.data.trajectoire import Trajectoire
+from cfd_trajcast.engine.etiquettes import (
+    Rect,
+    attache,
+    emprises,
+    espacer_valeurs,
+    normale_au_vol,
+    placer,
+    valeurs_graduees,
+)
 from cfd_trajcast.engine.scene import THEMES_ENSEMBLE
 
 __all__ = ["AIRE_MIN_PX", "FACES_MAX", "POSES_DEFAUT", "Schema", "schema_ensemble", "simplifier"]
@@ -128,10 +138,12 @@ def _hex(rgb: Tableau) -> str:
 
 
 # -- mise en page -----------------------------------------------------------------------
-def _nombre(v: float) -> str:
-    """``-1250`` → ``−1 250`` (espace fine insécable, vrai signe moins)."""
-    texte = f"{v:,.0f}".replace(",", "\u202f")
-    return "0" if texte == "-0" else texte.replace("-", "\u2212")
+def _nombre(v: float, decimales: int = 0) -> str:
+    """``-1250`` → ``−1 250`` (espace fine insécable, vrai signe moins) ; ``0.5`` (1 déc.) → ``0,5``."""
+    texte = f"{v + 0.0:,.{decimales}f}".replace(",", "\u202f").replace(".", ",")
+    if not texte.strip("-0,"):
+        return texte.lstrip("-")
+    return texte.replace("-", "\u2212")
 
 
 def _secondes(t: float) -> str:
@@ -299,25 +311,25 @@ def _dessiner_boite(d: _Dessin, boite: BoiteEnsemble, proj: _Projection, th: dic
                 c0[autres[0]] = c1[autres[0]] = ca
                 c0[autres[1]] = c1[autres[1]] = cb
                 c1[axe] = 1
-                aretes.append((axe, (ca, cb), proj(np.array([_coin(boite, c0), _coin(boite, c1)]))))
+                aretes.append((axe, (ca, cb), proj(np.array([_coin(boite, c0), _coin(boite, c1)])), _coin(boite, c0)))
     d.ajouter(f'<g stroke="{th["grille"]}" stroke-width="{1.2 * trait:.2f}" opacity="0.75" fill="none">')
-    for _, _, seg in aretes:
+    for _, _, seg, _ in aretes:
         d.ajouter(f'<line x1="{seg[0, 0]:.1f}" y1="{seg[0, 1]:.1f}" x2="{seg[1, 0]:.1f}" y2="{seg[1, 1]:.1f}"/>', seg)
     d.ajouter("</g>")
     # Graduations : sur une arête de silhouette (une face du fond, une face de devant), la plus
     # basse à l'écran pour Nord et Est, la plus à gauche pour Bas.
     centre_ecran = proj(((boite.bas + boite.haut) / 2)[None, :])[0]
     corps = 13.0 * u
-    for axe in range(3):
+    for axe in (2, 0, 1):  # Bas d'abord : son 0 (le plan horizontal) reste affiché
         autres = [i for i in range(3) if i != axe]
-        candidates = [(cotes, seg) for a, cotes, seg in aretes if a == axe
+        candidates = [(cotes, seg, p3) for a, cotes, seg, p3 in aretes if a == axe
                       and ((autres[0], cotes[0]) in fond) != ((autres[1], cotes[1]) in fond)]
         if not candidates:
-            candidates = [(cotes, seg) for a, cotes, seg in aretes if a == axe]
+            candidates = [(cotes, seg, p3) for a, cotes, seg, p3 in aretes if a == axe]
         if axe == 2:
-            _, seg = min(candidates, key=lambda c: float(c[1][:, 0].mean()))
+            _, seg, bout3d = min(candidates, key=lambda c: float(c[1][:, 0].mean()))
         else:
-            _, seg = max(candidates, key=lambda c: float(c[1][:, 1].mean()))
+            _, seg, bout3d = max(candidates, key=lambda c: float(c[1][:, 1].mean()))
         direction = seg[1] - seg[0]
         longueur = float(np.hypot(*direction))
         if longueur < 1e-6:
@@ -327,31 +339,30 @@ def _dessiner_boite(d: _Dessin, boite: BoiteEnsemble, proj: _Projection, th: dic
         if (seg.mean(axis=0) - centre_ecran) @ normale < 0:
             normale = -normale
         ancre = "start" if normale[0] > 0.35 else ("end" if normale[0] < -0.35 else "middle")
-        dernier: Tableau | None = None
-        valeurs = boite.graduations(axe)
-        etendue = boite.haut[axe] - boite.bas[axe]
-        for v in valeurs:
-            s = (v - boite.bas[axe]) / etendue if etendue > 0 else 0.0
-            pied = seg[0] + s * direction
-            if dernier is not None and np.hypot(*(pied - dernier)) < 2.6 * corps:
-                continue
+        valeurs = valeurs_graduees(boite, axe)
+        decimales = max(0, int(np.ceil(-np.log10(valeurs[1] - valeurs[0]) - 1e-9))) if len(valeurs) > 1 else 0
+        points = np.repeat(bout3d[None, :], len(valeurs), axis=0)
+        points[:, axe] = valeurs
+        pieds = proj(points)  # en perspective, une proportion sur l'arête n'en est pas une à l'écran
+        tailles = [(_largeur_texte(_nombre(float(v), decimales), corps), 1.3 * corps) for v in valeurs]
+        for n in espacer_valeurs(valeurs, pieds, tailles, 0.6 * corps):
+            v, pied = valeurs[n], pieds[n]
             bout = pied + 5 * u * normale
             pos = pied + 9 * u * normale
             xt, yt = float(pos[0]), float(pos[1] + 0.35 * corps + 0.5 * corps * normale[1])
-            if not d.libre(d.rect_texte(xt, yt, _nombre(float(v)), corps, ancre)):
+            if not d.libre(d.rect_texte(xt, yt, _nombre(float(v), decimales), corps, ancre)):
                 continue  # coin commun à deux axes : la graduation de l'autre axe y est déjà
-            dernier = pied
             d.ajouter(f'<line x1="{pied[0]:.1f}" y1="{pied[1]:.1f}" x2="{bout[0]:.1f}" y2="{bout[1]:.1f}" '
                       f'stroke="{th["grille"]}" stroke-width="{trait:.2f}"/>', np.array([pied, bout]))
-            d.texte(xt, yt, _nombre(float(v)), corps, th["grille"], ancre=ancre)
+            d.texte(xt, yt, _nombre(float(v), decimales), corps, th["grille"], ancre=ancre)
         # Titre de l'axe, le long de l'arête, au-delà des graduations.
-        largeur_max = max(_largeur_texte(_nombre(float(v)), corps) for v in valeurs)
+        largeur_max = max(_largeur_texte(_nombre(float(v), decimales), corps) for v in valeurs)
         recul = 9 * u + (largeur_max if abs(normale[0]) > 0.35 else 0) + 2.2 * corps
         milieu = seg.mean(axis=0) + recul * normale
         angle = float(np.degrees(np.arctan2(tangente[1], tangente[0])))
-        if angle > 90:
+        if angle > 80:  # un titre (presque) vertical se lit de bas en haut
             angle -= 180
-        elif angle <= -90:
+        elif angle <= -100:
             angle += 180
         d.texte(float(milieu[0]), float(milieu[1] + 0.35 * corps), titres[axe], 1.15 * corps, th["texte"],
                 ancre="middle", angle=angle)
@@ -406,23 +417,21 @@ def schema_ensemble(
     trace_enu, _ = trajectoire.etat(t)
     origine = origine_ensemble(trace_enu, params.repere)
     trace = ned_ensemble(trace_enu, origine)
-    boite = boite_ensemble(trace_enu, sol_altitude, origine)
+    boite = boite_ensemble(trace_enu, sol_altitude, origine, params.plan)
     camera, vise, haut = cadre_ensemble(trace_enu, params, 1.0, (boite.bas, boite.haut))
     # Projection dans un carré provisoire, puis mise à l'échelle : le plus grand côté de la
     # géométrie (boîte et sol) vaut `taille` pixels.
     brut = _Projection(camera, vise, haut, params.champ, 1000.0)
-    sol_coins = np.array([[boite.mini[0] - boite.marge, boite.mini[1] - boite.marge, boite.sol],
-                          [boite.maxi[0] + boite.marge, boite.mini[1] - boite.marge, boite.sol],
-                          [boite.maxi[0] + boite.marge, boite.maxi[1] + boite.marge, boite.sol],
-                          [boite.mini[0] - boite.marge, boite.maxi[1] + boite.marge, boite.sol]])
+    # Le plan horizontal est le plancher de la boîte (Bas = borne haute de l'axe).
+    sol_coins = np.array([_coin(boite, c) for c in ((0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))])
     coins = np.array([_coin(boite, (a, b, c)) for a in (0, 1) for b in (0, 1) for c in (0, 1)])
-    xy = brut(np.vstack([coins, sol_coins, trace]))
+    xy = brut(np.vstack([coins, trace]))
     etendue = float(np.max(xy.max(axis=0) - xy.min(axis=0)))
     proj = _Projection(camera, vise, haut, params.champ, 1000.0 * taille / etendue)
     u = taille / 1600
 
     d = _Dessin()
-    # Sol, puis grilles du fond (le plancher de la boîte est au-dessus du plan du sol).
+    # Plan horizontal, puis grilles du fond.
     d.ajouter(f'<polygon points="{_points(proj(sol_coins))}" fill="{th["sol"]}" opacity="0.7"/>',
               proj(sol_coins))
     _dessiner_boite(d, boite, proj, th, u, titres_axes_ensemble(params.repere))
@@ -451,6 +460,8 @@ def schema_ensemble(
     sommets, faces = _maillage(maquette)
     if poses is None and len(instants_poses) > 1:
         instants_poses = _espacer(instants_poses, trajectoire, proj, echelle * maquette.taille, origine)
+    silhouettes: list[Rect] = []
+    x_corps = echelle * sommets[:, 0]
     if instants_poses:
         positions, attitudes = trajectoire.etat(np.array(instants_poses))
         lumiere = np.array([-0.35, 0.45, -0.82])  # Nord-Ouest, d'en haut (NED)
@@ -460,7 +471,10 @@ def schema_ensemble(
         ordre = np.argsort(-proj.profondeur(ned_ensemble(positions, origine)))
         for k in ordre:
             r = echelle * (ENU_VERS_NED @ rot.vers_matrice(attitudes[k]))
-            monde = ned_ensemble(positions[k], origine)[None, :] + sommets @ r.T
+            centre, axe = ned_ensemble(positions[k], origine), r[:, 0] / echelle
+            centre = centre + axe * glisser_sur_plan(boite.sol - float(centre[2]), -float(axe[2]),
+                                                     float(x_corps.min()), float(x_corps.max()))
+            monde = centre[None, :] + sommets @ r.T
             tri = monde[faces]
             normales = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
             n = np.linalg.norm(normales, axis=1)
@@ -468,6 +482,7 @@ def schema_ensemble(
             eclairement = 0.25 + 0.75 * np.abs(normales @ lumiere)
             couleurs = base + (clair - base) * eclairement[:, None] ** 1.5
             ecran = proj(tri.reshape(-1, 3)).reshape(-1, 3, 2)
+            silhouettes += emprises(ecran.reshape(-1, 2)[::3])
             # Un triangle vu par la tranche ou plus petit qu'un dixième de pixel ne se voit pas :
             # le trait de même couleur de ses voisins le couvre (allège le fichier de moitié).
             a, b = ecran[:, 1] - ecran[:, 0], ecran[:, 2] - ecran[:, 0]
@@ -480,26 +495,28 @@ def schema_ensemble(
                 d.ajouter(f'<path d="M{p[0, 0]:.1f} {p[0, 1]:.1f}L{p[1, 0]:.1f} {p[1, 1]:.1f}'
                           f'L{p[2, 0]:.1f} {p[2, 1]:.1f}Z" fill="{c}" stroke="{c}"/>')
             d.ajouter("</g>")
-    # Événements : point, nom et instant.
-    corps_ev = 15.0 * u
+    # Événements : un point discret sur le vol ; nom et instant à côté, hors de la maquette.
+    corps_ev = 14.0 * u
+    demi = 2.0 * u
+    occupe: list[Rect] = [(float(x) - demi, float(y) - demi, float(x) + demi, float(y) + demi)
+                          for x, y in xy_vol[::max(1, len(xy_vol) // 400)]]
+    occupe += [*silhouettes, *d.occupe]
     for (nom, te), p in zip(evenements, pos_ev):
-        x, y = proj(p[None, :])[0]
-        d.ajouter(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{5 * u:.1f}" fill="{th["evenement"]}" '
-                  f'stroke="{th["fond"]}" stroke-width="{1.2 * u:.2f}"/>', np.array([[x, y]]))
+        point = proj(p[None, :])[0]
         libelle = f"{nom} · {_secondes(te)}"
-        w = _largeur_texte(libelle, corps_ev)
-        bx, by = x + 9 * u, y - 9 * u - corps_ev
-        for _ in range(12):
-            if d.libre((bx, by, bx + w + 10 * u, by + 1.45 * corps_ev)):
-                break
-            by += 1.6 * corps_ev
-        if by > y - 9 * u - corps_ev:  # étiquette déplacée : un filet la relie à son point
-            d.ajouter(f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{bx:.1f}" y2="{by + 0.7 * corps_ev:.1f}" '
-                      f'stroke="{th["evenement"]}" stroke-width="{u:.2f}"/>')
-        d.ajouter(f'<rect x="{bx:.1f}" y="{by:.1f}" width="{w + 10 * u:.1f}" height="{corps_ev * 1.45:.1f}" '
-                  f'rx="{3 * u:.1f}" fill="{th["etiquette"]}" opacity="0.6"/>')
-        d.texte(bx + 5 * u, by + 1.08 * corps_ev, libelle, corps_ev, th["texte"])
-        d.occupe.append((bx, by, bx + w + 10 * u, by + 1.45 * corps_ev))
+        w, h = _largeur_texte(libelle, corps_ev) + 8 * u, 1.4 * corps_ev
+        i = int(np.argmin(np.hypot(*(xy_vol - point).T)))
+        rect = placer(point, (w, h), normale_au_vol(xy_vol, i), occupe, ecart=14 * u, pas=8 * u)
+        occupe.append(rect)
+        d.occupe.append(rect)
+        bout = attache(rect, point)
+        d.ajouter(f'<line x1="{point[0]:.1f}" y1="{point[1]:.1f}" x2="{bout[0]:.1f}" y2="{bout[1]:.1f}" '
+                  f'stroke="{th["evenement"]}" stroke-width="{u:.2f}"/>')
+        d.ajouter(f'<circle cx="{point[0]:.1f}" cy="{point[1]:.1f}" r="{2.8 * u:.1f}" fill="{th["evenement"]}" '
+                  f'stroke="{th["fond"]}" stroke-width="{0.7 * u:.2f}"/>', point[None, :])
+        d.ajouter(f'<rect x="{rect[0]:.1f}" y="{rect[1]:.1f}" width="{w:.1f}" height="{h:.1f}" '
+                  f'rx="{3 * u:.1f}" fill="{th["fond"]}" opacity="0.75"/>')
+        d.texte((rect[0] + rect[2]) / 2, rect[1] + 1.05 * corps_ev, libelle, corps_ev, th["texte"], ancre="middle")
     # Instants des poses qui ne sont pas des événements.
     instants_ev = {round(te, 6) for _, te in evenements}
     if instants_poses:

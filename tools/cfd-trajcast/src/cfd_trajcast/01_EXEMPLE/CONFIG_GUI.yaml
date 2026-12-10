@@ -48,5 +48,5 @@ vues:
   ensemble:
     mode: ensemble
     elevation: 20
-    repere: ned_local              # Bas = 0 au départ | ned : NED classique
+    repere: ned_local              # Bas = 0 au départ (défaut) | ned : NED classique
     # azimut: 90                   # ° depuis le Nord (auto : de flanc)

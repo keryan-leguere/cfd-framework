@@ -3,8 +3,9 @@
 Convention de ``processus`` (celle de joblib, partagée par toutes les vidéos — rendu 3D,
 vue d'ensemble animée, vent animé — et par l'option ``-j`` de la ligne de commande) :
 
-* ``-1`` (défaut, ``None`` aussi) : **tous les cœurs** ;
-* ``-2`` : tous sauf un, ``-k`` : tous sauf ``k − 1`` ;
+* ``-2`` (défaut, ``None`` aussi) : **tous les cœurs sauf un**, pour que la machine reste
+  utilisable pendant le rendu ;
+* ``-1`` : tous les cœurs, ``-k`` : tous sauf ``k − 1`` ;
 * ``0`` : réglage prudent (:func:`processus_auto` : cœurs moins deux, au plus
   :data:`PROCESSUS_MAX`) ;
 * ``n ≥ 1`` : exactement ``n`` (``1`` : en série, dans le processus appelant).
@@ -32,8 +33,8 @@ __all__ = ["MEMOIRE_FIXE", "MEMOIRE_PAR_PIXEL", "PROCESSUS_DEFAUT", "PROCESSUS_M
            "decouper", "memoire_disponible", "par_troncons", "principal_masque", "processus_auto",
            "resoudre_processus"]
 
-#: Valeur par défaut de ``processus`` : tous les cœurs.
-PROCESSUS_DEFAUT = -1
+#: Valeur par défaut de ``processus`` : tous les cœurs sauf un.
+PROCESSUS_DEFAUT = -2
 #: Images par tronçon au minimum : en deçà, préparer une scène coûte plus que la rendre.
 TRONCON_MIN = 30
 #: Plafond du réglage prudent (``processus=0``) : mesuré au J5 sur 8 cœurs et GPU intégré,
@@ -85,7 +86,7 @@ def resoudre_processus(processus: int | None, n_images: int, taille: tuple[int, 
                        memoire: float | None = None) -> int:
     """Le nombre de processus à lancer pour ``n_images`` images de ``taille`` pixels.
 
-    ``processus`` suit la convention du module (``None`` = ``-1`` = tous les cœurs).
+    ``processus`` suit la convention du module (``None`` = ``-2`` = tous les cœurs sauf un).
     """
     demande = PROCESSUS_DEFAUT if processus is None else int(processus)
     if demande == 0:

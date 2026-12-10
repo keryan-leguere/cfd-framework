@@ -748,7 +748,7 @@ _CLES_VUE = {
     "sol": {"mode", "position", "champ", "cadrage", "champ_min", "champ_max"},
     "embarquee": {"mode", "position_corps", "visee", "champ"},
     "ensemble": {"mode", "azimut", "elevation", "cadrage", "echelle_fusee", "part_fusee", "champ", "repere",
-                 "resolution"},
+                 "plan", "resolution"},
     "orbite": {"mode", "distance", "cadrage", "azimut", "elevation", "vitesse_angulaire", "champ"},
     "images_cles": {"mode", "cles", "cadrage", "lissage"},
 }
@@ -791,7 +791,7 @@ def _vue(nom: str, v: Mapping[str, Any]) -> ParametresVue:
             )
         if mode == "ensemble":
             champs_ensemble: dict[str, Any] = {
-                k: (str(x) if k == "repere" else _nombre(x, f"{ou}.{k}"))
+                k: (str(x) if k == "repere" or (k == "plan" and isinstance(x, str)) else _nombre(x, f"{ou}.{k}"))
                 for k, x in v.items() if k not in ("mode", "resolution") and x != "auto"
             }
             if v.get("resolution", "auto") != "auto":

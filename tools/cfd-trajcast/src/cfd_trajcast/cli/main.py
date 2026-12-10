@@ -4,7 +4,7 @@
 
     cfd-trajcast check CONFIG.yaml           conventions retenues et contrôles, sans rendu
     cfd-trajcast rendre CONFIG.yaml          la vidéo (--apercu : 540p, 15 ips, rapide)
-    cfd-trajcast rendre CONFIG.yaml -j 4     sur 4 processus (défaut -1 : tous les cœurs)
+    cfd-trajcast rendre CONFIG.yaml -j 4     sur 4 processus (défaut -2 : tous les cœurs sauf un)
     cfd-trajcast rendre CONFIG.yaml --ips 60 cadence imposée (sinon video.ips du YAML)
     cfd-trajcast image CONFIG.yaml --t 12.5  une image, pour régler la caméra
     cfd-trajcast ensemble CONFIG.yaml        la vue d'ensemble seule : figure paper (PDF, SVG, PNG)
@@ -50,6 +50,7 @@ from cfd_trajcast.engine.figure_ensemble import (
     ErreurFigure,
     cfd_plot_disponible,
 )
+from cfd_trajcast.engine.parallele import PROCESSUS_DEFAUT
 from cfd_trajcast.engine.pipeline import Film
 from cfd_trajcast.engine.scene import ErreurPlan
 from cfd_trajcast.engine.vue_vent import VueVent
@@ -75,7 +76,7 @@ EXIT_CONTROLE = 2
 
 
 #: Aide de ``-j`` : la convention de :mod:`cfd_trajcast.engine.parallele`.
-AIDE_PROCESSUS = ("processus qui fabriquent les images : -1 tous les cœurs (défaut), -2 tous sauf un, "
+AIDE_PROCESSUS = ("processus qui fabriquent les images : -2 tous les cœurs sauf un (défaut), -1 tous, "
                   "0 réglage prudent, N exactement N, 1 en série")
 
 
@@ -147,7 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     rendre.add_argument("--apercu", action="store_true", help="540p, 15 ips, encodage rapide")
     rendre.add_argument("--de", type=float, help="début du vol montré (s)")
     rendre.add_argument("--a", type=float, help="fin du vol montré (s)")
-    rendre.add_argument("-j", "--processus", type=int, default=-1, metavar="N", help=AIDE_PROCESSUS)
+    rendre.add_argument("-j", "--processus", type=int, default=PROCESSUS_DEFAUT, metavar="N", help=AIDE_PROCESSUS)
     rendre.add_argument("--ips", type=_ips, metavar="IPS",
                         help="images par seconde de la vidéo (défaut : video.ips du YAML ; prime sur --apercu)")
     for p in (check, rendre):
@@ -169,6 +170,8 @@ def build_parser() -> argparse.ArgumentParser:
     ens.add_argument("--formats", type=_formats, default=FORMATS_FIGURE, metavar="pdf,svg,png",
                      help="formats de la figure (défaut : pdf,svg,png)")
     ens.add_argument("--largeur-cm", type=float, default=12.0, help="largeur de la figure (défaut 12 cm)")
+    ens.add_argument("--hauteur-max-cm", type=float, default=None,
+                     help="hauteur maximale de la figure (défaut : 1,7 fois la largeur)")
     ens.add_argument("--projection", choices=PROJECTIONS, default="ortho",
                      help="orthographique (défaut, distances lisibles) ou perspective")
     ens.add_argument("--sans-legende", action="store_true", help="figure sans l'encadré de légende")
@@ -188,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
     ens.add_argument("--apercu", action="store_true", help="vidéo en 540p, 15 ips, encodage rapide")
     ens.add_argument("--duree", type=float, help="durée de la vidéo (s) pour tout le vol")
     ens.add_argument("--sans-telemetrie", action="store_true", help="pas de bande de télémétrie dans la vidéo")
-    ens.add_argument("-j", "--processus", type=int, default=-1, metavar="N", help=AIDE_PROCESSUS)
+    ens.add_argument("-j", "--processus", type=int, default=PROCESSUS_DEFAUT, metavar="N", help=AIDE_PROCESSUS)
     ens.add_argument("--ips", type=_ips, metavar="IPS",
                      help="images par seconde de la vidéo (défaut : video.ips du YAML ; prime sur --apercu)")
     ens.add_argument("--sans-cache", action="store_true", help="refaire la simulation RocketPy")
@@ -212,7 +215,7 @@ def build_parser() -> argparse.ArgumentParser:
     vent.add_argument("--duree", type=float, help="durée de la vidéo (s) pour tout le vol")
     vent.add_argument("--de", type=float, help="vidéo : début du vol montré (s)")
     vent.add_argument("--a", type=float, help="vidéo : fin du vol montré (s)")
-    vent.add_argument("-j", "--processus", type=int, default=-1, metavar="N", help=AIDE_PROCESSUS)
+    vent.add_argument("-j", "--processus", type=int, default=PROCESSUS_DEFAUT, metavar="N", help=AIDE_PROCESSUS)
     vent.add_argument("--ips", type=_ips, metavar="IPS",
                       help="images par seconde de la vidéo (défaut : video.ips du YAML ; prime sur --apercu)")
     vent.add_argument("--sans-cache", action="store_true", help="refaire la simulation RocketPy")
@@ -388,7 +391,7 @@ def _ensemble(args: argparse.Namespace, out: Console, err: Console) -> int:
         else:
             base = args.sortie or args.config.with_name(f"{args.config.stem}_ensemble")
             out.print(rapport_figure(vue.figure(base, formats=args.formats, largeur_cm=args.largeur_cm,
-                                                poses=args.poses, projection=args.projection,
+                                                hauteur_max_cm=args.hauteur_max_cm, poses=args.poses, projection=args.projection,
                                                 legende=not args.sans_legende)))
     except ValueError as exc:
         err.print(panneau_erreur(str(exc)))

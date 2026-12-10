@@ -93,8 +93,8 @@ class VueMpl:
         self.t = etat.debut
         with cp.style_context("paper"):
             fe.sans_mise_en_page(figure)
-            self.ax = fe.axes_ensemble(cp, figure, self.scene, (0.02, 0.02, 0.96, 0.96), "ortho",
-                                       ecart_titre_bas=50.0)
+            self.ax = fe.axes_ensemble(cp, figure, self.scene, (0.04, 0.03, 0.94, 0.94), "ortho")
+            self.graduations = fe.graduer_ensemble(self.ax, self.scene)
             zoom_boite = cp.fit_box3d(self.ax, fill=0.80)
             avant = len(self.ax.collections)
             self.trace_sol = fe.decor_ensemble(self.ax, self.scene)
@@ -105,7 +105,7 @@ class VueMpl:
                 trail_kw={"color": "black", "linewidth": 1.6, "zorder": 2.0},
                 head_kw={"marker": "", "zorder": 2.1},
             )
-            self.marqueurs = fe.marqueurs_ensemble(self.ax, self.scene)
+            self.marqueurs = fe.marqueurs_ensemble(self.ax, self.scene, self.graduations)
             from mpl_toolkits.mplot3d.art3d import Poly3DCollection  # type: ignore[import-untyped,unused-ignore]
 
             self.fusee = Poly3DCollection(np.zeros((1, 3, 3)), linewidths=0.15, zorder=3.0)
@@ -363,12 +363,15 @@ class VueMpl:
         i = self._indice_proche(x_px, y_px, rayon)
         return None if i is None else np.asarray(self.scene.xyz[i], dtype=float)
 
-    def exporter(self, chemin: str | Path, dpi: int = 300) -> Path:
-        """La vue telle qu'elle est affichée (angle, couches, instant), rognée sur son contenu."""
+    def exporter(self, chemin: str | Path, dpi: float | None = None) -> Path:
+        """La vue telle qu'elle est affichée (angle, couches, instant), rognée sur son contenu ;
+        un PNG est net sur un écran 4K (:func:`~cfd_trajcast.engine.figure_ensemble.dpi_png`)."""
         cp = fe._cfd_plot()
         chemin = Path(chemin)
         chemin.parent.mkdir(parents=True, exist_ok=True)
-        self.figure.savefig(chemin, dpi=dpi, bbox_inches=cp.bbox3d(self.figure, pad=0.05), facecolor="white")
+        emprise = cp.bbox3d(self.figure, pad=0.05)
+        self.figure.savefig(chemin, dpi=dpi or fe.dpi_png(emprise.width, emprise.height), bbox_inches=emprise,
+                            facecolor="white")
         return chemin
 
     def avec(self, **changements: Any) -> OptionsVue:
