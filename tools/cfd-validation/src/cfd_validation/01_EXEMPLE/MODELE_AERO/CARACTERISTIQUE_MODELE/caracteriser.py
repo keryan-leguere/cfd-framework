@@ -89,7 +89,7 @@ def analyseur() -> argparse.ArgumentParser:
     p.add_argument("--sortie", type=Path, default=ICI / "SORTIE", help="dossier des figures (défaut : SORTIE/)")
     p.add_argument("--sections", nargs="+", metavar="X", choices=list(METHODES), default=list(METHODES),
                    help="sections à produire, parmi A … I (défaut : toutes)")
-    p.add_argument("--rapide", action="store_true", help="grilles clairsemées : un essai en une minute")
+    p.add_argument("--rapide", action="store_true", help="grilles clairsemées, gouvernes aux braquages min, nul et max : un essai en une minute")
     p.add_argument("--jobs", type=int, default=-1, help="processus de tracé (−1 : tous les cœurs)")
     p.add_argument("--formats", nargs="+", default=["svg", "png"], help="formats des figures (PNG toujours)")
     p.add_argument("--sans-cao", action="store_true", help="ignore la maquette (pas de silhouette)")

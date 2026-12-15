@@ -59,7 +59,7 @@ class Aero:
     # -- points ---------------------------------------------------------------
 
     def neutre(self, **valeurs: Any) -> dict[str, Any]:
-        """Un point complet : tout à zéro (gouvernes au neutre, sans rotation, propulsion éteinte),
+        """Un point complet : tout à zéro (braquages nuls, sans rotation, propulsion éteinte),
         CDG au point de référence des moments (au nez s'il est inconnu), altitude 0 — puis ``valeurs``."""
         point: dict[str, Any] = {p: 0.0 for p in self.parametres}
         point.update(ipropu=0, xcdg=self.x_ref or 0.0)

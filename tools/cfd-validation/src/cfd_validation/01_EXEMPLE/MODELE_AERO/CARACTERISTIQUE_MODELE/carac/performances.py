@@ -24,7 +24,7 @@ G0 = 9.80665
 
 
 def trainee(aero: Any, config: Any, machs: np.ndarray, altitudes: np.ndarray, poussee: float | None) -> pd.DataFrame:
-    """Traînée à incidence nulle, gouvernes au neutre, état propulsif de la configuration."""
+    """Traînée à incidence nulle, braquages nuls, état propulsif de la configuration."""
     s = aero.calculer(aero.plan(aero.config(config), mach=machs, altitude=altitudes))
     d = s[["mach", "altitude", "pdyn", "vitesse", "CA", "idomai"]].copy()
     d["trainee"] = d["pdyn"] * aero.s_ref * d["CA"]

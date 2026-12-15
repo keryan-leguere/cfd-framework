@@ -399,7 +399,7 @@ class Atelier:
         tables = self.polaires_alpha()
         self._courbes(s, "01_INCIDENCE", self._sources(tables), {**coeffs, **sp.AXES_AERO},
                       {"alpha": sp.ALPHA}, fp, superpose="mach", crochets=[zeros, *self._encart(("Cm",))],
-                      notes=_notes(("CY", "Cl", "Cn"), "β = 0, gouvernes au neutre"))
+                      notes=_notes(("CY", "Cl", "Cn"), "β = 0, braquages nuls"))
         beta = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=g.alpha_derapage, beta=g.beta))
                 for c in self.confs}
         self._courbes(s, "02_DERAPAGE", self._sources(beta), dict(coeffs), {"beta": sp.BETA},
@@ -410,7 +410,7 @@ class Atelier:
         mach_zoom = {**sp.MACH, "zoom": ZoomSpec(xlim=(0.7, 1.3), name="TRANSSONIQUE", label="Zoom transsonique")}
         self._courbes(s, "03_MACH", self._sources(ca0), {"CA0": sp.CA0, **{k: v for k, v in coeffs.items() if k != "CA"}},
                       {"mach": mach_zoom}, crochets=[self.domaines, zeros],
-                      notes=_notes(("CA0", *coeffs), "α = β = 0, gouvernes au neutre ; propulsion de chaque configuration"))
+                      notes=_notes(("CA0", *coeffs), "α = β = 0, braquages nuls ; propulsion de chaque configuration"))
         carte = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach, alpha=g.alpha)) for c in self.confs}
         self._cartes(s, "04_CARTES", self._sources(carte), dict(coeffs), {"mach": sp.MACH, "alpha": sp.ALPHA},
                      ("mach", "alpha"), delta=True)
@@ -430,9 +430,11 @@ class Atelier:
         a, g = self.aero, self.g
         butee = self.v.butee_dm
         crochets_dm = [hb.Butees(butee, x_keys=("dm",))] if butee else []
+        butee_dn = self.v.butees.get("dn")
+        braquages_dm, braquages_dn = self._braquages(butee), self._braquages(butee_dn)
         dm = {}
         for c in self.confs:
-            t = a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=[0.0, 5.0, 10.0], dm=g.braquage))
+            t = a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=[0.0, 5.0, 10.0], dm=braquages_dm))
             t["dCm_dm"] = t["Cm"] - t.groupby(["mach", "alpha"])["Cm"].transform(
                 lambda serie, t=t: serie[t.loc[serie.index, "dm"] == 0.0].iloc[0])
             dm[c.nom] = t
@@ -441,15 +443,15 @@ class Atelier:
         self._courbes(s, "01_TANGAGE", self._sources(dm), {**coeffs, "dCm_dm": sp.DCM_DM},
                       {"dm": sp.DM}, {"mach": sp.FP_MACH, "alpha": sp.FP_ALPHA}, superpose="alpha",
                       crochets=[*crochets_dm, zeros])
-        dn = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=5.0, beta=[0.0, 5.0], dn=g.braquage))
+        dn = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=5.0, beta=[0.0, 5.0], dn=braquages_dn))
               for c in self.confs}
-        butee_dn = self.v.butees.get("dn")
         self._courbes(s, "02_LACET", self._sources(dn), dict(coeffs),
                       {"dn": sp.DN}, {"mach": sp.FP_MACH, "beta": sp.PDV(r"$\beta$", "BETA", "°")},
                       superpose="beta", notes=_notes(tuple(coeffs), "α = 5°"),
                       crochets=[*([hb.Butees(butee_dn, x_keys=("dn",))] if butee_dn else []), zeros])
         # polaires en incidence, une courbe par braquage en tangage (planche repliée par δm, une par Mach)
-        niveaux = self._niveaux_braquage(g.braquage, butee)
+        niveaux = ([float(v) for v in braquages_dm] if g.braquages_extremes
+                   else self._niveaux_braquage(g.braquage, butee))
         polaires = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=g.alpha, dm=niveaux))
                     for c in self.confs}
         # seules les grandeurs que δm fait bouger : sinon les courbes se confondent et la planche trompe
@@ -463,7 +465,7 @@ class Atelier:
                                     *self._encart(("Cm",))])
         carte = {}
         for c in self.confs:
-            t = a.calculer(a.plan(a.config(c), mach=g.mach, dm=g.braquage))
+            t = a.calculer(a.plan(a.config(c), mach=g.mach, dm=braquages_dm))
             t["dCm_dm"] = t["Cm"] - t.groupby("mach")["Cm"].transform(
                 lambda serie, t=t: serie[t.loc[serie.index, "dm"] == 0.0].iloc[0])
             carte[c.nom] = t
@@ -480,6 +482,19 @@ class Atelier:
             self.avertir("gouvernes", "δn n'a aucun effet sur Cn dans ce modèle (seulement sur Cm en incidence "
                                       "combinée) : à vérifier dans les tables")
         return b
+
+    def _braquages(self, butee: float | None) -> np.ndarray:
+        """Les braquages balayés en section C : la grille d'étude, ou min, nul et max en ``--rapide``.
+
+        Min et max sont la butée déclarée (bornée à la grille d'étude), à défaut les bords de la grille.
+        """
+        grille = np.asarray(self.g.braquage, dtype=float)
+        if not self.g.braquages_extremes:
+            return grille
+        bas, haut = float(grille.min()), float(grille.max())
+        if butee:
+            bas, haut = max(bas, -butee), min(haut, butee)
+        return np.unique([bas, 0.0, haut])
 
     @staticmethod
     def _depend_de(tables: dict[str, Any], colonne: str, variable: str, autres: Sequence[str]) -> bool:
@@ -503,7 +518,7 @@ class Atelier:
         """Les braquages d'une planche repliée : les multiples de ``pas`` de la grille, dans la butée.
 
         Neuf courbes au plus restent lisibles ; la grille d'étude (pas de 1°) en ferait quarante et une.
-        Le neutre est toujours dedans.
+        Le braquage nul est toujours dedans.
         """
         limite = butee if butee else float(np.max(np.abs(grille)))
         valeurs = [float(v) for v in grille if abs(v) <= limite + 1e-9 and np.isclose(v / pas, round(v / pas))]

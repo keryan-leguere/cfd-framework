@@ -6,7 +6,7 @@ qu'elle permet comme performances.
 
 ```bash
 python caracteriser.py                     # tout, grilles complètes (~3 min) → SORTIE/
-python caracteriser.py --rapide            # grilles clairsemées : un essai (~1 min)
+python caracteriser.py --rapide            # grilles clairsemées, braquages min, nul et max (~1 min)
 python caracteriser.py --sections D F      # quelques sections
 python caracteriser.py --vehicule autre.yaml --sortie /tmp/carte --jobs 4 --formats png
 python caracteriser.py --modele /chemin/MODELE_AERO         # un autre modèle de ce paquet
@@ -96,7 +96,7 @@ sur 127.0.0.1 (`carac/serveur.py`).
 | **Courbes** | **tous les coefficients**, rangés par groupe (statiques, amortissements, amortissements temporels, axes aérodynamiques) : tous côte à côte, ceux d'un groupe, ou un en grand ; condition au choix ou **superposée**, configurations à cocher, **écart** entre les deux, valeurs au curseur, zoom par glisser, tableau de valeurs à copier ou enregistrer (CSV), figure en SVG ; **figures du rapport de la vue** (seulement celles de la grandeur et des conditions affichées, en vignettes) |
 | **Calculer d'autres points** (servi) | une valeur de condition de plus (un Mach à 0,87…), calculée sur toute la grille de la famille et ajoutée aux boutons (marquée `*`) ; ou une **courbe à entrées données** : les 19 entrées du modèle pré-remplies avec la vue, à modifier à la main |
 | **Notes** | sous chaque vue : un commentaire, des **épingles** posées sur un point du graphique, « Ajouter au rapport » ; page *Commentaires* : toutes les vues annotées, export et import JSON |
-| **Rapport PDF** | page de garde à remplir, sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles ; aperçu, puis « Imprimer / enregistrer en PDF » (le navigateur fait le PDF) |
+| **Rapport PDF** | page de garde à remplir, sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles ; aperçu, puis « Imprimer / enregistrer en PDF » (le navigateur fait le PDF) ; le rapport reste affiché jusqu'à « Revenir au site » |
 | **Cartes** | un panneau par configuration, échelle commune, panneau d'écart, iso-ligne à la valeur voulue ; un clic place les deux **coupes** tracées dessous |
 | **Foyers et CDG**, **pôles** | curseur de Mach sur la silhouette et marges en tableau ; pôles par altitude, amortissement au survol |
 | **Dispersions** | faisceau des tirages et bande à ± 2 écarts-types, en valeur ou en **écart au nominal** |

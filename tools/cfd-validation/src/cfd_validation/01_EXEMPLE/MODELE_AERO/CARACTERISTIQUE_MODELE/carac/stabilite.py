@@ -1,7 +1,7 @@
 """Dérivées de stabilité par différences finies sur ``calcul_aero`` : le modèle en boîte noire.
 
-Chaque dérivée est une différence centrée autour du point (α = β = 0, gouvernes au
-neutre, sans rotation) : ``(C(x + h) − C(x − h)) / 2h``. Les tables étant
+Chaque dérivée est une différence centrée autour du point (α = β = 0, braquages
+nuls, sans rotation) : ``(C(x + h) − C(x − h)) / 2h``. Les tables étant
 multilinéaires, la différence centrée sur un nœud est la moyenne des pentes des deux
 mailles voisines ; ``h`` est pris petit devant la maille (0,5°).
 

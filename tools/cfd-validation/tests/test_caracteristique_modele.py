@@ -178,13 +178,28 @@ def test_positions_au_nez_en_frd(tmp_path: Path) -> None:
     assert {"configurations.FAUX", "repere"} <= {s for s, _ in v.avertissements}
 
 
-def test_grilles_gardent_le_neutre(tmp_path: Path) -> None:
+def test_grilles_gardent_le_zero(tmp_path: Path) -> None:
     """Dérivées, écarts et gains se réfèrent à 0 : ajouté s'il manque, gardé par le mode rapide."""
     f = tmp_path / "v.yaml"
     f.write_text("etude: {alpha: [-3, -1, 1, 3], braquage: {de: -3, a: 12, pas: 1}}\n", encoding="utf-8")
     v = lire_vehicule(f)
     assert v.grilles.alpha.tolist() == [-3, -1, 0, 1, 3] and any("0 ajouté" in m for _, m in v.avertissements)
     assert 0.0 in v.grilles.reduites().braquage
+
+
+def test_rapide_braquages_min_nul_max(tmp_path: Path) -> None:
+    """Section C en ``--rapide`` : la butée et zéro ; sans butée, les bords de la grille."""
+    from types import SimpleNamespace
+
+    from carac.figures import Atelier
+
+    f = tmp_path / "v.yaml"
+    f.write_text("etude: {braquage: {de: -20, a: 20, pas: 1}}\n", encoding="utf-8")
+    g = lire_vehicule(f).grilles
+    rapide, complet = SimpleNamespace(g=g.reduites()), SimpleNamespace(g=g)
+    assert Atelier._braquages(rapide, 15.0).tolist() == [-15.0, 0.0, 15.0]
+    assert Atelier._braquages(rapide, None).tolist() == [-20.0, 0.0, 20.0]
+    assert len(Atelier._braquages(complet, 15.0)) == 41
 
 
 # -- le branchement d'un modèle ------------------------------------------------------------

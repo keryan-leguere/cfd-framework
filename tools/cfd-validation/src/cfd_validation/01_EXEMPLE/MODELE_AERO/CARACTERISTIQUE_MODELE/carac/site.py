@@ -239,9 +239,9 @@ def tables_point(at: Any) -> dict[str, Any] | None:
         poussee = v.propulsion.poussee if v.propulsion is not None and c.ipropu else None
         tra[c.nom] = pf.trainee(a, c, np.asarray(g.mach), g.altitude_carte, poussee)
     par_poids = {c.nom: a.s_ref / (c.masse * G0) for c in at.confs}
-    vol, aero, stab, equil, man_, dyn, perf = ("Conditions", "Coefficients, gouvernes au neutre", "Stabilité", "Équilibre à cette incidence",
+    vol, aero, stab, equil, man_, dyn, perf = ("Conditions", "Coefficients, braquages nuls", "Stabilité", "Équilibre à cette incidence",
                                                "Manœuvre et palier", "Dynamique", "Performances")
-    amort = "Amortissements, gouvernes au neutre"
+    amort = "Amortissements, braquages nuls"
     d, e = "D_STABILITE/01_TANGAGE", "E_EQUILIBRE/01_EN_INCIDENCE"
     alpha_pol, i = "B_POLAIRES/01_INCIDENCE", sp.Y
     grandeurs = [

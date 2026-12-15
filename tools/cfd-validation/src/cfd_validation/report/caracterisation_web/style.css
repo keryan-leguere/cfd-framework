@@ -125,6 +125,14 @@ body.mode-epingle svg .cible { cursor: cell !important; }
 
 /* rapport : le document (aperçu à l'écran, puis impression) */
 #impression { display: none; }
+.barre-impression { position: sticky; top: 0; z-index: 5; padding: 10px; text-align: center; background: #1d2330; }
+.barre-impression button { padding: 6px 14px; border: 1px solid var(--filet); border-radius: 4px; background: var(--carte); font: inherit; cursor: pointer; }
+#impression .document { pointer-events: none; }
+@media screen {
+  body.imprimer > header, body.imprimer #app, body.imprimer #infobulle { display: none !important; }
+  body.imprimer #impression { display: block; min-height: 100vh; background: #d8dce3; }
+  #impression .page { width: 210mm; min-height: 297mm; margin: 18px auto; padding: 16mm 14mm; background: #fff; overflow: hidden; }
+}
 .apercu { background: #d8dce3; padding: 18px 0; border-radius: 6px; }
 .apercu .page { width: 210mm; min-height: 297mm; margin: 0 auto 18px; padding: 16mm 14mm; background: #fff; box-shadow: 0 2px 10px rgba(20, 30, 50, .18); overflow: hidden; }
 .document .page { position: relative; }
@@ -155,7 +163,7 @@ ol.sommaire { padding-left: 0; list-style: none; } ol.sommaire > li { margin: 8p
 
 @media print {
   @page { size: A4 portrait; margin: 12mm 12mm 14mm; }
-  #menu, .commandes, .outils, section.notes, details.calcul, details.figures { display: none; }
+  #menu, .barre-impression, .commandes, .outils, section.notes, details.calcul, details.figures { display: none; }
   body { background: #fff; }
   body.imprimer > header, body.imprimer #app, body.imprimer #infobulle { display: none !important; }
   body.imprimer #impression { display: block; }

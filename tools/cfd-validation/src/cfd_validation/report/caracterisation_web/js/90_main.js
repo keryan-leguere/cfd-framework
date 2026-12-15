@@ -792,18 +792,33 @@
     return o.join('');
   }
 
-  function imprimer() {
+  /**
+   * Le mode impression : le rapport remplace le site à l'écran, et y reste tant qu'on n'en sort pas.
+   * Rien n'est défait sur `afterprint` : l'évènement part à la fermeture de l'aperçu, alors que la boîte
+   * d'impression du système (« Print to PDF ») relit la page ensuite — elle n'y trouvait plus le rapport.
+   */
+  function enImpression() { return document.body.classList.contains('imprimer'); }
+  function preparerImpression() {
     IMPRESSION = 700;
-    var h = documentHTML();
-    IMPRESSION = null;
-    el('impression').innerHTML = h;
+    try {
+      el('impression').innerHTML = '<div class="barre-impression"><button class="principal">Imprimer / enregistrer en PDF</button> ' +
+        '<button>Revenir au site</button></div>' + documentHTML();
+    } finally { IMPRESSION = null; }
+    var b = el('impression').querySelectorAll('.barre-impression button');
+    b[0].addEventListener('click', function () { window.print(); });
+    b[1].addEventListener('click', finImpression);
     document.body.classList.add('imprimer');
+    window.scrollTo(0, 0);
+  }
+  function imprimer() {
+    preparerImpression();
     setTimeout(function () { window.print(); }, 60);
   }
   function finImpression() {
-    if (!document.body.classList.contains('imprimer')) return;
+    if (!enImpression()) return;
     document.body.classList.remove('imprimer');
     el('impression').innerHTML = '';
+    rendre();
   }
 
   /* ---------------------------------------------------------------- rendu */
@@ -1043,11 +1058,12 @@
       if (local) U = CFDI.lireEtatUtilisateur(local);
     } catch (e) { U = CFDI.etatVide(); }
     appliquerAjouts();
-    window.addEventListener('hashchange', rendre);
+    window.addEventListener('hashchange', function () { if (enImpression()) finImpression(); else rendre(); });
     var attente = null;
-    window.addEventListener('resize', function () { if (!document.body.classList.contains('imprimer')) { clearTimeout(attente); attente = setTimeout(rendre, 150); } });
-    window.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && MODE_EPINGLE) { MODE_EPINGLE = false; rendre(); } });
-    window.addEventListener('afterprint', finImpression);
+    window.addEventListener('resize', function () { if (!enImpression()) { clearTimeout(attente); attente = setTimeout(rendre, 150); } });
+    window.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && enImpression()) finImpression(); else if (ev.key === 'Escape' && MODE_EPINGLE) { MODE_EPINGLE = false; rendre(); } });
+    // Ctrl+P depuis la page du rapport : le rapport, pas son formulaire
+    window.addEventListener('beforeprint', function () { if (!enImpression() && etat.page === 'rapport' && U.rapport.elements.length) preparerImpression(); });
     rendre();
     if (!/^https?:$/.test(location.protocol)) { statut('fichier local : notes gardées dans ce navigateur'); return; }
     fetch('api/etat').then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {

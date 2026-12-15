@@ -5,7 +5,7 @@ de tangage au CDG, ``Cm(α, δm) = 0``. Le modèle est appelé sur une grille de
 entre deux braquages voisins de signes opposés, la racine est interpolée linéairement —
 exacte pour des tables multilinéaires dont les nœuds en δm sont sur la grille (ceux de
 ce modèle sont des multiples de 5° ; la grille par défaut va de degré en degré). Plusieurs
-racines : la plus proche du neutre. Aucune : pas d'équilibre à cet α (``NaN``). Le point
+racines : la plus proche du braquage nul. Aucune : pas d'équilibre à cet α (``NaN``). Le point
 équilibré est ensuite **recalculé** à ``δm_eq`` : toutes les grandeurs « _eq » sont des
 sorties du modèle, pas des interpolations.
 
@@ -189,7 +189,7 @@ def palier(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float) -> pd.D
 
 
 def gains(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float, *, alpha_lin: float = 2.0) -> pd.DataFrame:
-    """Gains de pilotage autour du neutre : dα_eq/dδm et dnz/dδm (par degré), par (Mach, altitude).
+    """Gains de pilotage autour du braquage nul : dα_eq/dδm et dnz/dδm (par degré), par (Mach, altitude).
 
     Pente de la courbe équilibrée entre α = 0 et ``alpha_lin`` (zone linéaire) — à défaut, entre
     les valeurs de la grille les plus proches.

@@ -234,7 +234,7 @@ def domaine_modele(at: Any) -> Any:
     ax.tick_params(axis="y", which="minor", left=False)
     fig.text(0.5, 0.985, "Domaine du modèle — idomai le long du Mach", ha="center", va="top", fontsize=11,
              fontweight="bold", fontfamily="TeX Gyre Heros")
-    fig.text(0.5, 0.95, "α = β = 0, gouvernes au neutre, CDG et propulsion de chaque configuration · "
+    fig.text(0.5, 0.95, "α = β = 0, braquages nuls, CDG et propulsion de chaque configuration · "
              "pointillés : Mach des polaires", ha="center", va="top", fontsize=8.5, color="0.45",
              fontfamily="TeX Gyre Heros")
     # les bornes des paramètres standard

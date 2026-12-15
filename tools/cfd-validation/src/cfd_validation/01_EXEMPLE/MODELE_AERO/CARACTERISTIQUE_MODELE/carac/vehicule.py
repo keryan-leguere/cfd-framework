@@ -112,18 +112,21 @@ class Grilles:
     graine: int
     #: incidences des polaires en dérapage (facultatif, sans avertissement : (0, 5, 10) par défaut)
     alpha_derapage: tuple[float, ...] = (0.0, 5.0, 10.0)
+    #: section C au braquage min, nul et max seulement (``--rapide``) ; l'équilibre garde ``braquage``
+    braquages_extremes: bool = False
 
     def reduites(self) -> Grilles:
         """Les mêmes grilles, clairsemées : le mode ``--rapide`` (essais, tests)."""
         def un_sur(t: np.ndarray, k: int) -> np.ndarray:
             garde = np.append(t[::k], t[-1])
-            return np.unique(np.append(garde, 0.0) if 0.0 in t else garde)  # le neutre reste
+            return np.unique(np.append(garde, 0.0) if 0.0 in t else garde)  # le zéro reste
 
         return Grilles(
             mach=un_sur(self.mach, 4), mach_polaires=self.mach_polaires[::2],
             altitudes=self.altitudes[::2], altitude_carte=un_sur(self.altitude_carte, 5),
             alpha=un_sur(self.alpha, 4), beta=un_sur(self.beta, 4), braquage=un_sur(self.braquage, 5),
             n_tirage=min(self.n_tirage, 12), graine=self.graine, alpha_derapage=self.alpha_derapage[:2],
+            braquages_extremes=True,
         )
 
 
@@ -363,12 +366,12 @@ def _grilles(bloc: Any, av: Avertissements) -> Grilles:
             av.ajouter("etude", f"{cle} absent : défaut {defaut}")
         lu[cle] = bloc.get(cle, defaut)
 
-    def avec_neutre(cle: str) -> np.ndarray:
-        """α, β et braquages passent par 0 : dérivées, écarts au neutre et gains s'y réfèrent."""
+    def avec_zero(cle: str) -> np.ndarray:
+        """α, β et braquages passent par 0 : dérivées, écarts au braquage nul et gains s'y réfèrent."""
         valeurs = plage(cle, lu[cle])
         if 0.0 in valeurs:
             return valeurs
-        av.ajouter("etude", f"{cle} : 0 ajouté à la grille (le neutre sert de référence)")
+        av.ajouter("etude", f"{cle} : 0 ajouté à la grille (la valeur nulle sert de référence)")
         return np.unique(np.append(valeurs, 0.0))
 
     return Grilles(
@@ -376,9 +379,9 @@ def _grilles(bloc: Any, av: Avertissements) -> Grilles:
         mach_polaires=tuple(float(v) for v in plage("mach_polaires", lu["mach_polaires"])),
         altitudes=tuple(float(v) for v in plage("altitudes", lu["altitudes"])),
         altitude_carte=plage("altitude_carte", lu["altitude_carte"]),
-        alpha=avec_neutre("alpha"),
-        beta=avec_neutre("beta"),
-        braquage=avec_neutre("braquage"),
+        alpha=avec_zero("alpha"),
+        beta=avec_zero("beta"),
+        braquage=avec_zero("braquage"),
         n_tirage=int(lu["n_tirage"]),
         graine=int(lu["graine"]),
         alpha_derapage=tuple(float(v) for v in plage("alpha_derapage", bloc.get("alpha_derapage", [0.0, 5.0, 10.0]))),

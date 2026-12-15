@@ -84,6 +84,8 @@ puis une page de transition par section, dans l'ordre des `sections` des donnée
 page. Chaque vue est rendue par l'interface elle-même, à la largeur d'une page A4, sans ses
 commandes, avec son commentaire et ses épingles. C'est le navigateur qui imprime (`@page A4`,
 « Enregistrer au format PDF ») : rien à installer, et le PDF montre ce qu'on a regardé.
+Le rapport prend la place du site jusqu'à « Revenir au site » : l'effacer sur `afterprint` donnait un
+PDF sans rapport quand la boîte d'impression du système (« Print to PDF ») relisait la page ensuite.
 
 **Les calculs.** Un navigateur ne peut pas appeler le modèle. `caracteriser.py --servir` sert le
 dossier sur `http://127.0.0.1:<port>/`, avec trois adresses (`carac/serveur.py`) :
