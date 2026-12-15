@@ -468,3 +468,145 @@ def test_niveaux_braquage_dans_la_butee() -> None:
     assert Atelier._niveaux_braquage(grille, 15.0) == [-15.0, -10.0, -5.0, 0.0, 5.0, 10.0, 15.0]
     assert Atelier._niveaux_braquage(grille, None) == [-20.0, -15.0, -10.0, -5.0, 0.0, 5.0, 10.0, 15.0, 20.0]
     assert 0.0 in Atelier._niveaux_braquage(np.array([-3.0, 3.0]), None)
+
+
+# -- site : recette, figures par vue, serveur local --------------------------------------
+
+
+def _table_modele(**valeurs: Any) -> pd.DataFrame:
+    """Une table comme en rend ``Aero.calculer`` : les 19 entrées, ``idomai``, un coefficient."""
+    aero = Aero(_externe())
+    t = aero.plan({"xcdg": -1.8, "ipropu": 1}, mach=[0.5, 0.95], alpha=[0.0, 5.0])
+    return t.assign(idomai=1, CN=t["alpha"] * 0.1, **valeurs)
+
+
+def test_registre_recette_et_figures_de_chaque_condition(tmp_path: Path) -> None:
+    """Recette = entrées constantes par configuration ; figures rattachées à leurs conditions, chemins relatifs au site."""
+    from carac import site
+
+    r = site.Registre()
+    tables = {"A": _table_modele(), "B": _table_modele(xcdg=-1.6)}
+    sources = {k: {"df": t} for k, t in tables.items()}
+    f = r.ajouter("courbes", "B_POLAIRES", "01_INCIDENCE", sources, {"CN": specs.CN}, {"alpha": specs.ALPHA}, {"mach": specs.FP_MACH})
+    assert f["recette"] is True
+    recettes = {s["conf"]: s["recette"] for s in f["sources"]}
+    assert recettes["B"]["xcdg"] == -1.6 and recettes["A"]["ipropu"] == 1.0
+    assert "mach" not in recettes["A"] and "alpha" not in recettes["A"]  # ce qui varie n'est pas une recette
+    base = tmp_path / "SORTIE" / "B_POLAIRES" / "01_INCIDENCE"
+    ecrits = [base / "ALPHA" / "M_0.95" / "CN_vs_alpha.svg", base / "ALPHA" / "M_0.5" / "CN_vs_alpha.png",
+              base / "ALPHA" / "SUPERPOSITION" / "CN_vs_alpha_by_M.svg", base / "ALPHA" / "M_0.95" / "CA_vs_alpha.svg"]
+    r.figures(f, {"CN": specs.CN}, ecrits, {"mach": specs.FP_MACH}, base)
+    lot = r.exporter(tmp_path / "SORTIE")[0]["fichiers"]["CN"]
+    assert [(x["chemin"], x["cond"], x["superpose"]) for x in lot] == [
+        ("B_POLAIRES/01_INCIDENCE/ALPHA/M_0.95/CN_vs_alpha.svg", {"mach": 0.95}, False),
+        ("B_POLAIRES/01_INCIDENCE/ALPHA/SUPERPOSITION/CN_vs_alpha_by_M.svg", {}, True)]
+    # une famille calculée d'autre chose que le modèle ne se recalcule pas
+    g = r.ajouter("courbes", "D_STABILITE", "01_TANGAGE", {"A": {"df": pd.DataFrame({"mach": [0.5], "CNa": [2.0]})}},
+                  {"CNa": specs.CNA}, {"mach": specs.MACH})
+    assert "recette" not in g
+
+
+def test_registre_nomme_les_grandeurs_nulles() -> None:
+    from carac.figures import Atelier
+
+    sources = {"A": {"df": _table_modele(CY=0.0, Cl=np.nan)}}
+    vides = Atelier._vides(sources, {"CN": specs.CN, "CY": specs.CY, "Cl": specs.CL_ROULIS})
+    assert vides == {"CY": "identiquement nul", "Cl": "aucune valeur"}
+
+
+def test_contour_sans_set_path_effects() -> None:
+    """Matplotlib < 3.8 : un ContourSet n'est pas un Artist, les effets vont sur ses collections."""
+    from carac.habillage import _effets_contour
+
+    class Collection:
+        def __init__(self) -> None:
+            self.effets: list[Any] = []
+
+        def set_path_effects(self, e: list[Any]) -> None:
+            self.effets = e
+
+    class Ancien:  # pas de set_path_effects : ce que rend contour() avant Matplotlib 3.8
+        def __init__(self) -> None:
+            self.collections = [Collection(), Collection()]
+
+    ancien = Ancien()
+    _effets_contour(ancien, ["trait"])
+    assert all(c.effets == ["trait"] for c in ancien.collections)
+    recent = Collection()  # Matplotlib ≥ 3.8 : l'objet a set_path_effects
+    _effets_contour(recent, ["trait"])
+    assert recent.effets == ["trait"]
+
+
+def test_silhouette_peinte_de_la_plus_lointaine_a_la_plus_proche() -> None:
+    """Nez à gauche, haut en haut : on voit la fusée depuis y < 0 ; la facette en y = −1 passe par-dessus."""
+    from carac.silhouette import ordre_peintre
+
+    tri = np.zeros((3, 3, 3))
+    tri[:, :, 1] = np.array([-1.0, 1.0, 0.0])[:, None]
+    assert ordre_peintre(tri).tolist() == [1, 2, 0]
+
+
+def _serveur(tmp_path: Path) -> Any:
+    import threading
+
+    from carac.serveur import Calculateur, creer_serveur
+
+    v = lire_vehicule(DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml")
+    (tmp_path / "CARTE_IDENTITE.html").write_text("<!DOCTYPE html><p>site</p>", encoding="utf-8")
+    serveur = creer_serveur(Calculateur(Aero(_externe()), v.configurations), tmp_path, 0)
+    threading.Thread(target=serveur.serve_forever, daemon=True).start()
+    return serveur, v
+
+
+def _http(serveur: Any, chemin: str, corps: Any = None, type_: str = "application/json") -> tuple[int, Any]:
+    import urllib.error
+    import urllib.request
+
+    url = f"http://127.0.0.1:{serveur.server_address[1]}{chemin}"
+    donnees = None if corps is None else (corps if isinstance(corps, bytes) else json.dumps(corps).encode())
+    requete = urllib.request.Request(url, data=donnees, headers={"Content-Type": type_} if donnees is not None else {})
+    try:
+        with urllib.request.urlopen(requete, timeout=20) as r:
+            texte = r.read().decode()
+            return r.status, json.loads(texte) if r.headers.get("Content-Type", "").startswith("application/json") else texte
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode())
+
+
+def test_serveur_calcule_comme_aero_et_garde_les_notes(tmp_path: Path) -> None:
+    serveur, v = _serveur(tmp_path)
+    try:
+        code, etat = _http(serveur, "/api/etat")
+        assert code == 200 and [p["col"] for p in etat["parametres"]] == list(NOMS)
+        assert etat["coefficients"][:13] == ["CA", "CN", "CY", "Cl", "Cm", "Cn", "Clp", "CYr", "Cmq", "CNq", "Cnr", "Cmap", "Cnbp"]
+        conf = next(iter(v.configurations))
+        code, r = _http(serveur, "/api/calcul", {"conf": conf, "fixes": {"beta": 2.0},
+                                                 "points": {"mach": [0.87, 0.87], "alpha": [0.0, 4.0]},
+                                                 "colonnes": ["CN", "x_cp", "dCm_dm"]})
+        assert code == 200 and r["n"] == 2
+        aero = Aero(_externe())
+        attendu = aero.calculer(aero.plan({**aero.config(v.configurations[conf]), "beta": 2.0}, mach=[0.87], alpha=[0.0, 4.0]))
+        assert r["colonnes"]["CN"] == pytest.approx(attendu["CN"].tolist())
+        assert r["colonnes"]["beta"] == [2.0, 2.0] and r["colonnes"]["xcdg"] == attendu["xcdg"].tolist()
+        assert r["colonnes"]["x_cp"][0] is None and r["colonnes"]["dCm_dm"] == [0.0, 0.0]
+        for corps, message in (({"points": {"zz": [1]}}, "inconnue"), ({"points": {"mach": [1, 2], "alpha": [1]}}, "longueur"),
+                               ({"conf": "?", "points": {"mach": [1]}}, "configuration"),
+                               ({"points": {"mach": ["x"]}}, "nombre fini")):
+            code, e = _http(serveur, "/api/calcul", corps)
+            assert code == 400 and message in e["erreur"]
+        assert _http(serveur, "/api/calcul", b"{}", "text/plain")[0] == 415  # pas de formulaire d'un autre site
+        assert _http(serveur, "/api/annotations") == (200, {"annotations": None})
+        notes = {"version": 1, "modifie": "2026-01-01", "vues": {"page=accueil": {"commentaire": "é"}}, "rapport": {}, "ajouts": {}}
+        assert _http(serveur, "/api/annotations", notes)[0] == 200
+        assert _http(serveur, "/api/annotations")[1]["annotations"] == notes
+        assert _http(serveur, "/api/annotations", [1])[0] == 400
+        assert json.loads((tmp_path / "ANNOTATIONS.json").read_text(encoding="utf-8")) == notes
+        assert _http(serveur, "/CARTE_IDENTITE.html")[0] == 200
+    finally:
+        serveur.shutdown()
+        serveur.server_close()
+
+
+def test_servir_seul_sans_site_refuse(tmp_path: Path) -> None:
+    yaml = DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml"
+    assert _main()(["--vehicule", str(yaml), "--servir-seul", "--sortie", str(tmp_path / "rien")]) == 1

@@ -255,7 +255,7 @@ FRD (x vers l'avant, y à droite, z vers le bas), origine **au nez**.
 | Sorties | |
 |---|---|
 | `CA CN CY Cl Cm Cn` | statiques ; `CA = −CX`, `CN = −CZ` ; moments **au CDG** |
-| `Clp Clr Cmq Cnp Cnr` | amortissement (1/rad, vitesse réduite par L/2V) |
+| `Clp CYr Cmq CNq Cnr` | amortissement (1/rad, vitesse réduite par L/2V) : roulis par P, force latérale et lacet par R, force normale et tangage par Q |
 | `Cmap Cnbp` | amortissement temporel, en `alpha_point` et `beta_point` |
 | `CA_tot CN_tot CY_tot Cl_tot Cm_tot Cn_tot` | avec l'amortissement |
 | `Fx Fy Fz Mx My Mz` | efforts au CDG, axes FRD (N, N·m), avec les totaux |
@@ -287,8 +287,9 @@ signalée par `OUTILS/verifier_modele.py`.
 
 Rien n'est modélisé ici. `Cl`, `Cm`, `Cn` sont les moments **statiques** rendus par AERCAL ; les
 efforts `Fx … Mz` sont calculés par le Fortran avec l'amortissement, et les `_tot` s'en déduisent
-(`mx / (pdyn · sref · lref)`…). Ce Fortran n'a pas les amortissements croisés `Clr` et `Cnp` :
-ils sont rendus **nuls**, ce que supposent ses moments, et l'affichage le rappelle. Un paramètre
+(`mx / (pdyn · sref · lref)`…). Ce Fortran (fictif, donc incomplet) n'a pas les amortissements
+en force `CYr` et `CNq` : ils sont rendus **nuls**, ce que supposent ses efforts, et l'affichage le
+rappelle. Un vrai code les calcule et les ajoute à `CY_tot` et `CN_tot`. Un paramètre
 que le code n'utilise pas (`DL`, `PP1` à `PP3`) est accepté ; une valeur non nulle donne un
 avertissement, comme un `xcdg` positif (CDG devant le nez).
 

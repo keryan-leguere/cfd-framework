@@ -10,7 +10,9 @@ silhouette et les tables du « point de vol », puis confie la page à
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
+import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -29,7 +31,7 @@ G0 = 9.80665
 
 #: Titre de chaque famille, par dossier de figures ; une seconde famille du même dossier : ``dossier_2``.
 TITRES = {
-    "01_INCIDENCE": "Polaires en incidence", "02_DERAPAGE": "Polaires en dérapage", "03_CA0": "CA0 en fonction du Mach",
+    "01_INCIDENCE": "Polaires en incidence", "02_DERAPAGE": "Polaires en dérapage", "03_MACH": "Coefficients en fonction du Mach",
     "04_CARTES": "Cartes Mach × incidence",
     "C_GOUVERNES/01_TANGAGE": "Braquage en tangage", "02_LACET": "Braquage en lacet",
     "03_POLAIRES_TANGAGE": "Polaires par braquage", "C_GOUVERNES/04_CARTES": "Carte Mach × braquage",
@@ -51,6 +53,23 @@ def _axe(cle: str, spec: dict[str, Any]) -> dict[str, Any]:
             "unite": spec.get("unit", "-")}
 
 
+def _recette(tables: dict[str, pd.DataFrame]) -> dict[str, dict[str, float]] | None:
+    """Les entrées constantes de chaque table, si toutes sortent directement du modèle (les 19 entrées présentes).
+
+    C'est ce qu'il faut pour recalculer la famille à une autre valeur : le site envoie ces
+    entrées, plus l'abscisse et les conditions. Une famille calculée d'autre chose (équilibre,
+    dérivées) n'en a pas : le site ne propose pas de la recalculer.
+    """
+    from .aero import NOMS
+
+    recette = {}
+    for nom, t in tables.items():
+        if not set(NOMS) <= set(t.columns) or "idomai" not in t.columns or t.empty:
+            return None
+        recette[nom] = {k: float(t[k].iloc[0]) for k in NOMS if t[k].nunique(dropna=False) == 1}
+    return recette
+
+
 def _memes(a: dict[str, pd.DataFrame], b: dict[str, pd.DataFrame]) -> bool:
     return a.keys() == b.keys() and all(a[k] is b[k] for k in a)
 
@@ -68,7 +87,7 @@ class Registre:
     def ajouter(self, genre: str, section: str, sous: str, sources: dict[str, Any], y: dict[str, Any],
                 x: dict[str, Any], fp: dict[str, Any] | None = None, *, ordonnee: tuple[str, dict[str, Any]] | None = None,
                 crochets: Sequence[Any] = (), notes: Sequence[tuple[str, str]] = (), tirages: dict[str, pd.DataFrame] | None = None,
-                **extra: Any) -> dict[str, Any]:
+                vides: dict[str, str] | None = None, **extra: Any) -> dict[str, Any]:
         """Note une famille : ``sources`` de batch_plot, ``y``/``x``/``fp`` ses dictionnaires, ``crochets`` ses hooks.
 
         Deux appels du même dossier sur les mêmes tables (une carte par échelle de
@@ -76,7 +95,7 @@ class Registre:
         """
         cle_x, spec_x = next(iter(x.items()))
         dims = [{"col": k, "symbole": d["label"], "unite": d["unit"]} for k, d in (fp or {}).items()]
-        grandeurs = [self._grandeur(k, s, crochets, dict(notes)) for k, s in y.items()]
+        grandeurs = [self._grandeur(k, s, crochets, dict(notes), (vides or {}).get(k, "")) for k, s in y.items()]
         colonnes = dict.fromkeys([_axe(cle_x, spec_x)["col"], *(d["col"] for d in dims),
                                   *([ordonnee[1]["col_name"]] if ordonnee else []), "Equilibre"])
         colonnes.update(dict.fromkeys(q["col"] for q in grandeurs))
@@ -93,10 +112,15 @@ class Registre:
         famille: dict[str, Any] = {
             "id": base if rang == 1 else f"{base}_{rang}", "section": section,
             "titre": TITRES.get(f"{section}/{cle}") or TITRES.get(cle) or sous, "genre": genre,
-            "x": _axe(cle_x, spec_x), "grandeurs": grandeurs, "dims": dims, "fichiers": {},
+            "x": _axe(cle_x, spec_x), "grandeurs": grandeurs, "dims": dims, "fichiers": {}, "_fichiers": {},
             "sources": [{"conf": n, "col": {c: t[c] for c in colonnes if c in t}} for n, t in tables.items()],
             "_tables": tables, **extra,
         }
+        recette = _recette(tables)
+        if recette is not None:
+            for s in famille["sources"]:
+                s["recette"] = recette[s["conf"]]
+            famille["recette"] = True
         if ordonnee:
             famille["y"] = _axe(*ordonnee)
         if tirages:
@@ -114,22 +138,48 @@ class Registre:
         return famille
 
     @staticmethod
-    def _grandeur(cle: str, spec: dict[str, Any], crochets: Sequence[Any], notes: dict[str, str]) -> dict[str, Any]:
+    def _grandeur(cle: str, spec: dict[str, Any], crochets: Sequence[Any], notes: dict[str, str], vide: str) -> dict[str, Any]:
         reperes = [list(r) for h in crochets if isinstance(h, hb.Reperes) for k, rs in h.hlignes if k == cle for r in rs]
         isos = [[h.valeur, h.libelle] for h in crochets if isinstance(h, hb.IsoCarte) and h.colonne == spec["col_name"]]
         return {"cle": cle, **_axe(cle, spec), "note": notes.get(cle, ""), "reperes": reperes, "isos": isos,
-                "signe": spec.get("CARTO", {}).get("cmap") == sp.SIGNE["cmap"]}
+                "signe": spec.get("CARTO", {}).get("cmap") == sp.SIGNE["cmap"], "groupe": sp.GROUPES.get(cle) or (sp.GROUPE_EN_PLUS if str(spec.get("y_save_name", "")).endswith("_en_plus") else ""),
+                "vide": vide}
 
-    def figures(self, famille: dict[str, Any], y: dict[str, Any], ecrits: Sequence[Path], racine: Path) -> None:
-        """Les SVG du rapport qui montrent chaque grandeur, en chemins relatifs au site."""
+    def figures(self, famille: dict[str, Any], y: dict[str, Any], ecrits: Sequence[Path],
+                fp: dict[str, Any] | None, base: Path) -> None:
+        """Les SVG du rapport qui montrent chaque grandeur, chacun avec les conditions qu'il montre.
+
+        Un fichier de batch_plot est rangé par point de vol : ``…/M_0.8/ALPHA_5/CN_vs_dm.svg`` ;
+        une planche superposée sous ``SUPERPOSITION/`` (``…_by_M.svg``), sans la condition
+        superposée. Les dossiers ``<save_name>_<valeur>`` sous ``base`` (le dossier de la famille)
+        donnent donc les conditions ; le site ne montre que les figures des conditions affichées.
+        """
+        dossiers = {spec.get("save_name", cle.upper()): cle for cle, spec in (fp or {}).items()}
         for cle, spec in y.items():
-            liens = [p.relative_to(racine).as_posix() for p in ecrits
-                     if p.suffix == ".svg" and p.name.startswith(f"{spec['y_save_name']}_vs_")]
-            if liens:
-                famille["fichiers"].setdefault(cle, []).extend(sorted(liens))
+            nom = spec.get("y_save_name", spec["col_name"])
+            for p in sorted(Path(e) for e in ecrits):
+                if p.suffix != ".svg" or not p.name.startswith(f"{nom}_vs_"):
+                    continue
+                cond: dict[str, float] = {}
+                for morceau in p.parent.resolve().relative_to(base.resolve()).parts:
+                    prefixe, _, valeur = morceau.rpartition("_")
+                    if prefixe in dossiers:
+                        with contextlib.suppress(ValueError):  # un dossier qui ne porte pas de valeur
+                            cond[dossiers[prefixe]] = float(valeur)
+                famille["_fichiers"].setdefault(cle, []).append({
+                    "chemin": p.resolve(), "cond": cond, "superpose": "SUPERPOSITION" in p.parts,
+                    "zoom": "_ZOOM_" in p.stem})
 
-    def exporter(self) -> list[dict[str, Any]]:
-        return [{k: v for k, v in f.items() if not k.startswith("_")} for f in self.familles]
+    def exporter(self, dossier_site: Path | None = None) -> list[dict[str, Any]]:
+        """Les familles pour le site ; les chemins des figures, relatifs au dossier du site."""
+        sorties = []
+        for f in self.familles:
+            g = {k: v for k, v in f.items() if not k.startswith("_")}
+            if dossier_site is not None:
+                g["fichiers"] = {cle: [{**x, "chemin": Path(os.path.relpath(x["chemin"], dossier_site.resolve())).as_posix()}
+                                       for x in liste] for cle, liste in f["_fichiers"].items()}
+            sorties.append(g)
+        return sorties
 
 
 # -- silhouette -------------------------------------------------------------------
@@ -191,12 +241,13 @@ def tables_point(at: Any) -> dict[str, Any] | None:
     par_poids = {c.nom: a.s_ref / (c.masse * G0) for c in at.confs}
     vol, aero, stab, equil, man_, dyn, perf = ("Conditions", "Coefficients, gouvernes au neutre", "Stabilité", "Équilibre à cette incidence",
                                                "Manœuvre et palier", "Dynamique", "Performances")
+    amort = "Amortissements, gouvernes au neutre"
     d, e = "D_STABILITE/01_TANGAGE", "E_EQUILIBRE/01_EN_INCIDENCE"
     alpha_pol, i = "B_POLAIRES/01_INCIDENCE", sp.Y
     grandeurs = [
         _q("q", i("pdyn", "Pression dynamique", r"$q_\infty$", "Pa"), vol), _q("q", i("vitesse", "Vitesse", "$V$", "m/s"), vol),
-        *(_q("pol", s, aero, alpha_pol, k) for k, s in {"CA": sp.CA, "CN": sp.CN, "Cm": sp.CM, "Cz": sp.CZ_AERO, "Cx": sp.CX_AERO,
-                                                        "finesse": sp.FINESSE}.items()),
+        *(_q("pol", s, amort if sp.GROUPES.get(k, "").startswith("Amortissements") else aero, alpha_pol, k)
+          for k, s in {**at.coefficients, **sp.AXES_AERO}.items()),
         _q("pol", sp.XCP, aero, "D_STABILITE/03_CENTRE_DE_POUSSEE"),
         _q("der", sp.CNA, stab, d, "CNa"), _q("der", sp.CMA, stab, d, "Cma"), _q("der", sp.X_FOYER, stab, d, "x_foyer"),
         _q("der", sp.MARGE, stab, d, "marge", positif=True),
@@ -256,7 +307,7 @@ def ecrire_site(at: Any, chemin: Path, sections: Sequence[tuple[str, str, str]],
         "domaines": {"mach": dom.machs, "idomai": dom.idomai, "noms": dict(dom.noms)},
         "silhouette": image_silhouette(at.sil),
         "sections": [{"cle": s, "titre": t, "legende": x} for s, t, x in sections],
-        "familles": at.site.exporter(),
+        "familles": at.site.exporter(chemin.parent),
         "point": tables_point(at),
     }
     if date is not None:

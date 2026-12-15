@@ -4,18 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="cfd-validation @VERSION@">
+<link rel="icon" href="data:,">
 <title>@TITRE@</title>
 <style>
 @CSS@
 </style>
 </head>
 <body>
-<header><h1>@TITRE@</h1><span class="sous-titre">@SOUS_TITRE@ · @DATE@</span></header>
+<header><h1>@TITRE@</h1><span class="sous-titre">@SOUS_TITRE@ · @DATE@</span><span id="etat-notes"></span></header>
 <div id="app">
   <nav id="menu"></nav>
   <main id="vue"><noscript>Cette page a besoin de JavaScript (aucun accès réseau : tout est dans le fichier).</noscript></main>
 </div>
 <div id="infobulle"></div>
+<div id="impression"></div>
 <script type="application/json" id="donnees">@DONNEES@</script>
 @SCRIPTS@
 <script>CFDI.demarrerSite();</script>

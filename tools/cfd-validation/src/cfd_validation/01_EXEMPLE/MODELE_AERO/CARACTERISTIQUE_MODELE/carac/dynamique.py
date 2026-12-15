@@ -5,14 +5,21 @@ l'évolution de la trajectoire) :
 
 - **oscillation d'incidence** (mode court), état ``(α, q)`` ::
 
-      α̇ = Zα·α + q                     Zα = q∞·S·CZα / (m·V)          (CZα = −CNα)
-      q̇ = (Mα + Mα̇·Zα)·α + (Mq + Mα̇)·q  Mα = q∞·S·L·Cmα / Iyy
-                                       Mq = q∞·S·L²·Cmq / (2·V·Iyy), Mα̇ idem avec Cmα̇
+      α̇ = Zα·α + (1 + Zq)·q                  Zα = q∞·S·CZα / (m·V)          (CZα = −CNα)
+      q̇ = (Mα + Mα̇·Zα)·α + (Mq + Mα̇·(1 + Zq))·q
+                                             Zq = −q∞·S·L·CNq / (2·m·V²)
+                                             Mα = q∞·S·L·Cmα / Iyy
+                                             Mq = q∞·S·L²·Cmq / (2·V·Iyy), Mα̇ idem avec Cmα̇
 
 - **oscillation de lacet**, état ``(β, r)`` ::
 
-      β̇ = Yβ·β − r                     Yβ = q∞·S·CYβ / (m·V)
-      ṙ = (Nβ + Nβ̇·Yβ)·β + (Nr − Nβ̇)·r  Nβ = q∞·S·L·Cnβ / Izz, Nr, Nβ̇ idem
+      β̇ = Yβ·β + (Yr − 1)·r                  Yβ = q∞·S·CYβ / (m·V)
+      ṙ = (Nβ + Nβ̇·Yβ)·β + (Nr + Nβ̇·(Yr − 1))·r
+                                             Yr = q∞·S·L·CYr / (2·m·V²)
+                                             Nβ = q∞·S·L·Cnβ / Izz, Nr, Nβ̇ idem
+
+  ``Zq`` et ``Yr`` (les amortissements en force ``CNq`` et ``CYr``) sont en général petits devant 1 :
+  un modèle qui ne les a pas les rend à 0 et retrouve les formules classiques.
 
 - **roulis amorti** : ``ṗ = Lp·p``, constante de temps ``τ = −1/Lp``,
   ``Lp = q∞·S·L²·Clp / (2·V·Ixx)``.
@@ -32,7 +39,7 @@ import pandas as pd
 G0 = 9.80665
 
 
-def mode_deux_etats(a11: np.ndarray, a12: float, a21: np.ndarray, a22: np.ndarray) -> dict[str, np.ndarray]:
+def mode_deux_etats(a11: np.ndarray, a12: np.ndarray | float, a21: np.ndarray, a22: np.ndarray) -> dict[str, np.ndarray]:
     """Pulsation propre, amortissement, pôles d'une matrice 2×2 donnée élément par élément."""
     tr = a11 + a22
     det = a11 * a22 - a12 * a21
@@ -75,12 +82,16 @@ def modes(der: pd.DataFrame, q: pd.DataFrame, config: Any, s_ref: float) -> pd.D
     ma = qs * lref * d["Cma"] * deg / iyy
     mq = qs * lref**2 * d["Cmq"] / (2.0 * v * iyy)
     mad = qs * lref**2 * d["Cmap"] / (2.0 * v * iyy)
-    court = mode_deux_etats(za.to_numpy(), 1.0, (ma + mad * za).to_numpy(), (mq + mad).to_numpy())
+    zq = -qs * lref * d["CNq"] / (2.0 * m * v**2)
+    court = mode_deux_etats(za.to_numpy(), (1.0 + zq).to_numpy(), (ma + mad * za).to_numpy(),
+                            (mq + mad * (1.0 + zq)).to_numpy())
     yb = qs * d["CYb"] * deg / (m * v)
+    yr = qs * lref * d["CYr"] / (2.0 * m * v**2)
     nb = qs * lref * d["Cnb"] * deg / izz
     nr = qs * lref**2 * d["Cnr"] / (2.0 * v * izz)
     nbd = qs * lref**2 * d["Cnbp"] / (2.0 * v * izz)
-    lacet = mode_deux_etats(yb.to_numpy(), -1.0, (nb + nbd * yb).to_numpy(), (nr - nbd).to_numpy())
+    lacet = mode_deux_etats(yb.to_numpy(), (yr - 1.0).to_numpy(), (nb + nbd * yb).to_numpy(),
+                            (nr + nbd * (yr - 1.0)).to_numpy())
     lp = qs * lref**2 * d["Clp"] / (2.0 * v * ixx)
     out = d[["mach", "altitude", "pdyn", "vitesse", "idomai"]].copy()
     for prefixe, mode in (("tangage", court), ("lacet", lacet)):

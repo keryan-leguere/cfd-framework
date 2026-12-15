@@ -12,6 +12,8 @@ python caracteriser.py --vehicule autre.yaml --sortie /tmp/carte --jobs 4 --form
 python caracteriser.py --modele /chemin/MODELE_AERO         # un autre modèle de ce paquet
 python caracteriser.py --modele mon_modele.py:calcul_aero   # n'importe quelle fonction df → df
 python caracteriser.py --controler         # les conventions du modèle seulement
+python caracteriser.py --site-seul --servir   # le site servi en local, le modèle derrière
+python caracteriser.py --servir-seul       # sert la SORTIE déjà écrite, sans rien recalculer
 ```
 
 Le module compilé de `PYTHON/` doit être construit au préalable (`bash PYTHON/construire.sh`).
@@ -33,9 +35,17 @@ moments au CDG) sont vérifiées sur ses réponses ; une faute arrête le script
 ## Entrées
 
 **Le modèle** : 19 colonnes en entrée (`Mach`, `Altitude_m`, `alpha_deg`… `xcdg`… `PP3`), 26 en
-sortie (coefficients statiques, amortissements, totaux, efforts au CDG, `iDomai`). Noms, unités
-et signes : `INTERFACE.md`. La vitesse, la pression dynamique et les axes aérodynamiques
+sortie : les 13 coefficients — 6 statiques (`CA CN CY Cl Cm Cn`), 5 amortissements
+(`Clp CYr Cmq CNq Cnr`), 2 amortissements temporels (`Cmap Cnbp`) —, les 6 totaux, les efforts au
+CDG et `iDomai`. Noms, unités et signes : `INTERFACE.md`. D'autres coefficients se déclarent par
+`modele.coefficients_en_plus` et sont alors montrés comme les autres. La vitesse, la pression
+dynamique (atmosphère standard, `Altitude_m` = altitude pression) et les axes aérodynamiques
 (`Cx`, `Cz`, finesse) sont calculés ici.
+
+Le modèle de l'exemple est **fictif** et incomplet : son Fortran n'a ni `CYr` ni `CNq`, que la
+surcouche rend nuls. Tout ce qui suit est écrit pour un modèle complet. Une grandeur nulle ou
+absente n'arrête rien : elle est nommée dans le bilan (« identiquement nul, sans figure »), et le
+site la montre grisée.
 
 **`vehicule.yaml`** : ce que le modèle aéro ne sait pas. Chaque section est **facultative**.
 Si elle est absente ou incomplète, le script émet un avertissement, saute les figures qui en
@@ -49,7 +59,7 @@ dépendent et va au bout. Les avertissements sont repris dans `SORTIE/RESUME.txt
 | `structure` | `nz_max` admissible (g) | pas d'iso-ligne structurale sur les cartes |
 | `propulsion` | poussée (N), durée (s), Isp (s) | pas d'excès de poussée, de Δv ni de Breguet |
 | `maquette` | CAO STEP/STL lue avec les conventions **cfd-trajcast** (`unite`, `axe_nez`, `axe_haut`, `longueur_imposee`) ; la pointe avant est posée en x = 0 | figures sans silhouette |
-| `etude` | grilles : Mach, Mach des polaires, altitudes, α, β, braquages, tirages | valeurs par défaut |
+| `etude` | grilles : Mach, Mach des polaires, altitudes, α, β, incidences des polaires en β (`alpha_derapage`), braquages, tirages | valeurs par défaut |
 
 **Repère** de `vehicule.yaml`, des figures et du site : origine au **nez**, axes corps **FRD** — x
 vers l'avant, donc négatif le long du corps, y à droite, z vers le bas. C'est aussi celui de
@@ -69,13 +79,24 @@ un navigateur, sans réseau ni serveur. Il contient les mêmes tables que les fi
 ```bash
 python caracteriser.py --site-seul     # le site et RESUME.txt, sans tracer de figure (30 s)
 python caracteriser.py --sans-site     # les figures sans le site
+python caracteriser.py --servir        # à la fin, sert SORTIE/ sur http://127.0.0.1:8765/
+python caracteriser.py --servir-seul   # sert la SORTIE existante (--port N, --sans-navigateur)
 ```
+
+**Deux façons de l'ouvrir.** Comme fichier (double-clic), il montre ce qui a été calculé, et
+garde commentaires et rapport dans le navigateur. **Servi** par `--servir`, il a le modèle
+derrière : on y ajoute une valeur de Mach (ou de toute condition) à soi, ou une courbe à entrées
+données à la main, et les notes vont dans `SORTIE/ANNOTATIONS.json`. Le serveur n'écoute que
+sur 127.0.0.1 (`carac/serveur.py`).
 
 | Page | Ce qu'on y fait |
 |:--|:--|
 | **Vue d'ensemble** | silhouette avec CDG et foyers, avertissements, chiffres clés par section, identité |
 | **Point de vol** | trois curseurs (Mach, altitude, incidence) : tout ce que le modèle dit du point, configuration par configuration, et le foyer et le centre de poussée qui bougent sur la silhouette |
-| **Courbes** | toutes les grandeurs d'une famille côte à côte, puis une en grand : condition au choix ou **superposée**, configurations à cocher, **écart** entre les deux, valeurs au curseur, zoom par glisser, tableau de valeurs à copier ou enregistrer (CSV), figure en SVG |
+| **Courbes** | **tous les coefficients**, rangés par groupe (statiques, amortissements, amortissements temporels, axes aérodynamiques) : tous côte à côte, ceux d'un groupe, ou un en grand ; condition au choix ou **superposée**, configurations à cocher, **écart** entre les deux, valeurs au curseur, zoom par glisser, tableau de valeurs à copier ou enregistrer (CSV), figure en SVG ; **figures du rapport de la vue** (seulement celles de la grandeur et des conditions affichées, en vignettes) |
+| **Calculer d'autres points** (servi) | une valeur de condition de plus (un Mach à 0,87…), calculée sur toute la grille de la famille et ajoutée aux boutons (marquée `*`) ; ou une **courbe à entrées données** : les 19 entrées du modèle pré-remplies avec la vue, à modifier à la main |
+| **Notes** | sous chaque vue : un commentaire, des **épingles** posées sur un point du graphique, « Ajouter au rapport » ; page *Commentaires* : toutes les vues annotées, export et import JSON |
+| **Rapport PDF** | page de garde à remplir, sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles ; aperçu, puis « Imprimer / enregistrer en PDF » (le navigateur fait le PDF) |
 | **Cartes** | un panneau par configuration, échelle commune, panneau d'écart, iso-ligne à la valeur voulue ; un clic place les deux **coupes** tracées dessous |
 | **Foyers et CDG**, **pôles** | curseur de Mach sur la silhouette et marges en tableau ; pôles par altitude, amortissement au survol |
 | **Dispersions** | faisceau des tirages et bande à ± 2 écarts-types, en valeur ou en **écart au nominal** |
@@ -99,12 +120,12 @@ On trouve aussi `CARTE_IDENTITE.html`, le site, `CARTE_IDENTITE.pdf`, toutes les
 | | Section | Figures |
 |:--|:--|:--|
 | A | Identité | **carte d'identité** : silhouette cotée, CDG, foyer, géométrie, masses, chiffres clés ; **domaine du modèle** : `idomai` le long du Mach par configuration, bornes des paramètres |
-| B | Polaires | CA, CN, Cm, Cz, Cx, finesse vs α ; CY, Cn, Cl vs β ; **CA0(M)** avec zoom transsonique ; cartes M × α de CA, CN, Cm (avec panneau d'écart entre configurations) |
-| C | Gouvernes | braquage en tangage : Cm, CN, ΔCm vs δm (butées hachurées) ; braquage en lacet : Cn, CY, Cm vs δn ; **polaires en α repliées par δm** (une planche par Mach, une courbe par braquage tous les 5° dans la butée, seulement les grandeurs que δm fait varier — les autres sont nommées dans le bilan) ; carte M × δm de ΔCm |
+| B | Coefficients aérodynamiques | **les 13 coefficients** (et ceux déclarés en plus), avec Cz, Cx, finesse, vs α ; vs β à plusieurs incidences ; vs M (**CA0(M)**) avec zoom transsonique ; cartes M × α de chacun (avec panneau d'écart entre configurations) |
+| C | Gouvernes | braquage en tangage : tous les coefficients et ΔCm vs δm (butées hachurées) ; braquage en lacet : tous vs δn ; **polaires en α repliées par δm** (une planche par Mach, une courbe par braquage tous les 5° dans la butée, seulement les grandeurs que δm fait varier — les autres sont nommées dans le bilan) ; carte M × δm de ΔCm |
 | D | Stabilité statique | CNα, Cmα, Cmq, Cmδm, CNδm, **foyer x_F(M)**, **marge statique** (calibres) ; stabilité de route : CYβ, Cnβ, Clβ, Cnδn, marge de route ; centre de poussée x_CP(α) ; **diagramme de stabilité** (foyers et CDG le long du corps, silhouette au-dessus). Silhouette avec CDG et foyer **en encart en haut à droite** des figures de moment et de stabilité |
 | E | Équilibrage | δm_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq vs α_eq (butées hachurées) ; les mêmes vs δm_eq ; nz_eq vs δm_eq par altitude ; **polaire équilibrée** Cz_eq(Cx_eq) avec iso-finesses ; carte M × α_eq de δm_eq avec l'iso-butée ; gains dα/dδm et dnz/dδm |
 | F | Manœuvrabilité | **carte nz_eq max** (M × Z), nz admissible en trait blanc ; α_eq max et δm_eq max vs M ; nz_eq max vs M par altitude ; **vol en palier** : cartes α et δm requis |
-| G | Stabilité dynamique | oscillation d'incidence (pulsation, amortissement, période), oscillation de lacet, constante de temps de roulis vs M par altitude ; cartes M × Z ; **lieu des pôles** |
+| G | Stabilité dynamique | oscillation d'incidence (pulsation, amortissement, période ; CNq compris), oscillation de lacet (CYr compris), constante de temps de roulis vs M par altitude ; cartes M × Z ; **lieu des pôles** |
 | H | Performances | traînée D₀(M) contre la poussée ; carte d'excès de poussée ; finesse max équilibrée et son α ; **carte de portée de Breguet** ; distance de planée ; Δv de Tsiolkovski |
 | I | Dispersions | polaires CA, CN, Cm avec le faisceau des tirages et la bande ±σ de la loi (cfd-dispersion) |
 
@@ -145,7 +166,8 @@ carac/
   silhouette.py     CAO → silhouette de profil (cfd-trajcast), symboles CDG et foyer
   planches.py       planches dessinées à la main : identité, domaine, diagramme, pôles
   figures.py        l'atelier : une méthode par section
-  site.py           les mêmes tables → le site (silhouette, point de vol, familles)
+  site.py           les mêmes tables → le site (silhouette, point de vol, familles, figures par condition)
+  serveur.py        le site servi en local : api/etat, api/calcul (le modèle), api/annotations
 ```
 
 Les tests sont dans `tests/test_caracteristique_modele.py` :
@@ -155,6 +177,9 @@ Les tests sont dans `tests/test_caracteristique_modele.py` :
 - les modules de calcul sur des cas faits à la main (racine d'équilibre, foyer et marge, mode
   à deux états, point à la butée, niveaux) ;
 - le script en mode rapide sur le vrai modèle, y compris avec un `vehicule.yaml` réduit à une
-  masse et un CDG, pour vérifier qu'il va au bout.
+  masse et un CDG, pour vérifier qu'il va au bout ;
+- le site : recette de recalcul, figures rattachées à leurs conditions, serveur (calcul identique
+  à `Aero.calculer`, refus des requêtes mal formées, notes écrites et relues). Les scripts du
+  site sans DOM ont leurs tests node : `node tests/caracterisation_js/executer.js`.
 
 `00_PLAN.md` est le plan initial. Ce README décrit ce qui est produit.

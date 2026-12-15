@@ -309,8 +309,11 @@ quel amortissement, et si le roulis peut entretenir l'oscillation. Pour une
 fusée, elle est aussi importante que la marge statique.
 
 Les dérivées d'amortissement (Clp, Cmq, Cmα̇, Cnr, Cnβ̇) sont cinq tables en Mach du
-Fortran (`DOC/01_SOURCES.md` § 5), vérifiées par les tests 01 à 03 comme les autres. Il
-manque `Cl_δ`, ou le calage des ailerons, pour une fusée mise en roulis.
+Fortran (`DOC/01_SOURCES.md` § 5), vérifiées par les tests 01 à 03 comme les autres. Le
+Fortran est fictif, donc incomplet. La forme standard de la surcouche compte cinq
+amortissements, `Clp, CYr, Cmq, CNq, Cnr`, plus les deux temporels `Cmap, Cnbp`. Ce code n'a
+ni `CYr` ni `CNq`, que la surcouche rend nuls, et il lui manque `Cl_δ`, ou le calage des
+ailerons, pour une fusée mise en roulis.
 
 Les modes à regarder sont les suivants.
 

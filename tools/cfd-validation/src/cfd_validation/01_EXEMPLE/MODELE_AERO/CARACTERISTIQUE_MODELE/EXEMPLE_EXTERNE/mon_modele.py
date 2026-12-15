@@ -54,11 +54,15 @@ def calcul_aero(df: pd.DataFrame) -> pd.DataFrame:
     t = np.where(h < 11000.0, 288.15 - 0.0065 * h, 216.65)
     p = np.where(h < 11000.0, 101325.0 * (t / 288.15) ** 5.25588, 22632.06 * np.exp(-(h - 11000.0) / 6341.62))
     v = df["Mach"] * np.sqrt(1.4 * 287.05287 * t)
-    clp, cmq, cnr, cmap, cnbp = -1.5, -900.0, -900.0, -150.0, 150.0
+    # les cinq amortissements, puis les deux temporels ; CNq et CYr : l'empennage, derrière le CDG,
+    # voit une incidence locale qui grandit quand le nez monte (q > 0) — force vers le haut
+    clp, cyr, cmq, cnq, cnr, cmap, cnbp = -1.5, 250.0, -900.0, 250.0, -900.0, -150.0, 150.0
     k = np.radians(1.0) * LREF / (2.0 * v)
+    cn_tot = -cz + cnq * df["Q_deg"] * k
+    cy_tot = cy + cyr * df["R_deg"] * k
     cl_tot = cl + clp * df["P_deg"] * k
     cm_tot = cm + (cmq * df["Q_deg"] + cmap * df["alpha_point"]) * k
-    cn_tot = cn + (cnr * df["R_deg"] + cnbp * df["beta_point"]) * k
+    cln_tot = cn + (cnr * df["R_deg"] + cnbp * df["beta_point"]) * k
 
     # 4. Les sorties, aux noms et aux signes standard : CA = −CX, CN = −CZ.
     qs = 0.5 * p / (287.05287 * t) * v**2 * SREF
@@ -66,9 +70,9 @@ def calcul_aero(df: pd.DataFrame) -> pd.DataFrame:
               & (df["DM"].abs() <= 20.0) & (df["DN"].abs() <= 20.0))
     return pd.DataFrame({
         "CA": -cx, "CN": -cz, "CY": cy, "Cl": cl, "Cm": cm, "Cn": cn,
-        "Clp": clp, "Clr": 0.0, "Cmq": cmq, "Cnp": 0.0, "Cnr": cnr, "Cmap": cmap, "Cnbp": cnbp,
-        "CA_tot": -cx, "CN_tot": -cz, "CY_tot": cy, "Cl_tot": cl_tot, "Cm_tot": cm_tot, "Cn_tot": cn_tot,
-        "Fx": qs * cx, "Fy": qs * cy, "Fz": qs * cz,
-        "Mx": qs * LREF * cl_tot, "My": qs * LREF * cm_tot, "Mz": qs * LREF * cn_tot,
+        "Clp": clp, "CYr": cyr, "Cmq": cmq, "CNq": cnq, "Cnr": cnr, "Cmap": cmap, "Cnbp": cnbp,
+        "CA_tot": -cx, "CN_tot": cn_tot, "CY_tot": cy_tot, "Cl_tot": cl_tot, "Cm_tot": cm_tot, "Cn_tot": cln_tot,
+        "Fx": qs * cx, "Fy": qs * cy_tot, "Fz": -qs * cn_tot,
+        "Mx": qs * LREF * cl_tot, "My": qs * LREF * cm_tot, "Mz": qs * LREF * cln_tot,
         "iDomai": np.where(dedans, np.where(df["Mach"] < 1.0, 1, 2), 0),
     }, index=df.index)

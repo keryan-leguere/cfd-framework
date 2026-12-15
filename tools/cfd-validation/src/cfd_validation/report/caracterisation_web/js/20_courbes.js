@@ -10,6 +10,7 @@
  *   obliques: [{ pente, texte }],                                 droites par l'origine (iso-finesse)
  *   series:  [{ nom, couleur, tirets, largeur, opacite, x, y, muette }]   muette : hors lecture au curseur
  *   points:  [{ x, y, couleur, forme, info }]
+ *   epingles: [{ x, y, n, texte }]                               annotations de l'utilisateur, numérotées
  * }
  * Retourne { svg, ex, ey, cadre: {x0, x1, y0, y1} }.
  */
@@ -131,12 +132,29 @@
     });
     t.push('</g>');
     o.push(t.join(''));
+    o.push(CFDI.dessinEpingles(spec.epingles, ex, ey, { x0: x0, x1: x1, y0: y0, y1: y1 }));
     o.push('<rect class="cadre" x="' + x0 + '" y="' + y1 + '" width="' + (x1 - x0) + '" height="' + (y0 - y1) + '"/>');
     o.push('<text class="titre-axe" x="' + r((x0 + x1) / 2) + '" y="' + (H - (petit ? 6 : 10)) + '" text-anchor="middle">' + CFDI.libelleSvg(spec.x.titre || '') + '</text>');
     o.push('<text class="titre-axe" transform="translate(' + (petit ? 12 : 16) + ' ' + r((y0 + y1) / 2) + ') rotate(-90)" text-anchor="middle">' +
            CFDI.libelleSvg((spec.y && spec.y.titre) || '') + '</text>');
     o.push('<g class="lecture"></g><rect class="cible" x="' + x0 + '" y="' + y1 + '" width="' + (x1 - x0) + '" height="' + (y0 - y1) + '"/></svg>');
     return { svg: o.join(''), ex: ex, ey: ey, dx: dx, dy: dy, cadre: { x0: x0, x1: x1, y0: y0, y1: y1 } };
+  };
+
+  /** Les épingles d'un graphique (courbes ou carte) : une pastille numérotée, son texte au survol. */
+  CFDI.dessinEpingles = function (epingles, ex, ey, cadre) {
+    var o = [];
+    (epingles || []).forEach(function (p) {
+      if (!CFDI.fini(p.x) || !CFDI.fini(p.y)) return;
+      var a = ex(p.x), b = ey(p.y);
+      if (a < cadre.x0 - 1 || a > cadre.x1 + 1 || b < cadre.y1 - 1 || b > cadre.y0 + 1) return;
+      o.push('<g class="epingle" data-epingle="' + E(p.id || '') + '"><title>' + E(p.n + '. ' + (p.texte || '')) + '</title>' +
+             '<line x1="' + r(a) + '" y1="' + r(b) + '" x2="' + r(a + 9) + '" y2="' + r(b - 13) + '"/>' +
+             '<circle cx="' + r(a) + '" cy="' + r(b) + '" r="2.4"/>' +
+             '<circle class="pastille" cx="' + r(a + 12) + '" cy="' + r(b - 16) + '" r="8.5"/>' +
+             '<text x="' + r(a + 12) + '" y="' + r(b - 12.4) + '" text-anchor="middle">' + p.n + '</text></g>');
+    });
+    return o.join('');
   };
 
   /** Ce que valent les courbes à l'abscisse échantillonnée la plus proche de x : { x, lignes: [{ serie, y }] }. */

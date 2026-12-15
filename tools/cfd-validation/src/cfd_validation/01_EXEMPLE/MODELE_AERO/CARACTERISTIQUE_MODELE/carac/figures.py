@@ -38,7 +38,8 @@ from . import stabilite as st
 #: Sections, dans l'ordre du rapport : (dossier, titre, légende de la page de garde).
 SECTIONS = (
     ("A_IDENTITE", "Identité", "Carte d'identité, domaine du modèle"),
-    ("B_POLAIRES", "Coefficients statiques", "Polaires en incidence et en dérapage, CA0, cartes Mach × α"),
+    ("B_POLAIRES", "Coefficients aérodynamiques",
+     "Tous les coefficients (statiques, amortissements) en incidence, en dérapage et en Mach ; cartes Mach × α"),
     ("C_GOUVERNES", "Gouvernes", "Efficacité des braquages en tangage et en lacet"),
     ("D_STABILITE", "Stabilité statique", "Gradients, foyer, marges, centre de poussée"),
     ("E_EQUILIBRE", "Équilibrage", "Braquage, incidence, traînée, finesse et facteur de charge à l'équilibre"),
@@ -53,6 +54,13 @@ NOTES = (
     ("Cm", "moments au CDG de chaque configuration"),
     ("Cn", "moments au CDG de chaque configuration"),
     ("Cl", "moments au CDG de chaque configuration"),
+    ("Clp", "par vitesse réduite P·L/2V (rad)"),
+    ("CYr", "par vitesse réduite R·L/2V (rad)"),
+    ("Cmq", "par vitesse réduite Q·L/2V (rad), au CDG"),
+    ("CNq", "par vitesse réduite Q·L/2V (rad)"),
+    ("Cnr", "par vitesse réduite R·L/2V (rad), au CDG"),
+    ("Cmap", "par (dα/dt)·L/2V (rad), au CDG"),
+    ("Cnbp", "par (dβ/dt)·L/2V (rad), au CDG"),
     ("dCm_dm", "ΔCm = Cm(δm) − Cm(0), au CDG"),
     ("Cma", "au CDG"),
     ("Cnb", "au CDG"),
@@ -82,6 +90,19 @@ class Bilan:
         self.chiffres.append((_virgule(libelle), _virgule(valeur)))
 
 
+def _zeros() -> Any:
+    """Le trait à zéro des coefficients statiques signés (pas des amortissements : il écraserait leur échelle)."""
+    return hb.Reperes(tuple((k, ((0.0, ""),)) for k in ("CN", "CY", "Cl", "Cm", "Cn")))
+
+
+def _notes(cles: Sequence[str], texte: str) -> tuple[tuple[str, str], ...]:
+    """``NOTES``, avec ``texte`` ajouté à la note de chacune des ``cles`` (après la sienne, s'il y en a une)."""
+    notes = dict(NOTES)
+    for cle in cles:
+        notes[cle] = f"{notes[cle]} ; {texte}" if cle in notes else texte
+    return tuple(notes.items())
+
+
 def _virgule(texte: str) -> str:
     """« 0.56 à 0.58 » → « 0,56 à 0,58 » ; « 1.2e-05 » → « 1,2e−05 »."""
     texte = re.sub(r"(?<=\d)\.(?=\d)", ",", texte)
@@ -104,6 +125,8 @@ class Atelier:
         self.confs = list(v.configurations.values())
         self.bilans: dict[str, Bilan] = {}
         self._cache: dict[str, Any] = {}
+        #: tous les coefficients aéro du modèle (forme standard et ``coefficients_en_plus``)
+        self.coefficients = sp.coefficients(aero.source.en_plus)
         machs = np.asarray(self.g.mach, dtype=float)
         self.domaines = hb.Domaines(tuple(machs), tuple(int(i) for i in aero.domaine_mach(machs)),
                                     tuple(sorted({0: "hors domaine", **aero.domaines}.items())))
@@ -153,9 +176,11 @@ class Atelier:
         """
         if not sources:
             return []
+        vides = self._vides(sources, y)
         famille = self.site.ajouter("courbes", section, sous, sources, y, x, fp, crochets=crochets, notes=notes,
-                                    tirages=tirages)
-        if not self.figures:
+                                    tirages=tirages, vides=vides)
+        y = self._a_tracer(section, famille, y, vides)
+        if not self.figures or not y:
             return []
         from cfd_plot import FoldSpec, batch_plot
 
@@ -169,7 +194,7 @@ class Atelier:
                             flight_point_dict=fp if fp is not None else {},
                             output_base=self.racine / section / sous, style_profile="paper", formats=self.formats,
                             on_before_save=hooks, report=False, n_jobs=self.n_jobs, fold=fold)
-        self.site.figures(famille, y, ecrits, self.racine)
+        self.site.figures(famille, y, ecrits, fp, self.racine / section / sous)
         return self._enregistrer(section, ecrits, prefere="SUPERPOSITION" if superpose else None)
 
     def _cartes(self, section: str, sous: str, sources: dict[str, Any], y: dict[str, Any], x: dict[str, Any],
@@ -179,10 +204,12 @@ class Atelier:
         """batch_carto avec niveaux ronds ; ``lignes_tous`` = une iso-ligne étiquetée toutes les n bandes."""
         if not sources:
             return []
+        vides = self._vides(sources, y)
         famille = self.site.ajouter("carte", section, sous, sources, y, {paire[0]: x[paire[0]]}, fp,
                                     ordonnee=(paire[1], x[paire[1]]), crochets=crochets, manquant=manquant,
-                                    non_equilibre=non_equilibre)
-        if not self.figures:
+                                    non_equilibre=non_equilibre, vides=vides)
+        y = self._a_tracer(section, famille, y, vides)
+        if not self.figures or not y:
             return []
         from cfd_plot import batch_carto
 
@@ -212,8 +239,43 @@ class Atelier:
                              style_profile="paper", formats=self.formats,
                              on_before_save=[*crochets, hb.SousTitreCarte()],
                              report=False, n_jobs=self.n_jobs)
-        self.site.figures(famille, y, ecrits, self.racine)
+        self.site.figures(famille, y, ecrits, fp, self.racine / section / sous)
         return self._enregistrer(section, ecrits)
+
+    @staticmethod
+    def _vides(sources: dict[str, Any], y: dict[str, Any]) -> dict[str, str]:
+        """Les grandeurs sans rien à montrer : ``{clé: "identiquement nul" | "aucune valeur"}``.
+
+        Un coefficient que le modèle rend à 0 (``CNq`` d'un code sans amortissement en force),
+        ou nul par symétrie sur la famille (``CY`` en incidence pure) : sa figure serait une
+        droite à zéro. Le site la garde, avec cette mention ; les figures la sautent, et le
+        bilan de la section le dit.
+        """
+        doublons = sp.doublons_de_casse(y)
+        if doublons:
+            raise ValueError(f"noms de fichiers égaux à la casse près, un seul fichier sur Windows ou macOS : "
+                             f"{', '.join(doublons)} — donner un « save » distinct (specs.Y)")
+        vides = {}
+        for cle, spec in y.items():
+            morceaux = [s["df"][spec["col_name"]].to_numpy(dtype=float) for s in sources.values()
+                        if spec["col_name"] in s["df"]]
+            valeurs = np.concatenate(morceaux) if morceaux else np.array([])
+            finies = valeurs[np.isfinite(valeurs)]
+            if finies.size == 0:
+                vides[cle] = "aucune valeur"
+            elif not np.any(finies != 0.0):
+                vides[cle] = "identiquement nul"
+        return vides
+
+    def _a_tracer(self, section: str, famille: dict[str, Any], y: dict[str, Any], vides: dict[str, str]) -> dict[str, Any]:
+        """Les grandeurs de ``y`` qui ont une figure ; les autres sont nommées dans le bilan."""
+        if vides:
+            par_motif: dict[str, list[str]] = {}
+            for cle, motif in vides.items():
+                par_motif.setdefault(motif, []).append(cle)
+            for motif, cles in par_motif.items():
+                self._bilan(section).chiffre(f"{famille['titre']} : {motif}, sans figure", ", ".join(cles))
+        return {cle: spec for cle, spec in y.items() if cle not in vides}
 
     @staticmethod
     def _valeurs(spec: dict[str, Any], sources: dict[str, Any]) -> np.ndarray:
@@ -332,28 +394,25 @@ class Atelier:
         self._dossier(s)
         a, g = self.aero, self.g
         fp = {"mach": sp.FP_MACH}
+        coeffs = self.coefficients
+        zeros = _zeros()
         tables = self.polaires_alpha()
-        self._courbes(s, "01_INCIDENCE", self._sources(tables),
-                      {"CA": sp.CA, "CN": sp.CN, "Cm": sp.CM, "Cz": sp.CZ_AERO, "Cx": sp.CX_AERO,
-                       "finesse": sp.FINESSE},
-                      {"alpha": sp.ALPHA}, fp, superpose="mach",
-                      crochets=[hb.Reperes((("Cm", ((0.0, ""),)), ("CN", ((0.0, ""),)))), *self._encart(("Cm",))])
-        beta = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, beta=g.beta)) for c in self.confs}
-        self._courbes(s, "02_DERAPAGE", self._sources(beta), {"CY": sp.CY, "Cn": sp.CNL, "Cl": sp.CL_ROULIS},
-                      {"beta": sp.BETA}, fp, superpose="mach", notes=(*NOTES, ("CY", "α = 0")),
-                      crochets=[hb.Reperes((("Cn", ((0.0, ""),)),))])
+        self._courbes(s, "01_INCIDENCE", self._sources(tables), {**coeffs, **sp.AXES_AERO},
+                      {"alpha": sp.ALPHA}, fp, superpose="mach", crochets=[zeros, *self._encart(("Cm",))],
+                      notes=_notes(("CY", "Cl", "Cn"), "β = 0, gouvernes au neutre"))
+        beta = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=g.alpha_derapage, beta=g.beta))
+                for c in self.confs}
+        self._courbes(s, "02_DERAPAGE", self._sources(beta), dict(coeffs), {"beta": sp.BETA},
+                      {"mach": sp.FP_MACH, "alpha": sp.FP_ALPHA}, superpose="mach", crochets=[zeros])
         from cfd_plot import ZoomSpec
 
         ca0 = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach)) for c in self.confs}
         mach_zoom = {**sp.MACH, "zoom": ZoomSpec(xlim=(0.7, 1.3), name="TRANSSONIQUE", label="Zoom transsonique")}
-        self._courbes(s, "03_CA0", self._sources(ca0), {"CA0": sp.CA0}, {"mach": mach_zoom},
-                      crochets=[self.domaines], notes=(("CA0", "α = β = 0, gouvernes au neutre ; propulsion de "
-                                                               "chaque configuration"),))
+        self._courbes(s, "03_MACH", self._sources(ca0), {"CA0": sp.CA0, **{k: v for k, v in coeffs.items() if k != "CA"}},
+                      {"mach": mach_zoom}, crochets=[self.domaines, zeros],
+                      notes=_notes(("CA0", *coeffs), "α = β = 0, gouvernes au neutre ; propulsion de chaque configuration"))
         carte = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach, alpha=g.alpha)) for c in self.confs}
-        sources = self._sources(carte)
-        self._cartes(s, "04_CARTES", sources, {"CN": sp.CN, "CA": sp.CA}, {"mach": sp.MACH, "alpha": sp.ALPHA},
-                     ("mach", "alpha"))
-        self._cartes(s, "04_CARTES", sources, {"Cm": sp.CM}, {"mach": sp.MACH, "alpha": sp.ALPHA},
+        self._cartes(s, "04_CARTES", self._sources(carte), dict(coeffs), {"mach": sp.MACH, "alpha": sp.ALPHA},
                      ("mach", "alpha"), delta=True)
         b = self._bilan(s)
         for c in self.confs:
@@ -377,22 +436,24 @@ class Atelier:
             t["dCm_dm"] = t["Cm"] - t.groupby(["mach", "alpha"])["Cm"].transform(
                 lambda serie, t=t: serie[t.loc[serie.index, "dm"] == 0.0].iloc[0])
             dm[c.nom] = t
-        self._courbes(s, "01_TANGAGE", self._sources(dm), {"Cm": sp.CM, "CN": sp.CN, "dCm_dm": sp.DCM_DM},
+        coeffs = self.coefficients
+        zeros = _zeros()
+        self._courbes(s, "01_TANGAGE", self._sources(dm), {**coeffs, "dCm_dm": sp.DCM_DM},
                       {"dm": sp.DM}, {"mach": sp.FP_MACH, "alpha": sp.FP_ALPHA}, superpose="alpha",
-                      crochets=[*crochets_dm, hb.Reperes((("Cm", ((0.0, ""),)),))])
+                      crochets=[*crochets_dm, zeros])
         dn = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=5.0, beta=[0.0, 5.0], dn=g.braquage))
               for c in self.confs}
         butee_dn = self.v.butees.get("dn")
-        self._courbes(s, "02_LACET", self._sources(dn), {"Cn": sp.CNL, "CY": sp.CY, "Cm": sp.CM},
+        self._courbes(s, "02_LACET", self._sources(dn), dict(coeffs),
                       {"dn": sp.DN}, {"mach": sp.FP_MACH, "beta": sp.PDV(r"$\beta$", "BETA", "°")},
-                      superpose="beta", notes=(*NOTES, ("CY", "α = 5°")),
-                      crochets=[hb.Butees(butee_dn, x_keys=("dn",))] if butee_dn else [])
+                      superpose="beta", notes=_notes(tuple(coeffs), "α = 5°"),
+                      crochets=[*([hb.Butees(butee_dn, x_keys=("dn",))] if butee_dn else []), zeros])
         # polaires en incidence, une courbe par braquage en tangage (planche repliée par δm, une par Mach)
         niveaux = self._niveaux_braquage(g.braquage, butee)
         polaires = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=g.alpha, dm=niveaux))
                     for c in self.confs}
         # seules les grandeurs que δm fait bouger : sinon les courbes se confondent et la planche trompe
-        candidates = {"CN": sp.CN, "CA": sp.CA, "Cm": sp.CM, "finesse": sp.FINESSE}
+        candidates = {**coeffs, "finesse": sp.FINESSE}
         sans_effet = [cle for cle in candidates if not self._depend_de(polaires, cle, "dm", ("mach", "alpha"))]
         tracees = {cle: spec for cle, spec in candidates.items() if cle not in sans_effet}
         if tracees:

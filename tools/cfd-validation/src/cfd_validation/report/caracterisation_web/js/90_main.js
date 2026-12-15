@@ -3,19 +3,28 @@
  *
  * Tout l'état de la vue est dans le hash de l'URL (#page=…&f=…&g=…&d.mach=0.8) : un lien montre
  * exactement ce qu'on a regardé, « Précédent » défait la dernière action.
+ *
+ * Ce que l'utilisateur ajoute (commentaires, épingles, rapport, calculs) est « l'état utilisateur »
+ * de 50_notes.js : gardé dans le navigateur, et dans SORTIE/ANNOTATIONS.json quand le site est servi
+ * par `caracteriser.py --servir` — qui, seul, peut aussi appeler le modèle (70_calcul.js).
  */
 (function (g) {
   'use strict';
   var CFDI = g.CFDI, E = CFDI.echapper, nb = CFDI.nb;
   var D, etat, CONFS = {}, FAMILLES = {}, graphes = [];
+  /* état utilisateur, serveur (api/etat) ou null, largeur imposée pendant l'impression */
+  var U, SERVEUR = null, IMPRESSION = null, CLE_LOCALE = '', attenteEnvoi = null, MODE_EPINGLE = false, VUE = {};
+  /* saisies en cours du formulaire de calcul, par famille ; message du dernier calcul */
+  var SAISIE = {}, MESSAGE = {};
+  var COULEURS_AJOUT = ['#111111', '#8E44AD', '#16A085', '#C0392B', '#2C3E50', '#B7950B'];
   /* le trait porte la configuration quand la couleur porte la condition */
   var TRAITS = ['', '7 4', '2 3', '9 3 2 3', '12 4', '4 2'];
 
   /* ------------------------------------------------------------------ état */
 
-  function lireEtat() {
+  function lireEtat(hash) {
     var e = { d: {} };
-    location.hash.replace(/^#/, '').split('&').forEach(function (kv) {
+    (hash === undefined ? location.hash : hash).replace(/^#/, '').split('&').forEach(function (kv) {
       var i = kv.indexOf('=');
       if (i < 0) return;
       var k = decodeURIComponent(kv.slice(0, i)), v = decodeURIComponent(kv.slice(i + 1));
@@ -64,6 +73,9 @@
     function lien(h, texte, actif, classe) { o.push('<a class="' + (classe || '') + (actif ? ' actif' : '') + '" href="' + E(h) + '">' + texte + '</a>'); }
     lien('#page=accueil', 'Vue d’ensemble', etat.page === 'accueil');
     if (D.point) lien('#page=point', 'Point de vol', etat.page === 'point');
+    var nn = CFDI.vuesAnnotees(U).length, nr = U.rapport.elements.length;
+    lien('#page=notes', 'Commentaires' + (nn ? ' <span class="compte">' + nn + '</span>' : ''), etat.page === 'notes');
+    lien('#page=rapport', 'Rapport PDF' + (nr ? ' <span class="compte">' + nr + '</span>' : ''), etat.page === 'rapport');
     (D.sections || []).forEach(function (s) {
       var f = D.familles.filter(function (x) { return x.section === s.cle; });
       if (!f.length) return;
@@ -83,6 +95,7 @@
 
   function pageAccueil() {
     var o = ['<h2>Vue d’ensemble</h2>'];
+    VUE = { titre: 'Vue d’ensemble', section: '' };
     var F = D.familles.filter(function (f) { return f.genre === 'diagramme'; })[0];
     if (D.silhouette || F) o.push('<div class="boite">' + CFDI.silhouette(D.silhouette, marquesConf().concat(F ? marquesFoyer(F, 0.8) : []), largeur(1200)) + '</div>');
     if ((D.avertissements || []).length) {
@@ -110,7 +123,10 @@
 
   /* --------------------------------------------------------------- courbes */
 
-  function largeur(max) { return Math.max(360, Math.min(max || 1100, el('vue').clientWidth - 50)); }
+  function largeur(max) {
+    if (IMPRESSION) return Math.min(max || 1100, IMPRESSION);
+    return Math.max(360, Math.min(max || 1100, el('vue').clientWidth - 50));
+  }
 
   /** Les conditions fixées d'une famille : la valeur du hash, sinon le milieu de la liste. */
   function conditions(F, sauf) {
@@ -181,6 +197,12 @@
         bandes.push({ x: b.x, bas: b.bas, haut: b.haut, couleur: coul, opacite: 0.16 });
       });
     });
+    if (!opt.ecart && !opt.nominal) {
+      ajoutsDe(F, 'courbe').forEach(function (a, k) {
+        var c = CFDI.courbeAjout(a, F.x.col, G.col);
+        if (c.x.length) series.push({ x: c.x, y: c.y, nom: '✚ ' + E(a.nom), couleur: COULEURS_AJOUT[k % COULEURS_AJOUT.length], tirets: '6 3', largeur: 2.4 });
+      });
+    }
     var xs = [];
     series.forEach(function (s) { xs = xs.concat(s.x); });
     var ext = CFDI.etendue(xs, F.iso_finesse ? 0.03 : 0), ecart = !!opt.ecart || !!opt.nominal;
@@ -193,8 +215,35 @@
         [{ y0: F.butees_y[G.cle], y1: 1e6, texte: 'au-delà de la butée', classe: 'butee' }, { y0: -1e6, y1: -F.butees_y[G.cle], texte: 'au-delà de la butée', classe: 'butee' }] : []),
       hlignes: ecart ? [] : (G.reperes || []).filter(function (r) { return r[0] !== 0; }).map(function (r) { return { v: r[0], texte: r[1] }; }),
       obliques: F.iso_finesse && !ecart ? [1, 2, 3, 4, 6, 8, 10].map(function (f) { return { pente: f, texte: 'f = ' + f }; }) : [],
-      vlignes: []
+      vlignes: [], epingles: opt.epingles || []
     };
+  }
+
+  function ajoutsDe(F, genre) { return ((U && U.ajouts[F.id]) || []).filter(function (a) { return a.genre === genre; }); }
+
+  /**
+   * Les boutons des grandeurs, une ligne par groupe (coefficients statiques, amortissements…) ;
+   * une grandeur identiquement nulle reste choisissable, grisée, son motif au survol.
+   */
+  function boutonsGrandeurs(F, G, tous, effacer) {
+    var groupes = [], par = {};
+    F.grandeurs.forEach(function (x) {
+      var k = x.groupe || '';
+      if (!par[k]) { par[k] = []; groupes.push(k); }
+      par[k].push(x);
+    });
+    function puce(x) {
+      var m = Object.assign({ g: x.cle, gg: null }, effacer);
+      return bouton(x.symbole, m, G && G.cle === x.cle, x.nom + (x.vide ? ' — ' + x.vide : '')).replace('class="puce', 'class="puce' + (x.vide ? ' vide' : ''));
+    }
+    if (groupes.length < 2) {
+      return [groupe('Grandeur', (tous ? [bouton('Toutes', Object.assign({ g: null, gg: null, zx: null, zy: null }, effacer), !G)] : []).concat(F.grandeurs.map(puce)))];
+    }
+    var o = tous ? [groupe('Grandeurs', [bouton('Toutes', Object.assign({ g: null, gg: null, zx: null, zy: null }, effacer), !G && !etat.gg)].concat(groupes.map(function (k) {
+      return bouton(E(k || 'Autres'), Object.assign({ g: null, gg: k, zx: null, zy: null }, effacer), !G && etat.gg === k, 'Toutes les grandeurs du groupe');
+    })))] : [];
+    groupes.forEach(function (k) { o.push(groupe(E(k || 'Autres'), par[k].map(puce))); });
+    return o;
   }
 
   function legende(series) {
@@ -218,12 +267,10 @@
   }
 
   function commandes(F, G) {
-    var o = [], confs = confsVues(F);
-    if (F.grandeurs.length > 1) {
-      o.push(groupe('Grandeur', [bouton('Toutes', { g: null, zx: null, zy: null }, !G)].concat(F.grandeurs.map(function (x) {
-        return bouton(x.symbole, { g: x.cle, zy: null }, G && G.cle === x.cle, x.nom);
-      }))));
-    }
+    var o = [], confs = confsVues(F), ajoutees = {};
+    if (F.grandeurs.length > 1) o.push('<div class="grandeurs">' + boutonsGrandeurs(F, G, true, { zy: null }).join('') + '</div>');
+    ajoutsDe(F, 'valeur').forEach(function (a) { ajoutees[a.dim + '=' + a.valeur] = 1; });
+    function libelleValeur(d, x) { return nb(x) + (ajoutees[d.col + '=' + x] ? '*' : ''); }
     var par = etat.par && F.dims.some(function (d) { return d.col === etat.par; }) ? etat.par : 'conf';
     F.dims.forEach(function (d) {
       var v = CFDI.valeurs(F.sources, d.col);
@@ -233,11 +280,11 @@
         o.push(groupe(d.symbole + unite(d.unite), v.map(function (x) {
           var m = {}, suite = garde.indexOf(x) >= 0 ? garde.filter(function (y) { return y !== x; }) : garde.concat([x]);
           m['v.' + d.col] = suite.length && suite.length < v.length ? suite.join(',') : null;
-          return bouton(nb(x), m, garde.indexOf(x) >= 0);
+          return bouton(libelleValeur(d, x), m, garde.indexOf(x) >= 0, ajoutees[d.col + '=' + x] ? 'Calculé depuis le site' : '');
         }).concat([bouton('une seule valeur', { par: null, zy: null }, false, 'Fixer ' + d.col)])));
       } else {
         var c = conditions(F, par)[d.col];
-        o.push(groupe(d.symbole + unite(d.unite), v.map(function (x) { var m = {}; m[d.col] = x; return bouton(nb(x), { d: m }, x === c); })
+        o.push(groupe(d.symbole + unite(d.unite), v.map(function (x) { var m = {}; m[d.col] = x; return bouton(libelleValeur(d, x), { d: m }, x === c, ajoutees[d.col + '=' + x] ? 'Calculé depuis le site' : ''); })
           .concat([bouton('superposer', { par: d.col, zy: null }, false, 'Une courbe par valeur')])));
       }
     });
@@ -267,21 +314,34 @@
     var G = F.grandeurs.length === 1 ? F.grandeurs[0] : F.grandeurs.filter(function (x) { return x.cle === etat.g; })[0];
     var par = etat.par && F.dims.some(function (d) { return d.col === etat.par; }) ? etat.par : null;
     var o = [enTete(F, G), commandes(F, G)], cond = texteConditions(F, par);
+    VUE = { titre: F.titre + (G ? ' : ' + G.nom : etat.gg ? ' : ' + etat.gg : '') + (cond ? ' — ' + cond.replace(/<[^>]*>/g, '') : ''), section: F.section,
+            epinglable: !!G };
+    o.push(panneauCalcul(F));
     if (!G) {
       var L = largeur(1500), n = L > 1080 ? 3 : L > 680 ? 2 : 1, w = Math.floor((L - 14 * (n - 1)) / n) - 14, premiere = null;
-      var h = F.grandeurs.map(function (x) {
+      var choisies = F.grandeurs.filter(function (x) { return !etat.gg || (x.groupe || '') === etat.gg; });
+      var nulles = choisies.filter(function (x) { return x.vide; });
+      var h = choisies.filter(function (x) { return !x.vide; }).map(function (x) {
         var sp = specCourbes(F, x, { par: par, ecart: etat.ecart, nominal: F.tirages && etat.nominal, compact: true, largeur: w, hauteur: Math.round(w * 0.66) });
         premiere = premiere || sp;
         return '<section class="vignette"><h4><a href="' + E(chaine(avec({ g: x.cle }))) + '">' + E(x.nom) + '</a></h4>' + poser(sp, { F: F }) + '</section>';
       });
-      o.push((cond ? '<p class="sous">' + cond + '</p>' : '') + legende(premiere.series) + '<div class="mosaique">' + h.join('') + '</div>');
+      o.push((cond ? '<p class="sous">' + cond + '</p>' : '') + (premiere ? legende(premiere.series) : '') + '<div class="mosaique">' + h.join('') + '</div>');
+      if (nulles.length) {
+        o.push('<p class="note">Sans courbe ici : ' + nulles.map(function (x) {
+          return '<a href="' + E(chaine(avec({ g: x.cle, gg: null }))) + '">' + x.symbole + '</a> (' + E(x.vide) + ')';
+        }).join(', ') + '.</p>');
+      }
       o.push('<p class="note">Cliquer sur un titre agrandit la courbe et donne ses valeurs.</p>');
       return o.join('');
     }
     var zx = zoom('zx'), zy = zoom('zy'), W = largeur(1100);
-    var spec = specCourbes(F, G, { par: par, ecart: etat.ecart, nominal: F.tirages && etat.nominal, largeur: W, hauteur: Math.round(Math.min(560, W * 0.52)), zx: zx, zy: zy });
+    var spec = specCourbes(F, G, { par: par, ecart: etat.ecart, nominal: F.tirages && etat.nominal, largeur: W, hauteur: Math.round(Math.min(560, W * 0.52)), zx: zx, zy: zy,
+                                   epingles: CFDI.epinglesDe(U, CFDI.cleVue(etat)) });
     var utiles = spec.series.filter(function (s) { return !s.muette; });
-    if (!utiles.some(function (s) { return s.y.some(CFDI.fini); })) {
+    if (G.vide) {
+      o.push('<p class="alerte">' + G.symbole + ' : ' + E(G.vide) + ' dans cette famille — le modèle ne le calcule pas, ou il ne dépend pas de ces entrées.</p>');
+    } else if (!utiles.some(function (s) { return s.y.some(CFDI.fini); })) {
       o.push('<p class="alerte">Aucune valeur ici : ce point n’est pas calculable (hors domaine, ou sans équilibre).</p>');
     }
     o.push('<p class="sous">' + [cond, E(G.note || '')].filter(Boolean).join(' · ') + '</p>' + legende(spec.series));
@@ -290,7 +350,7 @@
            (F.tirages && !etat.ecart ? ' · traits fins : un tirage chacun, bande : moyenne ± 2 écarts-types des tirages' : '') + '</p>');
     var nue = utiles.map(function (s) { return { x: s.x, y: s.y, nom: s.nom.replace(/<[^>]*>/g, '') }; });
     o.push(valeurs(F.x.col, F.x.symbole, utiles, nue, F.id + '_' + G.cle));
-    if (F.fichiers && F.fichiers[G.cle]) o.push(fichiers(F.fichiers[G.cle]));
+    o.push(fichiersVus(F, G, par));
     return o.join('');
   }
 
@@ -307,18 +367,30 @@
   }
   var BOUTONS = '<button data-action="copier">Copier les valeurs</button> <button data-action="csv">Enregistrer en CSV</button> <button data-action="svg">Enregistrer la figure (SVG)</button>';
 
-  function fichiers(liste) {
-    return '<details class="valeurs"><summary>Figures du rapport (' + liste.length + ')</summary><ul class="fichiers">' + liste.map(function (f) {
-      return '<li><a href="' + E(encodeURI(f)) + '">' + E(f) + '</a></li>';
-    }).join('') + '</ul></details>';
+  function fichiersVus(F, G, par) {
+    var liste = (F.fichiers || {})[G.cle] || [];
+    if (!liste.length || IMPRESSION) return '';
+    var dim = F.dims.filter(function (d) { return d.col === par; })[0], montrees = dim ? CFDI.valeurs(F.sources, par) : [];
+    if (dim && etat['v.' + par]) montrees = etat['v.' + par].split(',').map(Number);
+    var vues = CFDI.figuresDeLaVue(liste, conditions(F, par), par, montrees);
+    function nature(f) { return f.superpose ? 'planche superposée' : f.zoom ? 'zoom' : 'figure'; }
+    return '<details class="valeurs figures"><summary>Figures du rapport pour cette vue (' + vues.length + (vues.length < liste.length ? ' sur ' + liste.length : '') + ')</summary>' +
+      (vues.length ? '<div class="vignettes-figures">' + vues.slice(0, 12).map(function (f) {
+        var u = E(encodeURI(f.chemin));
+        return '<a class="figure-rapport" href="' + u + '" target="_blank" rel="noopener"><img src="' + u + '" alt="" loading="lazy"><span>' + E(nature(f)) + ' · ' +
+               E(f.chemin.split('/').pop()) + '</span></a>';
+      }).join('') + '</div>' + (vues.length > 12 ? '<p class="note">… et ' + (vues.length - 12) + ' autres.</p>' : '')
+        : '<p class="note">Aucune figure du rapport à ces conditions (valeur ajoutée depuis le site, ou condition non tracée).</p>') +
+      '<ul class="fichiers">' + vues.map(function (f) { return '<li><a href="' + E(encodeURI(f.chemin)) + '">' + E(f.chemin) + '</a></li>'; }).join('') + '</ul></details>';
   }
 
   /* ---------------------------------------------------------------- cartes */
 
   function vueCarte(F) {
-    var G = F.grandeurs.filter(function (x) { return x.cle === etat.g; })[0] || F.grandeurs[0];
+    var G = F.grandeurs.filter(function (x) { return x.cle === etat.g; })[0] || F.grandeurs.filter(function (x) { return !x.vide; })[0] || F.grandeurs[0];
     var o = [enTete(F, G)], b = [];
-    if (F.grandeurs.length > 1) b.push(groupe('Grandeur', F.grandeurs.map(function (x) { return bouton(x.symbole, { g: x.cle, iso: null }, x === G, x.nom); })));
+    VUE = { titre: F.titre + ' : ' + G.nom, section: F.section, epinglable: true };
+    if (F.grandeurs.length > 1) b.push('<div class="grandeurs">' + boutonsGrandeurs(F, G, false, { iso: null }).join('') + '</div>');
     var deux = F.sources.length === 2, ecart = deux && etat.ecart === '1';
     if (deux) b.push(groupe('Panneau d’écart', [bouton('Afficher', { ecart: ecart ? null : '1' }, ecart, nomConf(F.sources[1].conf) + ' − ' + nomConf(F.sources[0].conf))]));
     b.push('<div class="commande"><label class="nom-commande" for="iso">Iso-ligne à</label><input id="iso" data-hash="iso" type="text" inputmode="decimal" size="7" value="' + E(etat.iso || '') + '"> ' + E(G.unite === '-' ? '' : G.unite) + '</div>');
@@ -329,18 +401,22 @@
     grilles.forEach(function (q) { q.z.forEach(function (l) { z = z.concat(l); }); });
     var fin = z.filter(CFDI.fini), change = fin.some(function (v) { return v < 0; }) && fin.some(function (v) { return v > 0; });
     var signe = !!G.signe && change, N = CFDI.niveaux(z, signe), L = largeur(1500), np = F.sources.length + (ecart ? 1 : 0);
-    var cols = L > 1250 ? Math.min(np, 3) : L > 720 ? Math.min(np, 2) : 1, w = Math.min(620, Math.floor((L - 14 * (cols - 1)) / cols) - 14);
+    var cols = IMPRESSION ? Math.min(np, 2) : L > 1250 ? Math.min(np, 3) : L > 720 ? Math.min(np, 2) : 1, w = Math.min(620, Math.floor((L - 14 * (cols - 1)) / cols) - 14);
     var Q = grilles[0], cx = etat.cx === undefined ? Q.x[Math.floor(Q.x.length / 2)] : Number(etat.cx), cy = etat.cy === undefined ? Q.y[Math.floor(Q.y.length / 3)] : Number(etat.cy);
     var isos = (G.isos || []).map(function (i) { return { v: i[0], texte: i[1] }; }), iso = Number(String(etat.iso || '').replace(',', '.'));
     if (etat.iso && isFinite(iso)) isos.unshift({ v: iso, texte: nb(iso) });
+    var epingles = CFDI.epinglesDe(U, CFDI.cleVue(etat));
     function panneau(q, niv, sg, titre, iso2, lire) {
-      var c = CFDI.carte({ largeur: w, hauteur: Math.round(w * 0.78), G: q, niveaux: niv, signe: sg, isos: iso2, curseur: { x: cx, y: cy },
+      var c = CFDI.carte({ largeur: w, hauteur: Math.round(w * 0.78), G: q, niveaux: niv, signe: sg, isos: iso2, curseur: { x: cx, y: cy }, epingles: epingles,
                            x: { titre: F.x.symbole + unite(F.x.unite) }, y: { titre: F.y.symbole + unite(F.y.unite) } });
       graphes.push({ carte: c, q: q, F: F, G: G, titre: titre });
       return '<section class="vignette"><h4>' + E(titre) + '</h4><div class="trace" data-graphe="' + (graphes.length - 1) + '">' + c.svg + '</div><p class="lu">' +
              nb(lire) + (CFDI.fini(lire) && G.unite !== '-' ? ' ' + E(G.unite) : '') + ' <span class="discret">au curseur</span></p></section>';
     }
-    if (!fin.length) { o.push('<p class="alerte">Aucune valeur calculable sur cette carte.</p>'); return o.join(''); }
+    if (!fin.length) {
+      o.push('<p class="alerte">' + (G.vide ? G.symbole + ' : ' + E(G.vide) + ' sur cette carte.' : 'Aucune valeur calculable sur cette carte.') + '</p>');
+      return o.join('');
+    }
     o.push(CFDI.echelleCouleurs(N, signe, titreAxe(G), Math.min(640, L)));
     o.push('<div class="mosaique cartes-' + cols + '">' + F.sources.map(function (s, i) {
       return panneau(grilles[i], N, signe, nomConf(s.conf), isos, CFDI.bilineaire(grilles[i], cx, cy));
@@ -359,14 +435,14 @@
         var q = grilles[i], a = horizontale ? q.x : q.y, k = rangConf(s.conf);
         return { x: a, y: a.map(function (v) { return horizontale ? CFDI.bilineaire(q, v, cy) : CFDI.bilineaire(q, cx, v); }), nom: nomConf(s.conf), couleur: CFDI.COULEURS[k % 7], tirets: TRAITS[k % TRAITS.length] };
       });
-      var fixe = horizontale ? valeurDim(F.y, cy) : valeurDim(F.x, cx), wl = Math.min(640, Math.floor(L / (L > 720 ? 2 : 1)) - 28);
+      var fixe = horizontale ? valeurDim(F.y, cy) : valeurDim(F.x, cx), wl = Math.min(640, Math.floor(L / (L > 720 || IMPRESSION ? 2 : 1)) - 28);
       return '<section class="vignette"><h4>Coupe à ' + fixe + '</h4>' + poser({ largeur: wl, hauteur: Math.round(wl * 0.6), compact: true,
         x: { titre: axe.symbole + unite(axe.unite) }, y: { titre: G.symbole + unite(G.unite) }, series: series, vlignes: [{ v: horizontale ? cx : cy }],
         hlignes: (G.isos || []).map(function (i) { return { v: i[0], texte: i[1] }; }) }, {}) + '</section>';
     }
     o.push('<h3>Coupes</h3>' + legende(F.sources.map(function (s) { var k = rangConf(s.conf); return { nom: E(nomConf(s.conf)), couleur: CFDI.COULEURS[k % 7], tirets: TRAITS[k % TRAITS.length] }; })) +
            '<div class="mosaique">' + coupe(true) + coupe(false) + '</div>');
-    if (F.fichiers && F.fichiers[G.cle]) o.push(fichiers(F.fichiers[G.cle]));
+    o.push(fichiersVus(F, G, null));
     return o.join('');
   }
 
@@ -395,6 +471,7 @@
   function vueDiagramme(F) {
     var machs = CFDI.valeurs(F.sources, 'mach'), M = proche(machs, etat.d.mach, 0.8), s0 = F.sources[0], L = largeur(1100);
     var o = [enTete(F), '<div class="commandes">' + curseur('mach', 'Mach', machs, M) + '</div>'];
+    VUE = { titre: F.titre + ' — M = ' + nb(M), section: F.section };
     o.push('<div class="boite">' + CFDI.silhouette(D.silhouette, marquesConf().concat(marquesFoyer(F, M)), L) + '</div>');
     var vl = (D.configurations || []).map(function (c, i) { return { v: c.xg, texte: 'CDG ' + c.libelle, couleur: CFDI.COULEURS[i % 7] }; });
     var series = [{ nom: 'Foyer en tangage', couleur: '#C0392B', x: s0.col.x_foyer, y: s0.col.mach }, { nom: 'Foyer de route', couleur: '#7D3C98', tirets: '7 4', x: s0.col.x_foyer_route, y: s0.col.mach }];
@@ -412,6 +489,7 @@
   function vuePoles(F) {
     var alt = CFDI.valeurs(F.sources, 'altitude'), Z = proche(alt, etat.d.altitude, alt[0]), machs = CFDI.valeurs(F.sources, 'mach');
     var o = [enTete(F), '<div class="commandes">' + groupe('Altitude (m)', alt.map(function (a) { return bouton(nb(a), { d: { altitude: a } }, a === Z); })) + '</div>'];
+    VUE = { titre: F.titre + ' — Z = ' + nb(Z) + ' m', section: F.section };
     var L = largeur(1400), n = L > 760 ? Math.min(2, F.sources.length) : 1, w = Math.min(680, Math.floor(L / n) - 28), re = [0], im = [0];
     F.sources.forEach(function (s) { CFDI.lignes(s, {}).forEach(function (i) { ['tangage', 'lacet'].forEach(function (m) { re.push(s.col[m + '_re1'][i], s.col[m + '_re2'][i]); im.push(Math.abs(s.col[m + '_im1'][i])); }); }); });
     var r0 = CFDI.etendue(re, 0.05), i1 = CFDI.etendue(im, 0.06)[1];
@@ -444,6 +522,7 @@
       v[c.col] = proche(c.valeurs, etat.d[c.col], c.defaut);
       return curseur(c.col, c.symbole, c.valeurs, v[c.col], c.unite === '-' ? '' : E(c.unite));
     }).join('') + '</div>');
+    VUE = { titre: 'Point de vol — ' + m.map(function (c) { return c.symbole + ' = ' + nb(v[c.col]) + (c.unite && c.unite !== '-' ? (c.unite === '°' ? '°' : ' ' + c.unite) : ''); }).join(', '), section: '' };
     function lire(q, conf) {
       var t = T[q.table], s = t && t.sources.filter(function (x) { return x.conf === conf || x.conf === '*'; })[0];
       if (!s || !s.col[q.col]) return null;
@@ -470,6 +549,261 @@
     }).join('') + '</div>');
     o.push('<p class="note">« — » : hors du domaine du modèle, sans équilibre, ou donnée absente de vehicule.yaml. ' + E(P.note || '') + '</p>');
     return o.join('');
+  }
+
+  /* ------------------------------------------------- calculs depuis le site */
+
+  function appeler(chemin, corps) {
+    return fetch(chemin, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) })
+      .then(function (r) {
+        return r.json().then(function (j) { if (!r.ok) throw new Error(j.erreur || 'HTTP ' + r.status); return j; },
+                             function () { throw new Error('HTTP ' + r.status); });
+      });
+  }
+  function parametre(col) { return ((SERVEUR && SERVEUR.parametres) || []).filter(function (p) { return p.col === col; })[0]; }
+  function libellesParametres() {
+    var l = {};
+    ((SERVEUR && SERVEUR.parametres) || []).forEach(function (p) { l[p.col] = { symbole: p.symbole, unite: p.unite }; });
+    return l;
+  }
+
+  /** Les 19 entrées de ce que montre la vue : neutre du modèle, puis la recette de la configuration, puis les conditions. */
+  function entreesDeLaVue(F) {
+    var conf = confsVues(F)[0], s = F.sources.filter(function (x) { return x.conf === conf; })[0] || F.sources[0], e = {};
+    SERVEUR.parametres.forEach(function (p) { e[p.col] = p.defaut; });
+    return Object.assign(e, s.recette || {}, conditions(F, null));
+  }
+
+  function dire(F, texte, alerte) { MESSAGE[F.id] = { texte: texte, alerte: !!alerte }; rendre(); }
+
+  function panneauCalcul(F) {
+    if (IMPRESSION || F.genre !== 'courbes' || !F.recette) return '';
+    if (!SERVEUR) {
+      return '<details class="calcul"><summary>Calculer d’autres points</summary><p class="note">Ouvert comme fichier, le site montre ce qui a été calculé, ' +
+             'sans pouvoir appeler le modèle. Pour une valeur de Mach à soi, ou des entrées données à la main : <code>python caracteriser.py --servir</code> ' +
+             '(ou <code>--servir-seul</code>, qui sert la SORTIE déjà écrite), puis ouvrir l’adresse affichée.</p></details>';
+    }
+    if (!CFDI.recalculable(F, SERVEUR.parametres)) return '';
+    var s = SAISIE[F.id] || {}, base = entreesDeLaVue(F), msg = MESSAGE[F.id], o = [];
+    o.push('<details class="calcul"' + (s.ouvert ? ' open' : '') + '><summary>Calculer d’autres points</summary>');
+    if (F.dims.length) {
+      o.push('<div class="ligne-calcul"><span class="nom-commande">Ajouter une valeur de</span>' + F.dims.map(function (d) {
+        return '<label>' + d.symbole + unite(d.unite) + ' <input type="text" inputmode="decimal" size="7" data-ajout-dim="' + E(d.col) + '"></label>';
+      }).join(' ') + ' <button data-action="ajouter-valeur">Calculer et ajouter</button></div>' +
+        '<p class="note">Calculée sur toute la grille de la famille (' + E(F.x.nom.toLowerCase()) + ' et autres conditions), pour chaque configuration ; ' +
+        'elle devient un bouton comme les autres, marqué d’un astérisque.</p>');
+    }
+    o.push('<h4>Courbe à entrées données</h4><p class="note">Pré-remplies avec la vue (' + E(nomConf(confsVues(F)[0])) + ', conditions affichées) ; ' +
+           F.x.symbole + ' est balayé sur les valeurs de la famille.</p><div class="formulaire">' + SERVEUR.parametres.map(function (p) {
+      var balaye = p.col === F.x.col, v = balaye ? '' : s[p.col] !== undefined ? s[p.col] : String(base[p.col]);
+      var bornes = CFDI.fini(p.min) && CFDI.fini(p.max) ? ' — de ' + nb(p.min) + ' à ' + nb(p.max) : '';
+      return '<label title="' + E(p.nom + bornes) + '"><span>' + E(p.symbole) + (p.unite && p.unite !== '-' ? ' <span class="discret">' + E(p.unite) + '</span>' : '') +
+             '</span><input type="text" inputmode="decimal" data-entree="' + E(p.col) + '" value="' + E(v) + '"' + (balaye ? ' disabled placeholder="balayé"' : '') +
+             (s[p.col] !== undefined && String(base[p.col]) !== s[p.col] ? ' class="modifie"' : '') + '></label>';
+    }).join('') + '</div><div class="outils"><button data-action="calculer-courbe">Calculer la courbe</button> ' +
+           '<button data-action="reinitialiser">Reprendre les entrées de la vue</button></div>');
+    if (msg) o.push('<p class="' + (msg.alerte ? 'alerte' : 'note') + '">' + E(msg.texte) + '</p>');
+    var aj = U.ajouts[F.id] || [];
+    if (aj.length) {
+      o.push('<h4>Calculs ajoutés</h4><ul class="ajouts">' + aj.map(function (a) {
+        var d = F.dims.filter(function (x) { return x.col === a.dim; })[0];
+        return '<li>' + (a.genre === 'valeur' ? (d ? valeurDim(d, a.valeur) : E(a.dim) + ' = ' + nb(a.valeur)) + ' <span class="discret">(valeur ajoutée)</span>'
+          : '✚ ' + E(a.nom) + ' <span class="discret">(courbe)</span>') + ' <button class="petit" data-action="retirer-calcul" data-id="' + E(a.id) + '">retirer</button></li>';
+      }).join('') + '</ul>');
+    }
+    o.push('</details>');
+    return o.join('');
+  }
+
+  function ajouterValeur(F, dim, texte) {
+    var v = CFDI.lireNombre(texte), d = F.dims.filter(function (x) { return x.col === dim; })[0];
+    if (!isFinite(v)) return dire(F, 'Valeur illisible : « ' + texte + ' ».', true);
+    var m = {};
+    m[dim] = v;
+    if (CFDI.valeurs(F.sources, dim).some(function (x) { return Math.abs(x - v) <= 1e-12 * Math.max(1, Math.abs(v)); })) {
+      MESSAGE[F.id] = { texte: valeurDim(d, v).replace(/<[^>]*>/g, '') + ' est déjà calculé.' };
+      return changer({ d: m });
+    }
+    var p = parametre(dim), hors = p && CFDI.fini(p.min) && CFDI.fini(p.max) && (v < p.min || v > p.max);
+    var reqs = CFDI.requetesValeur(F, dim, v);
+    MESSAGE[F.id] = { texte: 'Calcul en cours (' + reqs.length * reqs[0].points[F.x.col].length + ' points)…' };
+    rendre();
+    Promise.all(reqs.map(function (r) { return appeler('api/calcul', r); })).then(function (reps) {
+      CFDI.ajouterCalcul(U, F.id, { id: 'v-' + dim + '-' + v, genre: 'valeur', dim: dim, valeur: v,
+                                    sources: reps.map(function (r, i) { return { conf: reqs[i].conf, col: r.colonnes }; }) });
+      appliquerAjouts();
+      sauver();
+      MESSAGE[F.id] = { texte: valeurDim(d, v).replace(/<[^>]*>/g, '') + ' ajouté' + (hors ? ', hors des bornes déclarées du modèle (' + nb(p.min) + ' à ' + nb(p.max) + ')' : '') + '.',
+                        alerte: !!hors };
+      changer({ d: m });
+    }, function (e) { dire(F, 'Calcul refusé : ' + e.message, true); });
+  }
+
+  function calculerCourbe(F) {
+    var entrees = {}, faux = [];
+    Array.prototype.forEach.call(el('vue').querySelectorAll('input[data-entree]'), function (n) {
+      var c = n.getAttribute('data-entree');
+      if (c === F.x.col) return;
+      var v = CFDI.lireNombre(n.value);
+      if (!isFinite(v)) faux.push(c); else entrees[c] = (parametre(c) || {}).entier ? Math.round(v) : v;
+    });
+    if (faux.length) return dire(F, 'Entrée(s) illisible(s) : ' + faux.join(', ') + '.', true);
+    var base = entreesDeLaVue(F), req = CFDI.requeteCourbe(F, entrees);
+    MESSAGE[F.id] = { texte: 'Calcul en cours…' };
+    rendre();
+    appeler('api/calcul', req).then(function (r) {
+      var nom = nomConf(confsVues(F)[0]) + ' · ' + CFDI.nomCalcul(entrees, base, libellesParametres(), F.x.col);
+      CFDI.ajouterCalcul(U, F.id, { id: 'c-' + Date.now(), genre: 'courbe', nom: nom, entrees: entrees, col: r.colonnes });
+      sauver();
+      dire(F, 'Courbe ajoutée : ' + nom + '.');
+    }, function (e) { dire(F, 'Calcul refusé : ' + e.message, true); });
+  }
+
+  /** Les sources reprennent leurs lignes d'origine, puis reçoivent les valeurs ajoutées de l'état utilisateur. */
+  function appliquerAjouts() {
+    D.familles.forEach(function (F) {
+      F.sources.forEach(function (s) { Object.keys(s.col).forEach(function (k) { s.col[k].length = s._n; }); });
+      ((U && U.ajouts[F.id]) || []).forEach(function (a) { if (a.genre === 'valeur') CFDI.verserValeur(F, a); });
+    });
+  }
+
+  /* --------------------------------------------- notes, épingles, rapport */
+
+  function statut(texte, alerte) {
+    var s = el('etat-notes');
+    if (s) { s.textContent = texte; s.className = alerte ? 'alerte-notes' : ''; }
+  }
+  function envoyer() {
+    appeler('api/annotations', U).then(function () { statut('notes enregistrées dans ' + (SERVEUR.fichier || 'ANNOTATIONS.json')); },
+                                       function (e) { statut('notes non enregistrées sur le serveur : ' + e.message, true); });
+  }
+  function sauver() {
+    CFDI.toucher(U);
+    try { localStorage.setItem(CLE_LOCALE, JSON.stringify(U)); } catch (e) { if (!SERVEUR) statut('stockage du navigateur refusé : exporter les notes pour les garder', true); }
+    if (SERVEUR) { clearTimeout(attenteEnvoi); attenteEnvoi = setTimeout(envoyer, 400); }
+  }
+  function metaVue() { return { titre: VUE.titre || '', hash: chaine(etat) }; }
+
+  function panneauNotes() {
+    var cle = CFDI.cleVue(etat), v = U.vues[cle] || { commentaire: '', epingles: [] }, dans = CFDI.dansRapport(U, cle);
+    return '<section class="notes"><h3>Notes sur cette vue</h3><div class="outils">' +
+      '<button data-action="rapport"' + (dans ? ' class="actif"' : '') + '>' + (dans ? '✓ Dans le rapport — retirer' : 'Ajouter au rapport') + '</button> ' +
+      (VUE.epinglable ? '<button data-action="epingler"' + (MODE_EPINGLE ? ' class="actif"' : '') + '>' +
+        (MODE_EPINGLE ? 'Cliquer sur le graphique… (Échap : annuler)' : 'Épingler un point du graphique') + '</button>' : '') + '</div>' +
+      '<textarea data-commentaire rows="3" placeholder="Commentaire : il suit cette vue (grandeur, conditions, configurations) et part avec elle dans le rapport.">' +
+      E(v.commentaire) + '</textarea>' + (v.epingles.length ? '<ol class="liste-epingles">' + CFDI.epinglesDe(U, cle).map(function (p) {
+        return '<li value="' + p.n + '">' + E(p.texte || '(sans texte)') + ' <span class="discret">(' + nb(p.x) + ' ; ' + nb(p.y) + ')</span> ' +
+               '<button class="petit" data-action="retirer-epingle" data-id="' + E(p.id) + '">retirer</button></li>';
+      }).join('') + '</ol>' : '') + '</section>';
+  }
+
+  function poserEpingle(x, y) {
+    var texte = window.prompt('Texte de l’épingle (' + nb(x) + ' ; ' + nb(y) + ') :', '');
+    MODE_EPINGLE = false;
+    if (texte !== null) { CFDI.epingler(U, CFDI.cleVue(etat), metaVue(), Number(x.toPrecision(6)), Number(y.toPrecision(6)), texte); sauver(); }
+    rendre();
+  }
+
+  function pageNotes() {
+    VUE = { titre: '' };
+    var l = CFDI.vuesAnnotees(U), o = ['<h2>Commentaires</h2><p class="sous">' + (SERVEUR ? 'Enregistrés dans SORTIE/ANNOTATIONS.json, et dans ce navigateur.'
+      : 'Gardés dans ce navigateur : les exporter pour les transmettre. Servis par caracteriser.py --servir, ils vont dans SORTIE/ANNOTATIONS.json.') + '</p>'];
+    o.push('<div class="outils"><button data-action="exporter-notes">Exporter (JSON)</button> <label class="bouton-fichier">Importer et fusionner… ' +
+           '<input type="file" accept=".json,application/json" data-importer></label> <button data-action="effacer-notes">Tout effacer</button></div>');
+    if (!l.length) o.push('<p class="note">Aucun commentaire. Chaque vue a, en bas de page, une zone « Notes sur cette vue » ; un graphique reçoit aussi des épingles.</p>');
+    else {
+      o.push('<table class="liste"><tr><th>Vue</th><th>Commentaire</th><th>Épingles</th><th>Rapport</th><th>Modifié</th></tr>' + l.map(function (v) {
+        var c = v.commentaire.length > 240 ? v.commentaire.slice(0, 240) + '…' : v.commentaire;
+        return '<tr><td><a href="' + E(v.hash || '#') + '">' + E(v.titre || v.cle) + '</a></td><td>' + E(c) + '</td><td class="nombre">' + v.epingles.length +
+               '</td><td>' + (CFDI.dansRapport(U, v.cle) ? '✓' : '') + '</td><td class="nombre">' + E(String(v.modifie).slice(0, 16).replace('T', ' ')) + '</td></tr>';
+      }).join('') + '</table>');
+    }
+    var aj = Object.keys(U.ajouts).filter(function (f) { return FAMILLES[f]; });
+    if (aj.length) {
+      o.push('<h3>Calculs ajoutés</h3><ul>' + aj.map(function (f) {
+        return '<li><a href="#page=famille&f=' + encodeURIComponent(f) + '">' + E(FAMILLES[f].titre) + '</a> : ' + U.ajouts[f].length + ' calcul(s)</li>';
+      }).join('') + '</ul>');
+    }
+    return o.join('');
+  }
+
+  function metaRapport() {
+    return { titre: D.titre, sous_titre: D.sous_titre || '', date: D.date || '', modele: String(D.sous_titre || '').replace(/^modèle /, ''),
+             generateur: 'cfd-validation · caracteriser.py · données du ' + (D.date || ''), sections: D.sections || [] };
+  }
+
+  /** Une vue du rapport, rendue comme à l'écran à la largeur d'une page, sans commandes, avec son commentaire. */
+  function rendreElement(x) {
+    var avant = { etat: etat, graphes: graphes, vue: VUE, mode: MODE_EPINGLE, largeur: IMPRESSION }, h;
+    etat = lireEtat(x.hash);
+    etat.page = etat.page || 'accueil';
+    IMPRESSION = IMPRESSION || 700;
+    MODE_EPINGLE = false;
+    graphes = [];
+    try {
+      h = etat.page === 'famille' ? rendreFamille() : etat.page === 'point' && D.point ? pagePoint() : pageAccueil();
+    } finally {
+      etat = avant.etat; graphes = avant.graphes; VUE = avant.vue; MODE_EPINGLE = avant.mode; IMPRESSION = avant.largeur;
+    }
+    var v = U.vues[x.cle], notes = '';
+    if (v && (v.commentaire.trim() || v.epingles.length)) {
+      notes = '<div class="commentaire-rapport">' + CFDI.paragraphes(v.commentaire) + (v.epingles.length ? '<ol class="liste-epingles">' + CFDI.epinglesDe(U, x.cle).map(function (p) {
+        return '<li value="' + p.n + '">' + E(p.texte || '(sans texte)') + '</li>';
+      }).join('') + '</ol>' : '') + '</div>';
+    }
+    return '<div class="contenu-vue">' + h + '</div>' + notes;
+  }
+
+  function documentHTML() { return '<div class="document">' + CFDI.documentRapport(U, metaRapport(), rendreElement) + '</div>'; }
+
+  function pageRapport() {
+    VUE = { titre: '' };
+    var G = U.rapport.garde, L = U.rapport.elements, M = metaRapport(), titres = {};
+    (D.sections || []).forEach(function (s) { titres[s.cle] = s.titre; });
+    var o = ['<h2>Rapport PDF</h2><p class="sous">Les vues choisies (« Ajouter au rapport », en bas de chaque vue) avec leurs commentaires et épingles : ' +
+             'page de garde, sommaire, une page de transition par section, une vue par page. C’est le navigateur qui fait le PDF.</p>'];
+    o.push('<div class="outils"><button data-action="imprimer" class="principal"' + (L.length ? '' : ' disabled') + '>Imprimer / enregistrer en PDF</button> ' +
+           bouton(etat.apercu ? 'Revenir à l’édition' : 'Aperçu', { apercu: etat.apercu ? null : '1' }, !!etat.apercu) + '</div>');
+    if (etat.apercu) {
+      o.push(L.length ? '<div class="apercu">' + documentHTML() + '</div>' : '<p class="note">Rien à prévisualiser : aucune vue dans le rapport.</p>');
+      return o.join('');
+    }
+    function champ(k, libelle, defaut) {
+      return '<label><span>' + libelle + '</span><input type="text" data-garde="' + k + '" value="' + E(G[k]) + '" placeholder="' + E(defaut || '') + '"></label>';
+    }
+    o.push('<h3>Page de garde</h3><div class="formulaire garde-formulaire">' + champ('titre', 'Titre', M.titre) + champ('sous_titre', 'Sous-titre', M.sous_titre) +
+           champ('auteur', 'Auteur', '') + champ('reference', 'Référence', '') + champ('date', 'Date', M.date) + '</div>' +
+           '<label class="resume"><span>Résumé</span><textarea data-garde="resume" rows="4" placeholder="Ce que le lecteur doit retenir (une ligne vide sépare deux paragraphes).">' +
+           E(G.resume) + '</textarea></label>');
+    o.push('<h3>Contenu (' + L.length + ' vue' + (L.length > 1 ? 's' : '') + ')</h3>');
+    if (!L.length) o.push('<p class="note">Aucune vue : ouvrir une vue (courbes, carte, point de vol…) et cliquer « Ajouter au rapport » en bas de page.</p>');
+    else {
+      o.push('<table class="liste rapport-liste"><tr><th>#</th><th>Titre (modifiable)</th><th>Section</th><th>Commentaire</th><th></th></tr>' + L.map(function (x, i) {
+        var v = U.vues[x.cle];
+        return '<tr><td class="nombre">' + (i + 1) + '</td><td><input type="text" data-titre-element="' + i + '" value="' + E(x.titre) + '"></td><td>' + E(titres[x.section] || 'Vues générales') +
+               '</td><td>' + (v && v.commentaire.trim() ? '✓' : '') + (v && v.epingles.length ? ' ' + v.epingles.length + ' épingle(s)' : '') + '</td><td class="actions">' +
+               '<a href="' + E(x.hash) + '">voir</a> <button class="petit" data-action="monter" data-i="' + i + '"' + (i ? '' : ' disabled') + '>↑</button>' +
+               '<button class="petit" data-action="descendre" data-i="' + i + '"' + (i < L.length - 1 ? '' : ' disabled') + '>↓</button>' +
+               '<button class="petit" data-action="retirer-rapport" data-i="' + i + '">retirer</button></td></tr>';
+      }).join('') + '</table><p class="note">Les vues sont rangées par section dans le PDF, dans l’ordre de la liste à l’intérieur de chaque section.</p>');
+    }
+    o.push('<p class="note">Dans la fenêtre d’impression : destination « Enregistrer au format PDF », format A4 portrait, ' +
+           'cocher « Graphiques d’arrière-plan » pour garder les couleurs des cartes.</p>');
+    return o.join('');
+  }
+
+  function imprimer() {
+    IMPRESSION = 700;
+    var h = documentHTML();
+    IMPRESSION = null;
+    el('impression').innerHTML = h;
+    document.body.classList.add('imprimer');
+    setTimeout(function () { window.print(); }, 60);
+  }
+  function finImpression() {
+    if (!document.body.classList.contains('imprimer')) return;
+    document.body.classList.remove('imprimer');
+    el('impression').innerHTML = '';
   }
 
   /* ---------------------------------------------------------------- rendu */
@@ -514,7 +848,9 @@
     }
     function cacher() { bulle.style.display = 'none'; }
     Array.prototype.forEach.call(vue.querySelectorAll('[data-graphe]'), function (n) {
-      var G = graphes[Number(n.getAttribute('data-graphe'))], svg = n.querySelector('svg'), zone = svg.querySelector('.lecture'), depart = null;
+      var G = graphes[Number(n.getAttribute('data-graphe'))];
+      if (!G || n.closest('.document')) return;  /* une vue du rapport n'est pas interactive */
+      var svg = n.querySelector('svg'), zone = svg.querySelector('.lecture'), depart = null;
       function position(ev) {
         var r = svg.getBoundingClientRect(), f = svg.viewBox.baseVal.width / r.width;
         return { x: (ev.clientX - r.left) * f, y: (ev.clientY - r.top) * f };
@@ -531,7 +867,9 @@
         svg.addEventListener('mouseleave', cacher);
         svg.addEventListener('click', function (ev) {
           var p = position(ev);
-          if (dans(p)) changer({ cx: Number(c.ex.inverse(p.x).toPrecision(4)), cy: Number(c.ey.inverse(p.y).toPrecision(4)) });
+          if (!dans(p)) return;
+          if (MODE_EPINGLE) poserEpingle(c.ex.inverse(p.x), c.ey.inverse(p.y));
+          else changer({ cx: Number(c.ex.inverse(p.x).toPrecision(4)), cy: Number(c.ey.inverse(p.y).toPrecision(4)) });
         });
         return;
       }
@@ -561,7 +899,8 @@
       });
       svg.addEventListener('mouseleave', function () { if (!depart) zone.innerHTML = ''; cacher(); });
       if (G.options.zoom) {
-        svg.addEventListener('mousedown', function (ev) { var p = position(ev); if (dedans(p)) { depart = p; ev.preventDefault(); } });
+        svg.addEventListener('mousedown', function (ev) { var p = position(ev); if (!MODE_EPINGLE && dedans(p)) { depart = p; ev.preventDefault(); } });
+        svg.addEventListener('click', function (ev) { var p = position(ev); if (MODE_EPINGLE && dedans(p)) poserEpingle(gr.ex.inverse(p.x), gr.ey.inverse(p.y)); });
         svg.addEventListener('mouseup', function (ev) {
           if (!depart) return;
           var p = position(ev), a = depart;
@@ -589,20 +928,91 @@
         var a = b.getAttribute('data-action');
         if (a === 'copier') copier(exporter.texte('\t'), b);
         else if (a === 'csv') telecharger(exporter.nom + '.csv', exporter.texte(','), 'text/csv');
-        else telecharger(exporter.nom + '.svg', svgAutonome(graphes[0].gr.svg), 'image/svg+xml');
+        else if (a === 'svg') telecharger(exporter.nom + '.svg', svgAutonome(graphes.filter(function (x) { return x.options && x.options.zoom; }).concat(graphes)[0].gr.svg), 'image/svg+xml');
+        else if (ACTIONS[a]) ACTIONS[a](b);
+      });
+    });
+    Array.prototype.forEach.call(vue.querySelectorAll('textarea[data-commentaire]'), function (z) {
+      z.addEventListener('input', function () { CFDI.commenter(U, CFDI.cleVue(etat), metaVue(), z.value); sauver(); rendreMenu(); });
+    });
+    Array.prototype.forEach.call(vue.querySelectorAll('[data-garde]'), function (z) {
+      z.addEventListener('input', function () { U.rapport.garde[z.getAttribute('data-garde')] = z.value; sauver(); });
+    });
+    Array.prototype.forEach.call(vue.querySelectorAll('input[data-titre-element]'), function (z) {
+      z.addEventListener('input', function () { U.rapport.elements[Number(z.getAttribute('data-titre-element'))].titre = z.value; sauver(); });
+    });
+    var F = FAMILLES[etat.f];
+    Array.prototype.forEach.call(vue.querySelectorAll('input[data-entree]'), function (z) {
+      z.addEventListener('input', function () { (SAISIE[F.id] = SAISIE[F.id] || {})[z.getAttribute('data-entree')] = z.value; });
+    });
+    Array.prototype.forEach.call(vue.querySelectorAll('details.calcul'), function (z) {
+      z.addEventListener('toggle', function () { if (F) (SAISIE[F.id] = SAISIE[F.id] || {}).ouvert = z.open; });
+    });
+    Array.prototype.forEach.call(vue.querySelectorAll('input[data-ajout-dim]'), function (z) {
+      z.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') ACTIONS['ajouter-valeur'](); });
+    });
+    Array.prototype.forEach.call(vue.querySelectorAll('input[data-importer]'), function (z) {
+      z.addEventListener('change', function () {
+        var f = z.files && z.files[0];
+        if (!f) return;
+        var r = new FileReader();
+        r.onload = function () {
+          try {
+            U = CFDI.fusionner(U, CFDI.lireEtatUtilisateur(String(r.result)));
+            appliquerAjouts(); sauver(); rendre();
+          } catch (e) { window.alert('Import refusé : ' + e.message); }
+        };
+        r.readAsText(f);
       });
     });
   }
+
+  /* les boutons data-action de la vue, hors copier / csv / svg */
+  var ACTIONS = {
+    'rapport': function () {
+      CFDI.basculerRapport(U, { cle: CFDI.cleVue(etat), hash: chaine(etat), titre: VUE.titre || '', section: VUE.section || '' });
+      sauver(); rendre();
+    },
+    'epingler': function () { MODE_EPINGLE = !MODE_EPINGLE; rendre(); },
+    'retirer-epingle': function (b) { CFDI.retirerEpingle(U, CFDI.cleVue(etat), b.getAttribute('data-id')); sauver(); rendre(); },
+    'ajouter-valeur': function () {
+      var F = FAMILLES[etat.f], fait = false;
+      Array.prototype.forEach.call(el('vue').querySelectorAll('input[data-ajout-dim]'), function (n) {
+        if (!fait && n.value.trim()) { fait = true; ajouterValeur(F, n.getAttribute('data-ajout-dim'), n.value); }
+      });
+      if (!fait) dire(F, 'Donner une valeur dans l’une des cases.', true);
+    },
+    'calculer-courbe': function () { calculerCourbe(FAMILLES[etat.f]); },
+    'reinitialiser': function () { var F = FAMILLES[etat.f]; SAISIE[F.id] = { ouvert: true }; delete MESSAGE[F.id]; rendre(); },
+    'retirer-calcul': function (b) {
+      var F = FAMILLES[etat.f];
+      CFDI.retirerCalcul(U, F.id, b.getAttribute('data-id'));
+      appliquerAjouts(); sauver(); delete MESSAGE[F.id]; rendre();
+    },
+    'exporter-notes': function () { telecharger('ANNOTATIONS.json', JSON.stringify(U, null, 1), 'application/json'); },
+    'effacer-notes': function () {
+      if (!window.confirm('Effacer tous les commentaires, épingles, le rapport et les calculs ajoutés ?')) return;
+      U = CFDI.toucher(CFDI.etatVide()); appliquerAjouts(); sauver(); rendre();
+    },
+    'imprimer': imprimer,
+    'monter': function (b) { CFDI.deplacerRapport(U, Number(b.getAttribute('data-i')), -1); sauver(); rendre(); },
+    'descendre': function (b) { CFDI.deplacerRapport(U, Number(b.getAttribute('data-i')), 1); sauver(); rendre(); },
+    'retirer-rapport': function (b) { U.rapport.elements.splice(Number(b.getAttribute('data-i')), 1); CFDI.toucher(U); sauver(); rendre(); }
+  };
 
   function rendre() {
     var avant = etat && etat.page + etat.f;
     etat = lireEtat();
     etat.page = etat.page || 'accueil';
-    graphes = []; exporter = null;
+    graphes = []; exporter = null; VUE = { titre: '' };
+    if (avant !== etat.page + etat.f) MODE_EPINGLE = false;
     var ouverts = Array.prototype.map.call(document.querySelectorAll('#vue details'), function (d) { return d.open; });
     rendreMenu();
     el('infobulle').style.display = 'none';
-    el('vue').innerHTML = etat.page === 'famille' ? rendreFamille() : etat.page === 'point' && D.point ? pagePoint() : pageAccueil();
+    var h = etat.page === 'famille' ? rendreFamille() : etat.page === 'point' && D.point ? pagePoint() : etat.page === 'notes' ? pageNotes()
+      : etat.page === 'rapport' ? pageRapport() : pageAccueil();
+    el('vue').innerHTML = h + (VUE.titre ? panneauNotes() : '');
+    document.body.classList.toggle('mode-epingle', MODE_EPINGLE);
     if (avant === etat.page + etat.f) Array.prototype.forEach.call(document.querySelectorAll('#vue details'), function (d, i) { d.open = !!ouverts[i]; });
     else window.scrollTo(0, 0);
     brancher();
@@ -621,10 +1031,35 @@
   CFDI.demarrerSite = function () {
     D = JSON.parse(el('donnees').textContent);
     (D.configurations || []).forEach(function (c, i) { CONFS[c.nom] = Object.assign({ rang: i }, c); });
-    D.familles.forEach(function (f) { f.dims = f.dims || []; FAMILLES[f.id] = f; });
+    D.familles.forEach(function (f) {
+      f.dims = f.dims || [];
+      FAMILLES[f.id] = f;
+      f.sources.forEach(function (s) { var k = Object.keys(s.col)[0]; s._n = k ? s.col[k].length : 0; });
+    });
+    CLE_LOCALE = 'cfd-caracterisation:' + D.titre;
+    U = CFDI.etatVide();
+    try {
+      var local = localStorage.getItem(CLE_LOCALE);
+      if (local) U = CFDI.lireEtatUtilisateur(local);
+    } catch (e) { U = CFDI.etatVide(); }
+    appliquerAjouts();
     window.addEventListener('hashchange', rendre);
     var attente = null;
-    window.addEventListener('resize', function () { clearTimeout(attente); attente = setTimeout(rendre, 150); });
+    window.addEventListener('resize', function () { if (!document.body.classList.contains('imprimer')) { clearTimeout(attente); attente = setTimeout(rendre, 150); } });
+    window.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && MODE_EPINGLE) { MODE_EPINGLE = false; rendre(); } });
+    window.addEventListener('afterprint', finImpression);
     rendre();
+    if (!/^https?:$/.test(location.protocol)) { statut('fichier local : notes gardées dans ce navigateur'); return; }
+    fetch('api/etat').then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
+      if (!s || !s.parametres) { statut('servi sans modèle : notes gardées dans ce navigateur'); return null; }
+      SERVEUR = s;
+      return fetch('api/annotations').then(function (r) { return r.json(); }).then(function (a) {
+        var lu = a && a.annotations ? CFDI.lireEtatUtilisateur(a.annotations) : null;
+        if (lu && CFDI.plusRecent(U, lu) === lu) U = lu; else if (U.modifie) envoyer();
+        appliquerAjouts();
+        statut('modèle « ' + s.modele + ' » connecté · notes dans ' + (s.fichier || 'ANNOTATIONS.json'));
+        rendre();
+      });
+    }).catch(function (e) { statut('serveur : ' + e.message + ' — notes gardées dans ce navigateur', true); });
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

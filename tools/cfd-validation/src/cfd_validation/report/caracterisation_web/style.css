@@ -76,4 +76,92 @@ svg .etiquette { fill: #1d2330; font-size: 12.5px; } svg .axe-corps { stroke: #5
 #infobulle table { border-collapse: collapse; margin-top: 3px; } #infobulle td { padding: 1px 0 1px 10px; text-align: right; } #infobulle td:first-child { padding-left: 0; text-align: left; }
 #infobulle i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
 @media (max-width: 760px) { #app { display: block; } #menu { position: static; width: auto; height: auto; max-height: 190px; border-right: none; border-bottom: 1px solid var(--filet); } #vue { padding: 12px; } .cartes { grid-template-columns: 1fr; } }
-@media print { #menu, .commandes, .outils { display: none; } }
+/* grandeurs par groupe, grandeur identiquement nulle */
+.grandeurs { display: flex; flex-direction: column; gap: 4px; flex-basis: 100%; }
+.puce.vide { color: #9aa1ad; border-style: dashed; }
+#menu .compte { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: #e1ecf7; color: #004a75; font-size: 11.5px; text-align: center; font-weight: 600; }
+header #etat-notes { margin-left: auto; color: #b7c0d1; font-size: 12px; } header #etat-notes.alerte-notes { color: #ffcf8a; }
+
+/* figures du rapport de la vue */
+.vignettes-figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 8px 0; }
+.figure-rapport { display: block; border: 1px solid var(--filet); border-radius: 5px; background: #fff; padding: 4px; text-decoration: none; color: var(--discret); font-size: 11.5px; }
+.figure-rapport img { display: block; width: 100%; height: 150px; object-fit: contain; }
+.figure-rapport span { display: block; margin-top: 3px; word-break: break-all; }
+
+/* calculs depuis le site */
+details.calcul { margin: 6px 0 12px; padding: 8px 12px; background: var(--carte); border: 1px solid var(--filet); border-radius: 6px; }
+details.calcul summary { cursor: pointer; color: var(--bleu); font-weight: 600; }
+details.calcul h4 { margin: 12px 0 4px; }
+.ligne-calcul { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 10px 0 2px; }
+.ligne-calcul input, .formulaire input { padding: 3px 6px; border: 1px solid var(--filet); border-radius: 4px; font: inherit; font-variant-numeric: tabular-nums; }
+.formulaire { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; margin: 6px 0; }
+.formulaire label { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--discret); }
+.formulaire input { width: 100%; } .formulaire input:disabled { background: #f0f2f6; } .formulaire input.modifie { border-color: var(--orange); background: #fff8ec; }
+ul.ajouts { margin: 4px 0; padding-left: 18px; }
+button.petit { padding: 1px 7px; font-size: 12px; border: 1px solid var(--filet); background: #fff; border-radius: 4px; cursor: pointer; }
+button.petit:disabled { opacity: .4; cursor: default; }
+.outils button.actif { background: #e1ecf7; border-color: #7fb0d4; color: #004a75; }
+.outils button.principal { background: var(--bleu); border-color: var(--bleu); color: #fff; font-weight: 600; }
+.outils button:disabled { opacity: .5; cursor: default; }
+code { background: #eef1f6; padding: 1px 5px; border-radius: 3px; font-size: 12.5px; }
+
+/* notes, épingles */
+section.notes { margin-top: 26px; padding: 10px 14px; background: #fffdf5; border: 1px solid #eadfb8; border-radius: 6px; max-width: 1100px; }
+section.notes h3 { margin: 0 0 6px; }
+section.notes textarea, .resume textarea { width: 100%; padding: 6px 8px; border: 1px solid #d9cfa8; border-radius: 4px; font: inherit; resize: vertical; background: #fff; }
+.liste-epingles { margin: 8px 0 0; padding-left: 26px; }
+svg .epingle line { stroke: #7a5a00; stroke-width: 1.2; } svg .epingle circle { fill: #7a5a00; }
+svg .epingle circle.pastille { fill: #ffd54a; stroke: #7a5a00; stroke-width: 1.2; }
+svg .epingle text { fill: #3d2d00; font-size: 10.5px; font-weight: 700; }
+body.mode-epingle svg .cible { cursor: cell !important; }
+.bouton-fichier { display: inline-block; padding: 4px 10px; border: 1px solid var(--filet); background: var(--carte); border-radius: 4px; cursor: pointer; font-size: 13px; }
+.bouton-fichier input { display: none; }
+
+/* rapport : édition */
+.garde-formulaire { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); max-width: 1100px; }
+.resume { display: block; max-width: 1100px; font-size: 12.5px; color: var(--discret); margin-top: 6px; } .resume span { display: block; margin-bottom: 2px; }
+.rapport-liste input { width: 100%; min-width: 320px; padding: 3px 6px; border: 1px solid var(--filet); border-radius: 4px; font: inherit; }
+.rapport-liste td.actions { white-space: nowrap; }
+
+/* rapport : le document (aperçu à l'écran, puis impression) */
+#impression { display: none; }
+.apercu { background: #d8dce3; padding: 18px 0; border-radius: 6px; }
+.apercu .page { width: 210mm; min-height: 297mm; margin: 0 auto 18px; padding: 16mm 14mm; background: #fff; box-shadow: 0 2px 10px rgba(20, 30, 50, .18); overflow: hidden; }
+.document .page { position: relative; }
+.document .commandes, .document .outils, .document details, .document .grandeurs, .document section.notes, .document p.note { display: none !important; }
+.document .lu { font-size: 12px; }
+.ligne-calcul button { padding: 4px 10px; border: 1px solid var(--filet); background: var(--carte); border-radius: 4px; cursor: pointer; font: inherit; font-size: 13px; }
+.document svg.graphique { max-width: 100%; height: auto; }
+.document .boite, .document .vignette { border: none; padding: 0; overflow: visible; }
+.document .mosaique { gap: 8px; }
+.document h2 { font-size: 19px; }
+.garde { display: flex; flex-direction: column; }
+.garde-haut { margin-top: 58mm; padding-top: 10mm; border-top: 3px solid #1d2330; }
+.garde-genre { text-transform: uppercase; letter-spacing: .14em; font-size: 12px; color: var(--discret); margin: 0 0 6mm; }
+.garde h1 { font-size: 30px; line-height: 1.2; margin: 0 0 4mm; font-weight: 650; }
+.garde-sous { font-size: 16px; color: var(--discret); margin: 0; }
+.garde-infos { margin-top: 18mm; border-collapse: collapse; font-size: 13px; }
+.garde-infos th { text-align: left; color: var(--discret); font-weight: 400; padding: 3px 18px 3px 0; } .garde-infos td { padding: 3px 0; }
+.garde-resume { margin-top: 14mm; max-width: 150mm; } .garde-resume h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .1em; color: var(--discret); }
+.garde-pied { margin-top: auto; padding-top: 20mm; font-size: 11px; color: var(--discret); }
+ol.sommaire { padding-left: 0; list-style: none; } ol.sommaire > li { margin: 8px 0; } ol.sommaire ol { list-style: none; padding-left: 22px; color: var(--discret); }
+.sommaire-section { font-weight: 600; }
+.transition { display: flex; flex-direction: column; justify-content: center; min-height: 240mm; }
+.transition-numero { font-size: 64px; font-weight: 200; color: #9aa3b5; margin: 0; line-height: 1; }
+.transition h2 { font-size: 28px; margin: 4mm 0; padding-bottom: 4mm; border-bottom: 2px solid #1d2330; }
+.transition-legende { color: var(--discret); max-width: 150mm; } .transition ul { color: var(--discret); }
+.element-numero { font-size: 11px; color: var(--discret); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 3mm; border-bottom: 1px solid var(--filet); padding-bottom: 2mm; }
+.commentaire-rapport { margin-top: 5mm; padding: 3mm 4mm; border-left: 3px solid #e0b100; background: #fffbea; }
+
+@media print {
+  @page { size: A4 portrait; margin: 12mm 12mm 14mm; }
+  #menu, .commandes, .outils, section.notes, details.calcul, details.figures { display: none; }
+  body { background: #fff; }
+  body.imprimer > header, body.imprimer #app, body.imprimer #infobulle { display: none !important; }
+  body.imprimer #impression { display: block; }
+  #impression .page { break-after: page; page-break-after: always; padding: 0; }
+  #impression .page:last-child { break-after: auto; page-break-after: auto; }
+  #impression .garde, #impression .transition { min-height: 250mm; }
+  #impression .vignette, #impression .boite, #impression table, #impression svg { break-inside: avoid; page-break-inside: avoid; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

@@ -41,10 +41,10 @@ def _calculer(c: Console, df: pd.DataFrame = DF, **options: object) -> None:
 
 def test_entete_plan_et_bilan() -> None:
     c = _console()
-    _calculer(c, module="/x/aerolib.so", note="non modélisé : Clr")
+    _calculer(c, module="/x/aerolib.so", note="non modélisé : CYr")
     t = _texte(c)
     assert "version 2.1" in t and "█" in t and "4 point(s)" in t and "−4 → 8" in t
-    assert "xg = 1,2" in t and "1 autre(s) à 0" in t and "non modélisé : Clr" in t
+    assert "xg = 1,2" in t and "1 autre(s) à 0" in t and "non modélisé : CYr" in t
     assert "✓ calcul : 4 calcul(s)" in t and "0 nominal × 3" in t and "2 hors grille × 1" in t
     assert "\n\n\n" not in t  # pas de barre, ni de vide à sa place, hors terminal
 

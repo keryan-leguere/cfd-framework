@@ -40,8 +40,18 @@ Un dictionnaire ; `titre` et `familles` sont obligatoires, le reste apparaît s'
 - Une valeur absente (`NaN`) reste un trou : une courbe s'y coupe, une maille de carte dont un coin
   manque n'est pas peinte. Rien n'est extrapolé.
 - Facultatif : `tirages` (mêmes colonnes plus `tirage`, pour un faisceau dispersé), `iso_finesse`,
-  `domaines`, `butee_x`, `butees_y`, `manquant` et `non_equilibre` (légendes des zones hachurées),
-  `fichiers` (figures du rapport à lier).
+  `domaines`, `butee_x`, `butees_y`, `manquant` et `non_equilibre` (légendes des zones hachurées).
+- Une grandeur peut porter `groupe` (les boutons sont rangés par groupe : « Coefficients
+  statiques », « Amortissements »…) et `vide` (« identiquement nul », « aucune valeur ») : elle
+  reste choisissable, grisée, et le motif est affiché.
+- `fichiers` : par grandeur, les figures du rapport qui la montrent, chacune avec les conditions
+  qu'elle montre : `{"chemin": "B_POLAIRES/…/M_0.95/CN_vs_alpha.svg", "cond": {"mach": 0.95},
+  "superpose": false, "zoom": false}`, chemin relatif au fichier du site. La page ne montre que
+  celles de la grandeur et des conditions affichées, comparées au centième, comme les dossiers de
+  `batch_plot` les arrondissent ; une planche superposée n'a pas la condition qu'elle superpose.
+- `recette: true`, et `recette` sur chaque source (les entrées du modèle constantes dans sa table,
+  `{"xcdg": -3.65, "ipropu": 1, …}`) : la famille sort directement du modèle et peut être
+  recalculée à d'autres points quand le site est servi (§ 4).
 - Une famille de genre inconnu, déclarée deux fois ou aux colonnes inégales est refusée.
 
 Les nombres sont écrits avec sept chiffres significatifs : assez pour lire, pas pour valider. Les
@@ -50,7 +60,48 @@ tests de `VALIDATION/` travaillent, eux, sur les valeurs exactes.
 ## 3. Comment c'est fait
 
 `report/caracterisation.py` assemble `report/caracterisation_web/` : gabarit, style et scripts
-`10_donnees` (tables), `20_courbes`, `30_carte` (bandes et iso-lignes), `40_silhouette`, sans DOM et
-testés sous node (`node tests/caracterisation_js/executer.js`), puis `90_main` (interface). Ils
-réutilisent deux scripts de la page d'inspection, sur le même espace de noms `CFDI`. Aucun module
-ES : Firefox les refuse sur une page `file://`.
+`10_donnees` (tables, figures de la vue), `20_courbes`, `30_carte` (bandes et iso-lignes),
+`40_silhouette`, `50_notes` (commentaires, épingles, rapport, calculs ajoutés), `60_rapport` (le
+document imprimable), `70_calcul` (requêtes au modèle), sans DOM et testés sous node
+(`node tests/caracterisation_js/executer.js`), puis `90_main` (interface). Ils réutilisent deux
+scripts de la page d'inspection, sur le même espace de noms `CFDI`. Aucun module ES : Firefox les
+refuse sur une page `file://`.
+
+## 4. Ce que l'utilisateur ajoute
+
+**L'état utilisateur** est un objet JSON à part des données : `{version: 1, modifie, vues, rapport,
+ajouts}`. `vues` est indexé par la *clé de la vue* : le hash sans le cadrage (`zx`, `zy`, `cx`, `cy`,
+`iso`), clés triées. Un commentaire suit donc la vue (grandeur, conditions, configurations) quel
+que soit le zoom. Chaque vue a un `commentaire` et des `epingles` `{id, x, y, texte}` en unités des
+données, dessinées en pastilles numérotées sur les courbes et les cartes. L'état est gardé dans le
+`localStorage` du navigateur. Si le site est servi, il est aussi gardé dans `ANNOTATIONS.json`, à
+côté du site. À l'ouverture, la version la plus récente l'emporte. L'export et l'import JSON
+fusionnent vue par vue.
+
+**Le rapport PDF** : `rapport.garde` (titre, sous-titre, auteur, référence, date, résumé) et
+`rapport.elements` (`{cle, hash, titre, section}`). Le document est la page de garde, le sommaire,
+puis une page de transition par section, dans l'ordre des `sections` des données, et une vue par
+page. Chaque vue est rendue par l'interface elle-même, à la largeur d'une page A4, sans ses
+commandes, avec son commentaire et ses épingles. C'est le navigateur qui imprime (`@page A4`,
+« Enregistrer au format PDF ») : rien à installer, et le PDF montre ce qu'on a regardé.
+
+**Les calculs.** Un navigateur ne peut pas appeler le modèle. `caracteriser.py --servir` sert le
+dossier sur `http://127.0.0.1:<port>/`, avec trois adresses (`carac/serveur.py`) :
+
+| Adresse | |
+|:--|:--|
+| `GET api/etat` | les 19 entrées du modèle (nom, symbole, unité, défaut, bornes), les configurations, les coefficients |
+| `POST api/calcul` | `{conf, fixes, points: {col: [..]}, colonnes}` → `{colonnes: {col: [..]}}`, une valeur par point ; `x_cp` et `dCm_dm` calculés à la demande |
+| `GET`/`POST api/annotations` | l'état utilisateur, écrit de façon atomique |
+
+Le point d'un calcul est pris dans cet ordre : le neutre du modèle, la configuration (CDG,
+propulsion), `fixes`, puis `points`. Une **valeur ajoutée** (un Mach à 0,87) est calculée sur toute
+la grille de la famille, abscisse et autres conditions, pour chaque configuration avec sa `recette`.
+Elle est versée dans les sources comme si elle avait été calculée d'abord. Une **courbe à entrées
+données** balaie l'abscisse de la famille, avec les 19 entrées saisies. Les deux sont gardées
+dans `ajouts` et rejouées à l'ouverture.
+
+Le serveur n'écoute que sur 127.0.0.1. Un `POST` exige `Content-Type: application/json` : une page
+d'un autre site ne peut l'envoyer sans requête CORS préalable, à laquelle il ne répond pas. Les
+appels du modèle sont faits un par un, car un module f2py n'est pas réentrant. Une requête mal
+formée reçoit un 400 qui dit pourquoi.

@@ -99,15 +99,58 @@ FP_DM = PDV(r"$\delta_m$", "DM", "°")
 CA = Y("CA", "Coefficient de force axiale", r"$C_A$", carte=CHAMP)
 CA0 = Y("CA", "Coefficient de force axiale à incidence nulle", r"$C_{A0}$", save="CA0")
 CN = Y("CN", "Coefficient de force normale", r"$C_N$", carte=SIGNE)
-CY = Y("CY", "Coefficient de force latérale", r"$C_Y$")
+CY = Y("CY", "Coefficient de force latérale", r"$C_Y$", carte=SIGNE)
 CM = Y("Cm", "Coefficient de moment de tangage", r"$C_m$", carte=SIGNE)
-CNL = Y("Cn", "Coefficient de moment de lacet", r"$C_n$")
-CL_ROULIS = Y("Cl", "Coefficient de moment de roulis", r"$C_l$")
+# « Cn » et « CN » dans un même dossier ne font qu'un fichier sur un disque insensible à la casse
+# (Windows, macOS) : le moment de lacet est enregistré sous un autre nom
+CNL = Y("Cn", "Coefficient de moment de lacet", r"$C_n$", carte=SIGNE, save="Cn_lacet")
+CL_ROULIS = Y("Cl", "Coefficient de moment de roulis", r"$C_l$", carte=SIGNE)
+# les cinq amortissements, par vitesse réduite (P, Q, R)·L/2V en rad, et les deux temporels
+CLP = Y("Clp", "Amortissement en roulis", r"$C_{l_p}$", "1/rad", carte=SIGNE)
+CYR = Y("CYr", "Force latérale due au lacet", r"$C_{Y_r}$", "1/rad", carte=SIGNE)
+CMQ_SEUL = Y("Cmq", "Amortissement en tangage", r"$C_{m_q}$", "1/rad", carte=SIGNE)
+CNQ = Y("CNq", "Force normale due au tangage", r"$C_{N_q}$", "1/rad", carte=SIGNE)
+CNR = Y("Cnr", "Amortissement en lacet", r"$C_{n_r}$", "1/rad", carte=SIGNE)
+CMAP = Y("Cmap", "Amortissement temporel en tangage", r"$C_{m_{\dot\alpha}}$", "1/rad", carte=SIGNE)
+CNBP = Y("Cnbp", "Amortissement temporel en lacet", r"$C_{n_{\dot\beta}}$", "1/rad", carte=SIGNE)
 CZ_AERO = Y("Cz", "Coefficient de portance", r"$C_z$")
 CX_AERO = Y("Cx", "Coefficient de traînée", r"$C_x$")
 FINESSE = Y("finesse", "Finesse", r"$f = C_z / C_x$")
 DCM_DM = Y("dCm_dm", "Incrément de moment de tangage du braquage", r"$\Delta C_m$", carte=SIGNE)
 XCP = Y("x_cp", "Position du centre de poussée", r"$x_{CP}$", "m")
+
+#: Tous les coefficients de la forme standard, dans l'ordre du modèle, puis ceux des axes aérodynamiques.
+COEFFICIENTS = {"CA": CA, "CN": CN, "CY": CY, "Cl": CL_ROULIS, "Cm": CM, "Cn": CNL,
+                "Clp": CLP, "CYr": CYR, "Cmq": CMQ_SEUL, "CNq": CNQ, "Cnr": CNR, "Cmap": CMAP, "Cnbp": CNBP}
+AXES_AERO = {"Cz": CZ_AERO, "Cx": CX_AERO, "finesse": FINESSE}
+#: Le groupe de chaque grandeur, pour ranger les boutons du site.
+GROUPES = {**dict.fromkeys(("CA", "CA0", "CN", "CY", "Cl", "Cm", "Cn"), "Coefficients statiques"),
+           **dict.fromkeys(("Clp", "CYr", "Cmq", "CNq", "Cnr"), "Amortissements"),
+           **dict.fromkeys(("Cmap", "Cnbp"), "Amortissements temporels"),
+           **dict.fromkeys(("Cz", "Cx", "finesse"), "Axes aérodynamiques"),
+           "dCm_dm": "Effet du braquage"}
+#: Le groupe des coefficients que ``modele.coefficients_en_plus`` ajoute.
+GROUPE_EN_PLUS = "Coefficients déclarés en plus"
+
+
+def coefficients(en_plus: tuple[str, ...] = ()) -> dict[str, dict[str, Any]]:
+    """Les coefficients de la forme standard, puis ceux que ``modele.coefficients_en_plus`` ajoute."""
+    tous = dict(COEFFICIENTS)
+    for nom in en_plus:
+        tous[nom] = Y(nom, f"Coefficient {nom}", nom, carte=SIGNE, save=f"{nom}_en_plus")
+    return tous
+
+
+def doublons_de_casse(y: dict[str, dict[str, Any]]) -> list[str]:
+    """Les noms de fichiers d'un même dossier qui ne diffèrent que par la casse (« CN » et « Cn »)."""
+    vus: dict[str, str] = {}
+    doublons = []
+    for spec in y.values():
+        nom = spec.get("y_save_name", spec["col_name"])
+        if nom.lower() in vus and vus[nom.lower()] != nom:
+            doublons.append(f"{vus[nom.lower()]} / {nom}")
+        vus[nom.lower()] = nom
+    return doublons
 
 # dérivées (par degré, sauf mention)
 CNA = Y("CNa", "Gradient de force normale", r"$C_{N_\alpha}$", "1/°")
@@ -121,7 +164,7 @@ CNDM = Y("CNdm", "Force normale du braquage en tangage", r"$C_{N_{\delta m}}$", 
 X_FOYER = Y("x_foyer", "Position du foyer", r"$x_F$", "m")
 MARGE = Y("marge", "Marge statique", r"$(x_G - x_F)/L_{ref}$", "cal")
 MARGE_ROUTE = Y("marge_route", "Marge de stabilité de route", r"$(x_G - x_{F\beta})/L_{ref}$", "cal")
-CMQ = Y("Cmq_tot", "Amortissement en tangage", r"$C_{m_q} + C_{m_{\dot\alpha}}$", "1/rad")
+CMQ = Y("Cmq_tot", "Amortissement total en tangage", r"$C_{m_q} + C_{m_{\dot\alpha}}$", "1/rad")
 
 # équilibre
 DM_EQ = Y("dm_eq", "Braquage d'équilibre", r"$\delta_{m,eq}$", "°", carte=SIGNE)

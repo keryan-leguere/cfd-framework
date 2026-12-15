@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * executer.js — tests node des scripts sans DOM du site d'analyse (report/caracterisation_web/js/10 à 40).
+ * executer.js — tests node des scripts sans DOM du site d'analyse (report/caracterisation_web/js/10 à 70).
  *
  *   node tests/caracterisation_js/executer.js
  */
@@ -10,7 +10,7 @@ var path = require('path');
 var assert = require('assert');
 var REPORT = path.join(__dirname, '..', '..', 'src', 'cfd_validation', 'report');
 ['00_base', '20_echelle'].forEach(function (m) { require(path.join(REPORT, 'inspection_web', 'js', m + '.js')); });
-['10_donnees', '20_courbes', '30_carte', '40_silhouette'].forEach(function (m) { require(path.join(REPORT, 'caracterisation_web', 'js', m + '.js')); });
+['10_donnees', '20_courbes', '30_carte', '40_silhouette', '50_notes', '60_rapport', '70_calcul'].forEach(function (m) { require(path.join(REPORT, 'caracterisation_web', 'js', m + '.js')); });
 var CFDI = globalThis.CFDI;
 
 var tests = [];
@@ -156,6 +156,152 @@ test('silhouette : nez à gauche, avec ou sans image', function () {
   var s = CFDI.silhouette({ image: 'data:,', x0: -4, x1: 0, z0: -0.5, z1: 0.5 }, m, 800);
   assert.ok(s.indexOf('F &amp; co') > 0 && s.indexOf('NaN') < 0);
   assert.ok(CFDI.silhouette(null, m, 800).indexOf('NaN') < 0);
+});
+
+/* ------------------------------------------------- figures du rapport par vue */
+test('figures de la vue : conditions au centième, planche superposée sans sa condition', function () {
+  var l = [
+    { chemin: 'a/M_0.5/ALPHA_5/CN_vs_dm.svg', cond: { mach: 0.5, alpha: 5 }, superpose: false, zoom: false },
+    { chemin: 'a/M_0.95/ALPHA_5/CN_vs_dm.svg', cond: { mach: 0.95, alpha: 5 }, superpose: false, zoom: false },
+    { chemin: 'a/SUPERPOSITION/M_0.95/CN_vs_dm_by_ALPHA.svg', cond: { mach: 0.95 }, superpose: true, zoom: false },
+    { chemin: 'a/M_0.95/ALPHA_10/CN_vs_dm.svg', cond: { mach: 0.95, alpha: 10 }, superpose: false, zoom: false }
+  ];
+  /* 0.9500000001 : une valeur relue, les dossiers sont au centième */
+  var v = CFDI.figuresDeLaVue(l, { mach: 0.9500000001, alpha: 5 }, null, []);
+  assert.deepStrictEqual(v.map(function (f) { return f.chemin; }), ['a/SUPERPOSITION/M_0.95/CN_vs_dm_by_ALPHA.svg', 'a/M_0.95/ALPHA_5/CN_vs_dm.svg']);
+  var s = CFDI.figuresDeLaVue(l, { mach: 0.95 }, 'alpha', [5, 10]);
+  assert.strictEqual(s.length, 3);
+  assert.ok(s[0].superpose, 'la planche superposée d’abord');
+  assert.strictEqual(CFDI.figuresDeLaVue(l, { mach: 0.8, alpha: 5 }, null, []).length, 0);
+  assert.deepStrictEqual(CFDI.figuresDeLaVue(l, {}, null, []).length, 4, 'une famille sans condition montre tout');
+});
+
+/* --------------------------------------------------------------- 50_notes */
+test('clé de vue : sans le cadrage, ordre du hash indifférent', function () {
+  var a = CFDI.cleVue({ page: 'famille', f: 'B/01', g: 'CN', zx: '0,5', cx: 3, d: { mach: '0.8' } });
+  var b = CFDI.cleVue({ d: { mach: '0.8' }, g: 'CN', f: 'B/01', page: 'famille', zy: '1,2' });
+  assert.strictEqual(a, b);
+  assert.notStrictEqual(a, CFDI.cleVue({ page: 'famille', f: 'B/01', g: 'CN', d: { mach: '0.9' } }));
+});
+test('commentaires et épingles : poser, numéroter, retirer, nettoyer', function () {
+  var u = CFDI.etatVide(), k = 'page=famille';
+  CFDI.commenter(u, k, { titre: 'T', hash: '#h' }, 'Bosse transsonique');
+  var id1 = CFDI.epingler(u, k, null, 0.95, -12, 'pic');
+  var id2 = CFDI.epingler(u, k, null, 1.2, -10, '');
+  assert.notStrictEqual(id1, id2);
+  assert.deepStrictEqual(CFDI.epinglesDe(u, k).map(function (p) { return p.n; }), [1, 2]);
+  CFDI.retirerEpingle(u, k, id1);
+  assert.deepStrictEqual(CFDI.epinglesDe(u, k).map(function (p) { return [p.n, p.id]; }), [[1, id2]]);
+  /* une épingle posée après un retrait ne reprend pas un identifiant vivant */
+  assert.notStrictEqual(CFDI.epingler(u, k, null, 1, 1, 'x'), id2);
+  CFDI.commenter(u, k, null, '  ');
+  CFDI.retirerEpingle(u, k, id2);
+  assert.ok(u.vues[k], 'il reste une épingle');
+  CFDI.epinglesDe(u, k).forEach(function (p) { CFDI.retirerEpingle(u, k, p.id); });
+  assert.strictEqual(u.vues[k], undefined, 'vide et sans épingle : la vue disparaît');
+  assert.ok(u.modifie.length > 10);
+});
+test('état utilisateur : relu, refusé si étranger, fusionné', function () {
+  var u = CFDI.etatVide();
+  CFDI.commenter(u, 'a', { titre: 'A' }, 'un');
+  CFDI.basculerRapport(u, { cle: 'a', hash: '#a', titre: 'A', section: 'B' });
+  var lu = CFDI.lireEtatUtilisateur(JSON.stringify(u));
+  assert.strictEqual(lu.vues.a.commentaire, 'un');
+  assert.throws(function () { CFDI.lireEtatUtilisateur('[1]'); }, /objet/);
+  assert.throws(function () { CFDI.lireEtatUtilisateur({ version: 99 }); }, /version 99/);
+  var v = CFDI.etatVide();
+  CFDI.commenter(v, 'b', { titre: 'B' }, 'deux');
+  CFDI.basculerRapport(v, { cle: 'a', hash: '#a', titre: 'A', section: 'B' });
+  CFDI.ajouterCalcul(v, 'F', { id: 'v-mach-0.87', genre: 'valeur' });
+  var f = CFDI.fusionner(u, v);
+  assert.deepStrictEqual(Object.keys(f.vues).sort(), ['a', 'b']);
+  assert.strictEqual(f.rapport.elements.length, 1, 'pas de doublon');
+  assert.strictEqual(f.ajouts.F.length, 1);
+  u.modifie = '2000-01-01T00:00:00.000Z';
+  assert.strictEqual(CFDI.plusRecent(u, f), f);
+  assert.strictEqual(CFDI.plusRecent(f, u), f);
+});
+test('rapport : bascule, déplacement borné', function () {
+  var u = CFDI.etatVide();
+  assert.strictEqual(CFDI.basculerRapport(u, { cle: 'a' }), true);
+  CFDI.basculerRapport(u, { cle: 'b' });
+  assert.strictEqual(CFDI.basculerRapport(u, { cle: 'a' }), false);
+  CFDI.basculerRapport(u, { cle: 'c' });
+  CFDI.deplacerRapport(u, 1, -1);
+  assert.deepStrictEqual(u.rapport.elements.map(function (x) { return x.cle; }), ['c', 'b']);
+  CFDI.deplacerRapport(u, 0, -1);
+  assert.deepStrictEqual(u.rapport.elements.map(function (x) { return x.cle; }), ['c', 'b']);
+});
+
+/* ------------------------------------------------------------- 60_rapport */
+test('document du rapport : garde, sommaire, transitions par section, texte échappé', function () {
+  var u = CFDI.etatVide();
+  u.rapport.garde.titre = 'Revue <aéro>';
+  u.rapport.garde.resume = 'Premier.\n\nSecond.';
+  u.rapport.elements = [{ cle: '1', titre: 'Carte', section: 'D' }, { cle: '2', titre: 'Polaire', section: 'B' }, { cle: '3', titre: 'CN', section: 'B' }];
+  var vus = [];
+  var h = CFDI.documentRapport(u, { titre: 'défaut', sections: [{ cle: 'B', titre: 'Polaires' }, { cle: 'D', titre: 'Stabilité' }] },
+                               function (x, n) { vus.push(n + ':' + x.titre); return '<svg></svg>'; });
+  assert.ok(h.indexOf('Revue &lt;aéro&gt;') > 0 && h.indexOf('<aéro>') < 0);
+  assert.ok(h.indexOf('<p>Premier.</p><p>Second.</p>') > 0);
+  assert.deepStrictEqual(vus, ['1:Polaire', '2:CN', '3:Carte'], 'rangées dans l’ordre des sections');
+  assert.strictEqual((h.match(/class="page transition"/g) || []).length, 2);
+  assert.ok(h.indexOf('1.2 CN') > 0 && h.indexOf('2.1 Carte') > 0);
+  assert.strictEqual((h.match(/class="page /g) || []).length, 2 + 2 + 3);
+});
+
+/* -------------------------------------------------------------- 70_calcul */
+var FAM = { genre: 'courbes', recette: true, x: { col: 'alpha' }, dims: [{ col: 'mach' }],
+            sources: [{ conf: 'A', recette: { xcdg: -3.6, ipropu: 1 }, col: { alpha: [0, 5, 0, 5], mach: [0.5, 0.5, 2, 2], CN: [0, 1, 0, 2] } },
+                      { conf: 'B', recette: { xcdg: -3.4, ipropu: 0 }, col: { alpha: [0, 5, 0, 5], mach: [0.5, 0.5, 2, 2], CN: [0, 1.1, 0, 2.1] } }] };
+test('nombres saisis : virgule, moins typographique, espaces', function () {
+  assert.strictEqual(CFDI.lireNombre('0,87'), 0.87);
+  assert.strictEqual(CFDI.lireNombre(' −1 500,5 '), -1500.5);
+  assert.ok(isNaN(CFDI.lireNombre('')) && isNaN(CFDI.lireNombre('abc')));
+});
+test('produit croisé : le dernier axe varie le plus vite', function () {
+  assert.deepStrictEqual(CFDI.produit({ a: [1, 2], b: [10, 20, 30] }), { a: [1, 1, 1, 2, 2, 2], b: [10, 20, 30, 10, 20, 30] });
+});
+test('recalculable : recette, abscisse et conditions parmi les entrées', function () {
+  var P = [{ col: 'alpha' }, { col: 'mach' }];
+  assert.ok(CFDI.recalculable(FAM, P));
+  assert.ok(!CFDI.recalculable(FAM, [{ col: 'alpha' }]));
+  assert.ok(!CFDI.recalculable(Object.assign({}, FAM, { recette: false }), P));
+  assert.ok(!CFDI.recalculable(Object.assign({}, FAM, { genre: 'carte' }), P));
+});
+test('valeur ajoutée : une requête par configuration, sa recette, toute la grille', function () {
+  var r = CFDI.requetesValeur(FAM, 'mach', 0.87);
+  assert.strictEqual(r.length, 2);
+  assert.deepStrictEqual(r[1].fixes, { xcdg: -3.4, ipropu: 0 });
+  assert.deepStrictEqual(r[0].points, { mach: [0.87, 0.87], alpha: [0, 5] });
+  assert.deepStrictEqual(r[0].colonnes.sort(), ['CN', 'alpha', 'mach']);
+  var F = JSON.parse(JSON.stringify(FAM));
+  CFDI.verserValeur(F, { sources: [{ conf: 'A', col: { alpha: [0, 5], mach: [0.87, 0.87], CN: [0, 1.5] } }, { conf: 'Z', col: {} }] });
+  assert.deepStrictEqual(CFDI.valeurs(F.sources, 'mach'), [0.5, 0.87, 2]);
+  assert.deepStrictEqual(F.sources[0].col.CN, [0, 1, 0, 2, 0, 1.5]);
+  assert.strictEqual(F.sources[1].col.CN.length, 4, 'configuration absente de la réponse : rien');
+});
+test('courbe à entrées données : abscisse balayée, nom par différence', function () {
+  var r = CFDI.requeteCourbe(FAM, { alpha: 99, mach: 0.87, xcdg: -3.6 });
+  assert.deepStrictEqual(r.points, { alpha: [0, 5] });
+  assert.deepStrictEqual(r.fixes, { mach: 0.87, xcdg: -3.6 });
+  var nom = CFDI.nomCalcul({ mach: 0.87, alpha: 3, beta: 2, xcdg: -3.6 }, { mach: 0.8, alpha: 0, beta: 0, xcdg: -3.6 },
+                           { mach: { symbole: 'M', unite: '-' }, beta: { symbole: 'β', unite: '°' } }, 'alpha');
+  assert.strictEqual(nom, 'M = 0,87 · β = 2°');
+  assert.strictEqual(CFDI.nomCalcul({ mach: 1 }, { mach: 1 }, {}), 'entrées de référence');
+  assert.deepStrictEqual(CFDI.courbeAjout({ col: { alpha: [0, 1], CN: [2, 3] } }, 'alpha', 'CN'), { x: [0, 1], y: [2, 3] });
+  assert.deepStrictEqual(CFDI.courbeAjout({ col: { alpha: [0, 1] } }, 'alpha', 'Cm'), { x: [], y: [] });
+});
+test('épingles dessinées sur courbes et carte, celles hors cadre omises', function () {
+  var spec = { largeur: 400, hauteur: 300, x: { titre: 'x' }, y: { titre: 'y' }, series: [{ nom: 'a', couleur: '#000', x: [0, 1], y: [0, 1] }],
+               epingles: [{ id: 'e-1', n: 1, x: 0.5, y: 0.5, texte: '<b>' }, { id: 'e-2', n: 2, x: 9, y: 9, texte: 'loin' }] };
+  var s = CFDI.graphique(spec).svg;
+  assert.strictEqual((s.match(/class="epingle"/g) || []).length, 1);
+  assert.ok(s.indexOf('&lt;b&gt;') > 0 && s.indexOf('<b>') < 0);
+  var G = CFDI.grille(source(plan), 'x', 'y', 'z', {}, 'etat');
+  var c = CFDI.carte({ G: G, niveaux: CFDI.niveaux([].concat.apply([], G.z), false), x: { titre: 'x' }, y: { titre: 'y' },
+                       epingles: [{ id: 'e-1', n: 1, x: 2, y: 1, texte: 't' }] }).svg;
+  assert.strictEqual((c.match(/class="epingle"/g) || []).length, 1);
 });
 
 var rates = 0;

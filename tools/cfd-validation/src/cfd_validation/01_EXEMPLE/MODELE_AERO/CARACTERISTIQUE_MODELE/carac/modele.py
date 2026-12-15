@@ -28,7 +28,7 @@ MODELE_AERO = Path(__file__).resolve().parents[2]
 #: Les 19 colonnes données à ``calcul_aero`` : nom → sens, unité.
 ENTREES: dict[str, str] = {
     "Mach": "nombre de Mach",
-    "Altitude_m": "altitude géopotentielle, atmosphère standard (m)",
+    "Altitude_m": "altitude pression, géopotentielle en atmosphère standard (m)",
     "alpha_deg": "incidence (deg)",
     "beta_deg": "dérapage (deg)",
     "DL": "braquage en roulis (deg)",
@@ -47,10 +47,16 @@ ENTREES: dict[str, str] = {
     "PP2": "paramètre propulsif 2",
     "PP3": "paramètre propulsif 3",
 }
-#: Sans elles, pas de carte d'identité.
-SORTIES_REQUISES = ("CA", "CN", "CY", "Cl", "Cm", "Cn", "Clp", "Cmq", "Cnr", "Cmap", "Cnbp", "iDomai")
+#: Les coefficients aérodynamiques de la forme standard : six statiques, cinq amortissements
+#: (par vitesse réduite P·L/2V, Q·L/2V, R·L/2V, en rad), deux amortissements temporels.
+COEFFICIENTS_STATIQUES = ("CA", "CN", "CY", "Cl", "Cm", "Cn")
+AMORTISSEMENTS = ("Clp", "CYr", "Cmq", "CNq", "Cnr")
+AMORTISSEMENTS_TEMPORELS = ("Cmap", "Cnbp")
+COEFFICIENTS = (*COEFFICIENTS_STATIQUES, *AMORTISSEMENTS, *AMORTISSEMENTS_TEMPORELS)
+#: Sans elles, pas de carte d'identité. Un coefficient que le modèle n'a pas se rend à 0.
+SORTIES_REQUISES = (*COEFFICIENTS, "iDomai")
 #: Elles ne servent qu'au contrôle du contrat : absentes, ce qu'elles vérifient ne l'est pas.
-SORTIES_CONTROLE = ("Clr", "Cnp", "CA_tot", "CN_tot", "CY_tot", "Cl_tot", "Cm_tot", "Cn_tot", "Fx", "Fy", "Fz", "Mx", "My", "Mz")
+SORTIES_CONTROLE = ("CA_tot", "CN_tot", "CY_tot", "Cl_tot", "Cm_tot", "Cn_tot", "Fx", "Fy", "Fz", "Mx", "My", "Mz")
 
 
 class ErreurModele(ValueError):
@@ -72,6 +78,8 @@ class Source:
     bornes: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)  # par ENTREES
     ignores: tuple[str, ...] = ()
     dispersee: Callable[[Any, int, int | None], Any] | None = None
+    #: colonnes rendues en plus des ``COEFFICIENTS`` et traitées comme eux (``modele.coefficients_en_plus``)
+    en_plus: tuple[str, ...] = ()
 
     @property
     def titre(self) -> str:
@@ -92,7 +100,7 @@ def _importer(fichier: Path, nom: str) -> ModuleType:
     return module
 
 
-def depuis_dossier(dossier: Path) -> Source:
+def depuis_dossier(dossier: Path, declare: Mapping[str, Any] | None = None) -> Source:
     """Un MODELE_AERO : références, bornes, domaines et lois sont lus dans ses classes."""
     outil = _importer(MODELE_AERO / "OUTILS" / "charger_modele.py", "_carac_charger_modele")
     try:
@@ -113,6 +121,7 @@ def depuis_dossier(dossier: Path) -> Source:
         bornes={n: (bas, haut) for n, (_, bas, haut, _) in modele.PARAMETRES.items()},
         ignores=tuple(modele.PARAMETRES_IGNORES),
         dispersee=(lambda df, n, graine: modele.calcul_aero(df, n, graine=graine)) if elem.DISPERSIONS else None,
+        en_plus=lire_en_plus(declare or {}),
     )
 
 
@@ -133,17 +142,33 @@ def depuis_fonction(fichier: Path, nom: str, declare: Mapping[str, Any]) -> Sour
         admis = inspect.signature(fonction).parameters
     except (TypeError, ValueError):
         admis = {}  # type: ignore[assignment]
-    dispersee = None
+    dispersee: Callable[[Any, int, int | None], Any] | None = None
     if "n_tirage" in admis:
         options = {"graine"} & set(admis)
-        dispersee = lambda df, n, graine: fonction(df, n_tirage=n, **dict.fromkeys(options, graine))  # noqa: E731
+
+        def _dispersee(df: Any, n: int, graine: int | None) -> Any:
+            return fonction(df, n_tirage=n, **dict.fromkeys(options, graine))
+
+        dispersee = _dispersee
     return Source(
         fonction=fonction, l_ref=float(declare["lref"]), s_ref=float(declare["sref"]),
         nom=str(declare.get("nom") or fichier.stem), version=str(declare.get("version") or ""),
         origine=f"{fichier.name}:{nom}", x_ref=None if declare.get("xref") is None else float(declare["xref"]),
         domaines={int(k): str(v) for k, v in (declare.get("domaines") or {}).items() if int(k)},
-        dispersee=dispersee,
+        dispersee=dispersee, en_plus=lire_en_plus(declare),
     )
+
+
+def lire_en_plus(declare: Mapping[str, Any]) -> tuple[str, ...]:
+    """``coefficients_en_plus`` de la section ``modele`` : des noms de colonnes, ni entrées ni sorties standard."""
+    noms = declare.get("coefficients_en_plus") or ()
+    if isinstance(noms, str):
+        noms = (noms,)
+    noms = tuple(str(n) for n in noms)
+    deja = [n for n in noms if n in ENTREES or n in SORTIES_REQUISES or n in SORTIES_CONTROLE]
+    if deja:
+        raise ErreurModele(f"coefficients_en_plus : {', '.join(deja)} fait déjà partie de la forme standard")
+    return tuple(dict.fromkeys(noms))
 
 
 def charger_source(choix: str | Path | None = None, declare: Mapping[str, Any] | None = None,
@@ -159,7 +184,7 @@ def charger_source(choix: str | Path | None = None, declare: Mapping[str, Any] |
     else:
         racine = Path.cwd()
     if choix is None:
-        return depuis_dossier(MODELE_AERO)
+        return depuis_dossier(MODELE_AERO, declare)
     texte = str(choix)
     avant, deux_points, fonction = texte.rpartition(":")
     if deux_points and avant.endswith(".py"):
@@ -167,4 +192,4 @@ def charger_source(choix: str | Path | None = None, declare: Mapping[str, Any] |
     chemin = racine / Path(texte).expanduser()
     if chemin.suffix == ".py":
         raise ErreurModele(f"{texte} : dire quelle fonction appeler, « {texte}:calcul_aero »")
-    return depuis_dossier(chemin)
+    return depuis_dossier(chemin, declare)

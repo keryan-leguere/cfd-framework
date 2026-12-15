@@ -103,7 +103,7 @@
 
   /**
    * spec = { largeur, hauteur, G, niveaux, signe, x: {titre}, y: {titre}, isos: [{ v, texte }],
-   *          curseur: { x, y }, zones: [{ x0, x1, texte }], hors: 'texte' }
+   *          curseur: { x, y }, zones: [{ x0, x1, texte }], hors: 'texte', epingles: [{ x, y, n, texte }] }
    */
   CFDI.carte = function (spec) {
     var L = spec.largeur || 520, H = spec.hauteur || 420, G = spec.G, N = spec.niveaux;
@@ -154,6 +154,7 @@
              '<line class="curseur" x1="' + x0 + '" y1="' + r(ey(spec.curseur.y)) + '" x2="' + x1 + '" y2="' + r(ey(spec.curseur.y)) + '"/>');
     }
     o.push('</g>');
+    o.push(CFDI.dessinEpingles(spec.epingles, ex, ey, { x0: x0, x1: x1, y0: y0, y1: y1 }));
     CFDI.graduations(G.x[0], G.x[G.x.length - 1], Math.max(3, Math.round((x1 - x0) / 75))).forEach(function (v) {
       o.push('<text class="graduation" x="' + r(ex(v)) + '" y="' + (y0 + 15) + '" text-anchor="middle">' + CFDI.nb(v, 6) + '</text>');
     });

@@ -273,7 +273,7 @@ class IsoCarte:
         import matplotlib.patheffects as pe
 
         cs = ax.contour(x, y, z, levels=[self.valeur], colors="white", linewidths=1.6, zorder=6)
-        cs.set(path_effects=[pe.Stroke(linewidth=3.0, foreground="black"), pe.Normal()])
+        _effets_contour(cs, [pe.Stroke(linewidth=3.0, foreground="black"), pe.Normal()])
         # étiquette posée là où la ligne est la plus loin des autres (à 85 % de l'abscisse, où les cartes
         # sont en général régulières), pas au hasard du placement automatique qui la mettait au creux
         # transsonique au milieu des étiquettes du champ
@@ -320,6 +320,20 @@ class SousTitreCarte:
             color="0.4", fontfamily="TeX Gyre Heros"))
         fig._cfd_sous_titre = True
 
+
+
+def _effets_contour(cs: Any, effets: list[Any]) -> None:
+    """Pose des effets de tracé sur un ContourSet, quelle que soit la version de Matplotlib.
+
+    Depuis 3.8, un ContourSet est un artiste (``set_path_effects``) ; avant, ce n'en est pas un
+    — ``cs.set(...)`` y lève « 'QuadContourSet' object has no attribute 'set' » — et les
+    effets se posent sur chacune de ses ``collections``.
+    """
+    if hasattr(cs, "set_path_effects"):
+        cs.set_path_effects(effets)
+    else:  # pragma: no cover - Matplotlib < 3.8
+        for collection in cs.collections:
+            collection.set_path_effects(effets)
 
 
 def _sommets(cs: Any) -> np.ndarray:

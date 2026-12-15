@@ -22,7 +22,7 @@ from modele_aero import ModeleAero
 #: Un point : les paramètres, tous obligatoires. Axes corps FRD, origine au nez, CDG en mètres.
 POINT = {
     "Mach":        0.8,   # nombre de Mach
-    "Altitude_m":  0.0,   # altitude géopotentielle, atmosphère standard (m)
+    "Altitude_m":  0.0,   # altitude pression, géopotentielle en atmosphère standard (m)
     "alpha_deg":   0.0,   # incidence (deg)
     "beta_deg":    0.0,   # dérapage (deg)
     "DL":          0.0,   # braquage en roulis (deg)

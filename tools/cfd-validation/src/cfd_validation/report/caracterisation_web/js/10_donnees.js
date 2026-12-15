@@ -146,4 +146,20 @@
     });
     return l.join('\n') + '\n';
   };
+
+  function centieme(v) { return Math.round(Number(v) * 100) / 100; }
+
+  /**
+   * Les figures du rapport qui montrent ce que montre la vue : même grandeur, mêmes conditions.
+   * Les dossiers de batch_plot arrondissent les valeurs au centième (M_0.95), d'où la comparaison
+   * au centième ; une planche superposée n'a pas la condition qu'elle superpose.
+   */
+  CFDI.figuresDeLaVue = function (liste, fixes, par, montrees) {
+    return (liste || []).filter(function (f) {
+      return Object.keys(f.cond || {}).every(function (k) {
+        if (k === par) return (montrees || []).some(function (v) { return centieme(v) === centieme(f.cond[k]); });
+        return fixes[k] === undefined || centieme(fixes[k]) === centieme(f.cond[k]);
+      });
+    }).sort(function (a, b) { return (b.superpose ? 2 : 0) - (a.superpose ? 2 : 0) + (a.zoom ? 1 : 0) - (b.zoom ? 1 : 0); });
+  };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

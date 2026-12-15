@@ -601,9 +601,9 @@ def test_forme_standard_de_la_surcouche() -> None:
         "Mach", "Altitude_m", "alpha_deg", "beta_deg", "DL", "DM", "DN", "P_deg", "Q_deg", "R_deg", "alpha_point",
         "beta_point", "xcdg", "ycdg", "zcdg", "iPropu", "PP1", "PP2", "PP3"]
     assert list(ma.ModeleAero.SORTIES) == [
-        "CA", "CN", "CY", "Cl", "Cm", "Cn", "Clp", "Clr", "Cmq", "Cnp", "Cnr", "Cmap", "Cnbp",
+        "CA", "CN", "CY", "Cl", "Cm", "Cn", "Clp", "CYr", "Cmq", "CNq", "Cnr", "Cmap", "Cnbp",
         "CA_tot", "CN_tot", "CY_tot", "Cl_tot", "Cm_tot", "Cn_tot", "Fx", "Fy", "Fz", "Mx", "My", "Mz", "iDomai"]
-    assert ma.ModeleAero.SORTIES_NULLES == ("Clr", "Cnp")  # absentes du Fortran
+    assert ma.ModeleAero.SORTIES_NULLES == ("CYr", "CNq")  # absentes du Fortran
 
 
 @avec_compilateur

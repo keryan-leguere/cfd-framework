@@ -8,9 +8,15 @@ mètres, et sa pointe avant est posée sur l'origine : le **nez**, comme dans
 figures se font sans silhouette.
 
 Vue de côté, **nez à gauche** (la convention des planches) : l'axe x du modèle est
-dessiné inversé (``set_xlim(x_max, x_min)``), haut = −z_FRD. Les facettes sont peintes
-de l'arrière vers l'avant (algorithme du peintre, profondeur = y), chacune teintée par
-un éclairage de Lambert : un volume, pas un aplat.
+dessiné inversé (``set_xlim(x_max, x_min)``), haut = −z_FRD. Nez à gauche et haut en haut,
+c'est la fusée vue de son côté **gauche** (depuis y < 0) : les facettes sont peintes de la
+plus lointaine (y grand) à la plus proche (y petit) — algorithme du peintre —, chacune
+teintée par un éclairage de Lambert : un volume, pas un aplat.
+
+L'axe de la fusée est pris au centre de la section du corps (entre 30 et 70 % de la
+longueur), pas au centre de la boîte englobante : avec trois ailerons, la boîte n'est pas
+centrée sur le corps. Les constats de cfd-trajcast (axe du nez douteux, maillage ouvert,
+mise à l'échelle) sont repris en avertissements.
 
 Symboles, ceux des planches de stabilité :
 
@@ -50,6 +56,14 @@ class Silhouette:
         return self.x_max - self.x_min
 
 
+def ordre_peintre(tri: np.ndarray) -> np.ndarray:
+    """L'ordre de peinture des facettes ``(n, 3, 3)`` en FRD vues nez à gauche, haut en haut : depuis y < 0.
+
+    La plus lointaine (y moyen le plus grand) d'abord, la plus proche en dernier, par-dessus.
+    """
+    return np.argsort(-tri[:, :, 1].mean(axis=1), kind="stable")
+
+
 def charger(decl: Any, avertir: Any) -> Silhouette | None:
     """Lit la CAO déclarée ; ``None`` (et un avertissement) si c'est impossible."""
     if decl is None:
@@ -64,26 +78,42 @@ def charger(decl: Any, avertir: Any) -> Silhouette | None:
         maquette = Maquette.depuis_declaration(DeclarationMaquette(
             fichier=decl.fichier, axe_nez=decl.axe_nez, axe_haut=decl.axe_haut, unite=decl.unite,
             longueur_imposee=decl.longueur_imposee, longueur_attendue=decl.longueur_attendue))
-    except (ErreurMaquette, ImportError, ValueError) as erreur:
-        avertir("maquette", f"CAO illisible ({erreur}) : pas de silhouette")
+    except ErreurMaquette as erreur:
+        avertir("maquette", f"CAO refusée ({erreur}) : pas de silhouette")
         return None
-    s = maquette.sommets.copy()
+    except ImportError as erreur:
+        avertir("maquette", f"lecteur de CAO absent ({erreur} ; un STEP demande cascadio) : pas de silhouette")
+        return None
+    except Exception as erreur:
+        avertir("maquette", f"CAO illisible ({type(erreur).__name__} : {erreur}) : pas de silhouette")
+        return None
+    for constat in getattr(maquette, "constats", ()):
+        if constat.niveau != "info":
+            avertir("maquette", constat.message + (f" ({constat.indice})" if constat.indice else ""))
+    s = np.asarray(maquette.sommets, dtype=float).copy()
+    faces = np.asarray(maquette.faces)
+    if s.size == 0 or faces.size == 0 or not np.isfinite(s).all():
+        avertir("maquette", f"{decl.fichier.name} : maillage vide ou non fini : pas de silhouette")
+        return None
     s[:, 0] -= s[:, 0].max()  # la pointe avant, x = 0
-    tri = s[maquette.faces]  # (n, 3, 3)
+    longueur = float(-s[:, 0].min())
+    milieu = (s[:, 0] < -0.3 * longueur) & (s[:, 0] > -0.7 * longueur)
+    if milieu.any():  # l'axe au centre de la section du corps, pas de la boîte englobante
+        corps = s[milieu]
+        s[:, 1:] -= (corps[:, 1:].min(axis=0) + corps[:, 1:].max(axis=0)) / 2.0
+    tri = s[faces]  # (n, 3, 3)
     normales = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     norme = np.linalg.norm(normales, axis=1)
     garde = norme > 0
     tri, normales = tri[garde], normales[garde] / norme[garde, None]
-    # vue depuis +y, x dessiné vers la gauche, haut = −z ; lumière en haut à gauche, devant (x > 0 : vers le nez)
-    lumiere = np.array([0.35, 0.75, -0.55])
+    # nez à gauche, haut = −z : vue depuis y < 0 ; lumière en haut, devant (vers le nez), côté observateur
+    lumiere = np.array([0.35, -0.75, -0.55])
     lumiere /= np.linalg.norm(lumiere)
     lambert = np.abs(normales @ lumiere)  # facettes orientées au hasard dans un STL : valeur absolue
-    profondeur = tri[:, :, 1].mean(axis=1)
-    ordre = np.argsort(profondeur)
+    ordre = ordre_peintre(tri)
     projetes = np.stack([tri[:, :, 0], -tri[:, :, 2]], axis=-1)[ordre]
     teintes = (0.55 + 0.45 * lambert)[ordre]
     rayon = np.hypot(s[:, 1], s[:, 2])
-    milieu = (s[:, 0] > np.percentile(s[:, 0], 30)) & (s[:, 0] < np.percentile(s[:, 0], 70))
     diametre = 2.0 * float(np.median(rayon[milieu])) if milieu.any() else float(2 * rayon.max())
     return Silhouette(
         triangles=projetes, teintes=teintes,

@@ -67,7 +67,7 @@ class ModeleAero:
     #: ne servent à calculer (exemples, affichage du domaine) : c'est le Fortran qui juge (iDomai).
     PARAMETRES: ClassVar[dict[str, tuple[Any, Any, Any, str]]] = {
         "Mach":        (0.8,  0.3,    2.0,     "nombre de Mach"),
-        "Altitude_m":  (0.0,  0.0,    20000.0, "altitude géopotentielle, atmosphère standard (m)"),
+        "Altitude_m":  (0.0,  0.0,    20000.0, "altitude pression, géopotentielle en atmosphère standard (m)"),
         "alpha_deg":   (0.0,  -20.0,  20.0,    "incidence (deg)"),
         "beta_deg":    (0.0,  -10.0,  10.0,    "dérapage (deg)"),
         "DL":          (0.0,  -20.0,  20.0,    "braquage en roulis (deg)"),
@@ -98,15 +98,15 @@ class ModeleAero:
         "Cm":     "moment de tangage au CDG, statique, positif à cabrer",
         "Cn":     "moment de lacet au CDG, statique, positif nez à droite",
         "Clp":    "amortissement : roulis dû à P, par P·L/2V (1/rad)",
-        "Clr":    "amortissement croisé : roulis dû à R, par R·L/2V (1/rad)",
+        "CYr":    "amortissement : force latérale due à R, par R·L/2V (1/rad)",
         "Cmq":    "amortissement : tangage dû à Q, par Q·L/2V (1/rad)",
-        "Cnp":    "amortissement croisé : lacet dû à P, par P·L/2V (1/rad)",
+        "CNq":    "amortissement : force normale due à Q, par Q·L/2V (1/rad)",
         "Cnr":    "amortissement : lacet dû à R, par R·L/2V (1/rad)",
         "Cmap":   "amortissement temporel : tangage dû à alpha_point, par alpha_point·L/2V (1/rad)",
         "Cnbp":   "amortissement temporel : lacet dû à beta_point, par beta_point·L/2V (1/rad)",
         "CA_tot": "coefficient axial total",
-        "CN_tot": "coefficient normal total",
-        "CY_tot": "coefficient latéral total",
+        "CN_tot": "coefficient normal total, amortissement compris",
+        "CY_tot": "coefficient latéral total, amortissement compris",
         "Cl_tot": "moment de roulis au CDG, amortissement compris",
         "Cm_tot": "moment de tangage au CDG, amortissement compris",
         "Cn_tot": "moment de lacet au CDG, amortissement compris",
@@ -119,7 +119,7 @@ class ModeleAero:
         "iDomai": "domaine de vol, numéro ; 0 : hors domaine",
     }
     #: Sorties que ce code ne modélise pas : rendues à 0, la valeur que ses moments supposent.
-    SORTIES_NULLES: ClassVar[tuple[str, ...]] = ("Clr", "Cnp")
+    SORTIES_NULLES: ClassVar[tuple[str, ...]] = ("CYr", "CNq")
 
     #: ``iDomai`` (0 : hors domaine) et le code d'erreur ``elem_ierr``, en clair.
     DOMAINES: ClassVar[dict[int, str]] = {
@@ -171,9 +171,9 @@ class ModeleAero:
             "Cm":     elem["cm"],
             "Cn":     elem["cn"],
             "Clp":    elem["clp"],
-            "Clr":    0.0,
+            "CYr":    0.0,
             "Cmq":    elem["cmq"],
-            "Cnp":    0.0,
+            "CNq":    0.0,
             "Cnr":    elem["cnr"],
             "Cmap":   elem["cmap"],
             "Cnbp":   elem["cnbp"],

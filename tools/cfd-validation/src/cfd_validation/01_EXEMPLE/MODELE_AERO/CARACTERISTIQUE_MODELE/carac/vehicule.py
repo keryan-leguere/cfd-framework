@@ -110,6 +110,8 @@ class Grilles:
     braquage: np.ndarray
     n_tirage: int
     graine: int
+    #: incidences des polaires en dérapage (facultatif, sans avertissement : (0, 5, 10) par défaut)
+    alpha_derapage: tuple[float, ...] = (0.0, 5.0, 10.0)
 
     def reduites(self) -> Grilles:
         """Les mêmes grilles, clairsemées : le mode ``--rapide`` (essais, tests)."""
@@ -121,7 +123,7 @@ class Grilles:
             mach=un_sur(self.mach, 4), mach_polaires=self.mach_polaires[::2],
             altitudes=self.altitudes[::2], altitude_carte=un_sur(self.altitude_carte, 5),
             alpha=un_sur(self.alpha, 4), beta=un_sur(self.beta, 4), braquage=un_sur(self.braquage, 5),
-            n_tirage=min(self.n_tirage, 12), graine=self.graine,
+            n_tirage=min(self.n_tirage, 12), graine=self.graine, alpha_derapage=self.alpha_derapage[:2],
         )
 
 
@@ -216,7 +218,7 @@ def _modele(bloc: Any, av: Avertissements) -> dict[str, Any]:
         return {}
     if not isinstance(bloc, Mapping):
         raise ErreurVehicule("modele : un dictionnaire est attendu (source, lref, sref…)")
-    connues = {"source", "nom", "version", "lref", "sref", "xref", "domaines"}
+    connues = {"source", "nom", "version", "lref", "sref", "xref", "domaines", "coefficients_en_plus"}
     for cle in sorted(set(bloc) - connues):
         av.ajouter("modele", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(sorted(connues))})")
     sortie = {k: v for k, v in bloc.items() if k in connues and v is not None}
@@ -379,4 +381,5 @@ def _grilles(bloc: Any, av: Avertissements) -> Grilles:
         braquage=avec_neutre("braquage"),
         n_tirage=int(lu["n_tirage"]),
         graine=int(lu["graine"]),
+        alpha_derapage=tuple(float(v) for v in plage("alpha_derapage", bloc.get("alpha_derapage", [0.0, 5.0, 10.0]))),
     )

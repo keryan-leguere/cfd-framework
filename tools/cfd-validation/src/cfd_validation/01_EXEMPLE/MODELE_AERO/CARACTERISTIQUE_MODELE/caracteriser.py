@@ -8,6 +8,8 @@
     python caracteriser.py --modele /chemin/MODELE_AERO            # un autre modèle du paquet
     python caracteriser.py --modele mon_modele.py:calcul_aero      # n'importe quelle fonction df → df
     python caracteriser.py --controler            # le modèle respecte-t-il la forme standard ? rien d'autre
+    python caracteriser.py --site-seul --servir   # le site, servi en local : calculer depuis le navigateur
+    python caracteriser.py --servir-seul          # sert la SORTIE déjà écrite, avec le modèle derrière
 
 Le modèle est appelé **de l'extérieur**, par une fonction ``calcul_aero(df) -> df`` à la forme
 standard : la surcouche de ce MODELE_AERO par défaut, ou une fonction à soi (INTERFACE.md).
@@ -23,8 +25,9 @@ sans les figures qui en dépendent.
 Sections (dossiers de SORTIE/, pages du rapport) :
 
     A  identité          carte d'identité, domaine du modèle
-    B  polaires          CA, CN, Cm, Cz, Cx, finesse en α ; CY, Cn, Cl en β ; CA0(M) ; cartes M × α
-    C  gouvernes         tangage : Cm, CN, ΔCm en δm ; lacet : Cn, CY, Cm en δn ; polaires en α par δm ; carte ΔCm(M, δm)
+    B  coefficients      les 13 coefficients (6 statiques, Clp CYr Cmq CNq Cnr, Cmα̇ Cnβ̇) et Cz, Cx, finesse :
+                         en α, en β, en Mach (CA0 et zoom transsonique) ; cartes M × α
+    C  gouvernes         tous les coefficients en δm et en δn ; polaires en α par δm ; carte ΔCm(M, δm)
     D  stabilité         CNα, Cmα, foyer, marges, centre de poussée (silhouette en encart), diagramme
     E  équilibrage       δm_eq, α_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq, nz_eq, polaire équilibrée, gains
     F  manœuvrabilité    cartes nz_eq max (M × Z), limites, vol en palier
@@ -33,7 +36,8 @@ Sections (dossiers de SORTIE/, pages du rapport) :
     I  dispersions       polaires dispersées (i_disp = 1)
 
 Sorties : ``SORTIE/CARTE_IDENTITE.html`` (le site : tout explorer dans un navigateur, un seul
-fichier, sans réseau), ``SORTIE/<section>/…`` (SVG + PNG), ``SORTIE/CARTE_IDENTITE.pdf`` (toutes les
+fichier, sans réseau ; servi par ``--servir``, il appelle aussi le modèle et garde commentaires,
+épingles et rapport dans ``SORTIE/ANNOTATIONS.json``), ``SORTIE/<section>/…`` (SVG + PNG), ``SORTIE/CARTE_IDENTITE.pdf`` (toutes les
 figures, sommaire cliquable), ``SORTIE/RESUME.txt`` (chiffres clés, avertissements).
 """
 
@@ -80,6 +84,8 @@ def analyseur() -> argparse.ArgumentParser:
                    help="un dossier MODELE_AERO, ou fichier.py:fonction (défaut : vehicule.yaml, sinon ce MODELE_AERO)")
     p.add_argument("--controler", action="store_true", help="contrôle la forme standard du modèle, et s'arrête")
     p.add_argument("--passer-outre", action="store_true", help="continue malgré une faute de la forme standard")
+    p.add_argument("--tolerance", type=float, default=contrat.TOLERANCE, metavar="T",
+                   help=f"écart relatif admis par le contrôle de la forme standard (défaut : {contrat.TOLERANCE:g})")
     p.add_argument("--sortie", type=Path, default=ICI / "SORTIE", help="dossier des figures (défaut : SORTIE/)")
     p.add_argument("--sections", nargs="+", metavar="X", choices=list(METHODES), default=list(METHODES),
                    help="sections à produire, parmi A … I (défaut : toutes)")
@@ -91,6 +97,12 @@ def analyseur() -> argparse.ArgumentParser:
     p.add_argument("--site-seul", action="store_true",
                    help="calcule tout, mais n'écrit que le site (CARTE_IDENTITE.html) et RESUME.txt : ni figures ni PDF")
     p.add_argument("--sans-site", action="store_true", help="pas de site")
+    p.add_argument("--servir", action="store_true",
+                   help="à la fin, sert SORTIE/ sur http://127.0.0.1 : le site appelle alors le modèle (une valeur de Mach "
+                        "à soi, des entrées données à la main) et garde les notes dans SORTIE/ANNOTATIONS.json")
+    p.add_argument("--servir-seul", action="store_true", help="sert la SORTIE déjà écrite, avec le modèle, sans rien recalculer")
+    p.add_argument("--port", type=int, default=8765, help="port du serveur local (défaut : 8765 ; 0 : un port libre)")
+    p.add_argument("--sans-navigateur", action="store_true", help="avec --servir : n'ouvre pas le navigateur")
     return p
 
 
@@ -124,12 +136,21 @@ def main(argv: list[str] | None = None) -> int:
         reference = "" if aero.x_ref is None else f", moments des tables en x = {aero.x_ref:g} m depuis le nez"
         console.print(f"Modèle [cyan]{escape(source.titre)}[/] ({escape(source.origine)}), "
                       f"Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m²{reference}")
-        conforme = controler(aero, v, avertir, detail=args.controler)
+        conforme = controler(aero, v, avertir, detail=args.controler, tolerance=args.tolerance)
     except ErreurModele as erreur:
         console.print(f"[red]modèle : {escape(str(erreur))}[/]")
         return 1
     if args.controler:
         return 0 if conforme else 2
+    if args.servir_seul:
+        if not conforme and not args.passer_outre:
+            console.print("[red]Le modèle ne respecte pas la forme standard[/] : --passer-outre pour le servir quand même.")
+            return 2
+        if not (args.sortie / "CARTE_IDENTITE.html").exists():
+            console.print(f"[red]{args.sortie / 'CARTE_IDENTITE.html'} n'existe pas[/] : lancer d'abord caracteriser.py "
+                          "(--site-seul suffit), ou --servir après le calcul")
+            return 1
+        return servir(aero, v, args.sortie, args.port, ouvrir=not args.sans_navigateur)
     if not conforme:
         if not args.passer_outre:
             console.print("[red]Le modèle ne respecte pas la forme standard : les figures seraient fausses.[/] "
@@ -186,14 +207,43 @@ def main(argv: list[str] | None = None) -> int:
     console.print(f"\n{sum(len(b.fichiers) for b in atelier.bilans.values())} fichiers, {aero.appels} appels du "
                   f"modèle, {time.time() - debut:.0f} s · "
                   + (f"[yellow]{n} avertissement(s), repris dans RESUME.txt[/]" if n else "[green]aucun avertissement[/]"))
+    if args.servir and not args.sans_site:
+        return servir(aero, v, args.sortie, args.port, ouvrir=not args.sans_navigateur)
     return 0
 
 
-def controler(aero: Aero, v: Any, avertir: Any, *, detail: bool) -> bool:
+def servir(aero: Aero, v: Any, sortie: Path, port: int, *, ouvrir: bool = True) -> int:
+    """Sert ``sortie`` sur 127.0.0.1 avec le modèle derrière (``carac/serveur.py``), jusqu'à Ctrl-C."""
+    import webbrowser
+
+    from carac.serveur import ANNOTATIONS, Calculateur, creer_serveur
+
+    try:
+        serveur = creer_serveur(Calculateur(aero, v.configurations), sortie, port)
+    except OSError as erreur:
+        console.print(f"[red]port {port} indisponible ({erreur})[/] : --port N, ou --port 0 pour un port libre")
+        return 1
+    url = f"http://127.0.0.1:{serveur.server_address[1]}/CARTE_IDENTITE.html"
+    console.print(Panel.fit(f"Site servi : [cyan]{url}[/]\n[dim]modèle {escape(aero.source.titre)} derrière ; notes dans "
+                            f"{sortie / ANNOTATIONS}\nCtrl-C pour arrêter[/]", border_style="green"))
+    if ouvrir:
+        webbrowser.open(url)
+    try:
+        serveur.serve_forever()
+    except KeyboardInterrupt:
+        console.print("serveur arrêté")
+    finally:
+        serveur.server_close()
+    return 0
+
+
+def controler(aero: Aero, v: Any, avertir: Any, *, detail: bool, tolerance: float = contrat.TOLERANCE) -> bool:
     """Le contrat de la forme standard (``carac/contrat.py``) ; vrai s'il n'y a pas de faute."""
     base = aero.config(next(iter(v.configurations.values()))) if v.configurations else {"xcdg": aero.x_ref or -1.0}
     bas, haut = (float(v.grilles.mach[i]) for i in (0, -1))
-    controles = contrat.verifier(aero, [round(bas + f * (haut - bas), 3) for f in (0.1, 0.5, 0.9)], base)
+    controles = contrat.verifier(aero, [round(bas + f * (haut - bas), 3) for f in (0.1, 0.5, 0.9)], base, tolerance=tolerance)
+    if tolerance != contrat.TOLERANCE:
+        avertir("modele", f"contrôle de la forme standard à la tolérance {tolerance:g} (défaut {contrat.TOLERANCE:g})")
     fautes = contrat.fautes(controles)
     regarder = [c for c in controles if c.etat == contrat.A_REGARDER]
     if detail or fautes:
@@ -264,7 +314,8 @@ def _reduire(source: Path, cible: Path) -> Path:
             return source
         hauteur = round(image.height * LARGEUR_RAPPORT / image.width)
         cible.parent.mkdir(parents=True, exist_ok=True)
-        image.convert("RGB").resize((LARGEUR_RAPPORT, hauteur), Image.Resampling.LANCZOS).save(cible, optimize=True)
+        lanczos = getattr(Image, "Resampling", Image).LANCZOS  # Image.Resampling : Pillow ≥ 9.1
+        image.convert("RGB").resize((LARGEUR_RAPPORT, hauteur), lanczos).save(cible, optimize=True)
     return cible
 
 

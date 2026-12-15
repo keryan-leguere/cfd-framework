@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -49,19 +50,22 @@ def _explication(rapport: float, cas: dict[float, str]) -> str:
     return ""
 
 
-def _comparer(nom: str, relation: str, obtenu: Any, attendu: Any, cas: dict[float, str] | None = None) -> Controle:
-    """``obtenu`` = ``attendu`` partout ? Sinon, le rapport s'il est constant, et ce qu'il désigne."""
+def _comparer(nom: str, relation: str, obtenu: Any, attendu: Any, cas: dict[float, str] | None = None,
+              tolerance: float = TOLERANCE) -> Controle:
+    """``obtenu`` = ``attendu`` partout, à ``tolerance`` près (relative à la plus grande valeur attendue) ?
+    Sinon, le rapport s'il est constant, et ce qu'il désigne."""
     o, a = np.asarray(obtenu, dtype=float), np.asarray(attendu, dtype=float)
     if np.isnan(o).all():
         return Controle(nom, relation, A_REGARDER, "non vérifiable : colonne absente ou vide")
     if not np.isfinite(o).all() or not np.isfinite(a).all():
-        return Controle(nom, relation, FAUTE, "valeur non finie dans le domaine du modèle")
+        quoi = "obtenue" if not np.isfinite(o).all() else "attendue"
+        return Controle(nom, relation, FAUTE, f"valeur {quoi} non finie (NaN ou infini) en un point où iDomai ≠ 0")
     echelle = float(np.abs(a).max())
     if echelle < 1e-12:
         if float(np.abs(o).max()) < 1e-9:
             return Controle(nom, relation, TENU, "0 = 0 aux points d'essai")
         return Controle(nom, relation, FAUTE, f"0 attendu, jusqu'à {np.abs(o).max():.4g} obtenu")
-    if float(np.abs(o - a).max()) <= TOLERANCE * echelle:
+    if float(np.abs(o - a).max()) <= tolerance * echelle:
         return Controle(nom, relation, TENU)
     utiles = np.abs(a) > 1e-3 * echelle
     rapports = o[utiles] / a[utiles]
@@ -91,8 +95,15 @@ def _points(aero: Aero, machs: Sequence[float], base: dict[str, Any]) -> pd.Data
     return pd.DataFrame([aero.neutre(**ligne) for ligne in lignes])
 
 
-def verifier(aero: Aero, machs: Sequence[float], base: dict[str, Any]) -> list[Controle]:
-    """Les contrôles de la forme standard. ``base`` : CDG et propulsion d'une configuration (noms courts)."""
+def verifier(aero: Aero, machs: Sequence[float], base: dict[str, Any], *, tolerance: float = TOLERANCE) -> list[Controle]:
+    """Les contrôles de la forme standard. ``base`` : CDG et propulsion d'une configuration (noms courts).
+
+    ``tolerance`` : écart relatif admis sur les relations exactes (``--tolerance``) — à n'élargir
+    qu'après avoir compris l'écart : un rapport constant désigne une constante (``sref``,
+    ``lref``, atmosphère), pas un arrondi.
+    """
+    comparer = partial(_comparer, tolerance=tolerance)
+
     points = _points(aero, machs, base)
     reperes = [points]
 
@@ -112,7 +123,7 @@ def verifier(aero: Aero, machs: Sequence[float], base: dict[str, Any]) -> list[C
     n = len(points)
     tout = pd.concat(reperes, ignore_index=True)
     s = aero.calculer(tout)
-    for c in ("Clr", "Cnp", "CA_tot", "CN_tot", "CY_tot", "Cl_tot", "Cm_tot", "Cn_tot", "Fx", "Fy", "Fz", "Mx", "My", "Mz"):
+    for c in ("CA_tot", "CN_tot", "CY_tot", "Cl_tot", "Cm_tot", "Cn_tot", "Fx", "Fy", "Fz", "Mx", "My", "Mz"):
         if c not in s:
             s[c] = np.nan
     blocs = [s.iloc[i * n:(i + 1) * n].reset_index(drop=True) for i in range(len(reperes))]
@@ -137,16 +148,16 @@ def verifier(aero: Aero, machs: Sequence[float], base: dict[str, Any]) -> list[C
 
     # -- statique et total
     for c in colonnes:
-        controles.append(_comparer(f"{c}_tot sans rotation", f"{c}_tot = {c} quand P = Q = R = 0 et dérivées nulles",
+        controles.append(comparer(f"{c}_tot sans rotation", f"{c}_tot = {c} quand P = Q = R = 0 et dérivées nulles",
                                    ref[f"{c}_tot"], ref[c], {-1.0: SIGNE}))
 
     # -- efforts
     qs = ref["pdyn"] * aero.s_ref
     for effort, signe, c in (("Fx", -1.0, "CA"), ("Fy", 1.0, "CY"), ("Fz", -1.0, "CN")):
-        controles.append(_comparer(effort, f"{effort} = {'−' if signe < 0 else ''}q·S·{c}_tot (S = sref)", ref[effort],
+        controles.append(comparer(effort, f"{effort} = {'−' if signe < 0 else ''}q·S·{c}_tot (S = sref)", ref[effort],
                                    signe * qs * ref[f"{c}_tot"], CAS_EFFORT))
     for moment, c in (("Mx", "Cl"), ("My", "Cm"), ("Mz", "Cn")):
-        controles.append(_comparer(moment, f"{moment} = q·S·L·{c}_tot (L = lref)", ref[moment],
+        controles.append(comparer(moment, f"{moment} = q·S·L·{c}_tot (L = lref)", ref[moment],
                                    qs * aero.l_ref * ref[f"{c}_tot"], CAS_EFFORT))
 
     # -- transport : avancer le CDG de δ
@@ -156,21 +167,22 @@ def verifier(aero: Aero, machs: Sequence[float], base: dict[str, Any]) -> list[C
                               ("zcdg", dz, (("Cm", k, "CA"), ("Cl", k, "CY")))):
         for moment, facteur, effort in effets:
             plus_ou_moins = "−" if facteur < 0 else "+"
-            controles.append(_comparer(f"{moment} au CDG, {axe}", f"{axe} + δ → Δ{moment} = {plus_ou_moins}(δ/L)·{effort}",
+            controles.append(comparer(f"{moment} au CDG, {axe}", f"{axe} + δ → Δ{moment} = {plus_ou_moins}(δ/L)·{effort}",
                                        bloc[moment] - ref[moment], facteur * ref[effort], CAS_TRANSPORT))
-        controles.append(_comparer(f"Forces, {axe}", f"CA, CN, CY ne dépendent pas de {axe}",
+        controles.append(comparer(f"Forces, {axe}", f"CA, CN, CY ne dépendent pas de {axe}",
                                    bloc[["CA", "CN", "CY"]].to_numpy() - ref[["CA", "CN", "CY"]].to_numpy() + 1.0,
                                    np.ones((len(ref), 3))))
 
     # -- amortissement : 20 deg/s sur une rotation à la fois
     reduite = np.radians(20.0) * aero.l_ref / (2.0 * ref["vitesse"])
-    for rotation, bloc, derivees in zip(rotations, tournes, ((("Cl", "Clp"), ("Cn", "Cnp")), (("Cm", "Cmq"),),
-                                                          (("Cn", "Cnr"), ("Cl", "Clr")), (("Cm", "Cmap"),), (("Cn", "Cnbp"),))):
+    # les cinq amortissements (Clp, CYr, Cmq, CNq, Cnr) et les deux temporels (Cmap, Cnbp)
+    for rotation, bloc, derivees in zip(rotations, tournes, ((("Cl", "Clp"),), (("Cm", "Cmq"), ("CN", "CNq")),
+                                                          (("Cn", "Cnr"), ("CY", "CYr")), (("Cm", "Cmap"),), (("Cn", "Cnbp"),))):
         for moment, derivee in derivees:
             if np.isnan(bloc[derivee]).all():
                 controles.append(Controle(derivee, f"{derivee} en sortie", A_REGARDER, "non vérifiable : colonne absente"))
                 continue
-            controles.append(_comparer(derivee, f"Δ{moment}_tot = {derivee}·{NOMS[rotation]}·L/(2V), en rad",
+            controles.append(comparer(derivee, f"Δ{moment}_tot = {derivee}·{NOMS[rotation]}·L/(2V), en rad",
                                        bloc[f"{moment}_tot"] - ref[f"{moment}_tot"], bloc[derivee] * reduite, CAS_AMORTISSEMENT))
 
     # -- signes attendus d'une fusée : indicatifs

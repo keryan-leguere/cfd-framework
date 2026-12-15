@@ -81,7 +81,7 @@ Dix-neuf colonnes, toujours toutes là, sans valeur manquante.
 | Colonne | Sens | Unité |
 |:--|:--|:--|
 | `Mach` | nombre de Mach | – |
-| `Altitude_m` | altitude géopotentielle, atmosphère standard | m |
+| `Altitude_m` | altitude pression, géopotentielle en atmosphère standard | m |
 | `alpha_deg`, `beta_deg` | incidence, dérapage | ° |
 | `DL`, `DM`, `DN` | braquages en roulis, en tangage, en lacet | ° |
 | `P_deg`, `Q_deg`, `R_deg` | vitesses de roulis, de tangage, de lacet | °/s |
@@ -98,18 +98,30 @@ Un paramètre que votre modèle n'a pas s'ignore, tout simplement.
 |:--|:--|:--|
 | `CA`, `CN`, `CY` | forces **statiques** : axiale vers l'arrière, normale vers le haut, latérale à droite | requises |
 | `Cl`, `Cm`, `Cn` | moments **statiques** au CDG, rapportés à `lref` | requises |
-| `Clp`, `Cmq`, `Cnr` | amortissement, par vitesse réduite `P·L/2V` en rad | requises |
-| `Cmap`, `Cnbp` | amortissement temporel, par `alpha_point·L/2V` en rad | requises |
+| `Clp`, `CYr`, `Cmq`, `CNq`, `Cnr` | les 5 amortissements, par vitesse réduite (`P·L/2V`, `Q·L/2V`, `R·L/2V`, en rad) : roulis par P ; force latérale et lacet par R ; force normale et tangage par Q | requises |
+| `Cmap`, `Cnbp` | amortissement temporel, par `alpha_point·L/2V` et `beta_point·L/2V` en rad | requises |
 | `iDomai` | domaine de vol, entier ; **0 : hors domaine** | requise |
-| `Clr`, `Cnp` | amortissements croisés | contrôle |
 | `CA_tot` … `Cn_tot` | coefficients totaux : statique + amortissement | contrôle |
 | `Fx` … `Mz` | efforts au CDG, axes FRD (N, N·m), avec les totaux | contrôle |
 
 - **Requises** : sans elles, erreur qui les nomme. Un modèle sans amortissement rend 0.
 - **Contrôle** : elles ne servent qu'à vérifier les conventions. Absentes, la carte se fait quand
   même ; ce qu'elles auraient vérifié est signalé « non vérifiable ».
-- Toute autre colonne est ignorée. Les colonnes d'entrée peuvent être rendues aussi (la
-  surcouche le fait) : elles prouvent alors que l'ordre des lignes est le bon.
+- Toute autre colonne est ignorée, sauf celles déclarées en plus (ci-dessous). Les colonnes
+  d'entrée peuvent être rendues aussi (la surcouche le fait) : elles prouvent alors que l'ordre
+  des lignes est le bon.
+
+**Un coefficient de plus.** Un modèle qui rend d'autres coefficients (un `CYp`, un `Clb` à part…)
+les déclare dans `vehicule.yaml` :
+
+```yaml
+modele:
+  source: mon_modele.py:calcul_aero
+  coefficients_en_plus: [CYp, Clr]
+```
+
+Ils deviennent alors requis, et la section B, la section C et le site les montrent comme les
+treize autres. Un nom déjà dans la forme standard est refusé.
 
 **Une ligne rendue par ligne reçue, dans le même ordre.** Un point hors domaine se rend aussi,
 avec `iDomai = 0` (ses coefficients peuvent valoir NaN) : il devient une zone hachurée. Forme et
@@ -138,6 +150,14 @@ la fois, et compare la réponse à ce qu'impose la mécanique.
 Une relation non tenue est une **faute**, avec l'erreur probable (« obtenu = 1000 × attendu :
 position lue en m au lieu de mm »). Le script s'arrête alors, code 2, sans rien tracer ;
 `--passer-outre` continue, et le note dans le résumé.
+
+L'écart admis est relatif, `1e-4` de la plus grande valeur attendue. `--tolerance T` le change
+(noté dans le résumé). Avant d'élargir, regardez le rapport affiché : un écart **constant** d'un
+point à l'autre (« obtenu = 1,001 × attendu ») n'est pas un arrondi mais une référence qui
+diffère, le plus souvent `sref` ou `lref` arrondis d'un côté seulement. Le script calcule q avec
+l'atmosphère standard, `Altitude_m` étant l'altitude pression (géopotentielle en atmosphère
+standard). Un modèle qui calcule q autrement s'en écarte d'une quantité qui varie avec
+l'altitude.
 
 Ce que le contrôle **ne peut pas voir** : un modèle cohérent mais faux. Un moment donné avec le
 mauvais signe au point de référence, puis bien transporté, respecte toutes les relations ; seule la

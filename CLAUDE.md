@@ -839,10 +839,11 @@ not part of the Bash framework's runtime:
       `VALIDATION/` calls**; `2_SURCOUCHE/modele_aero.py` (`ModeleAero`) has the **standard form, the same for every
       code** (user decision): 19 inputs `Mach, Altitude_m, alpha_deg, beta_deg, DL, DM, DN, P_deg, Q_deg, R_deg,
       alpha_point, beta_point, xcdg, ycdg, zcdg, iPropu, PP1–PP3` (CDG in **m from the nose, FRD**, `xcdg` < 0), 26
-      outputs `CA CN CY Cl Cm Cn`, `Clp Clr Cmq Cnp Cnr`, `Cmap Cnbp`, `*_tot`, `Fx…Mz`, `iDomai` (moments at the
+      outputs `CA CN CY Cl Cm Cn`, the **5 dampings `Clp CYr Cmq CNq Cnr`** (user definition: roll by P, side force
+      and yaw by R, normal force and pitch by Q), `Cmap Cnbp`, `*_tot`, `Fx…Mz`, `iDomai` (moments at the
       CDG), then elementary columns prefixed **`elem_`**. Per code only `X_NEZ` (nose in the Fortran frame, 4.9),
-      `DOMAINES`, `ETATS`, `PARAMETRES_IGNORES`, `SORTIES_NULLES` (here `Clr`, `Cnp`: not in the Fortran, returned 0 and
-      said on screen), `vers_elementaire`, `vers_sorties`; atmosphere by **cfd-atm** — **what
+      `DOMAINES`, `ETATS`, `PARAMETRES_IGNORES`, `SORTIES_NULLES` (here `CYr`, `CNq`: not in the fictitious Fortran,
+      returned 0 and said on screen), `vers_elementaire`, `vers_sorties`; atmosphere by **cfd-atm** — **what
       `CARACTERISTIQUE_MODELE/` calls**. Both classes take `verbose=True` (constructor or call):
       `cfd_validation.SuiviCalcul` (`report/suivi_calcul.py`, `report/banniere.py`) prints the ASCII-art name + version
       once per model, the plan, a progress bar and the domain/error tally; tests and loops pass `verbose=False`.
@@ -936,10 +937,18 @@ not part of the Bash framework's runtime:
       (`carac/modele.py`); `carac/aero.py::NOMS` is the only map to the internal short names.
       `carac/contrat.py` checks the conventions on the model's *answers* before any computation (forces vs
       coefficients, moment transport when the CDG moves 1 cm, damping in rad and L/2V, row order) and names
-      the likely mistake; exit 2, `--controler` runs it alone, `--passer-outre` continues. **Drawn nose-left** everywhere (user convention: `silhouette.dessiner` inverts x, the stability diagram's position axis too).
+      the likely mistake; exit 2, `--controler` runs it alone, `--passer-outre` continues, `--tolerance T`
+      widens the relative 1e-4 (a *constant* ratio like 1,001 × is a sref/lref mismatch, not rounding).
+      **Everything is written for a complete model** (user rule: the Fortran and tables are fictitious and
+      incomplete): all 13 coefficients go through B and C and the site, `modele.coefficients_en_plus` adds
+      more (required then, `<nom>_en_plus` save names), and a quantity that is all-zero or all-NaN is named
+      in the bilan (« identiquement nul, sans figure », `Atelier._vides`) instead of plotted; the
+      short-period and yaw modes include `CNq` / `CYr`. **Drawn nose-left** everywhere (user convention: `silhouette.dessiner` inverts x, the stability diagram's position axis too).
       Vocabulary (user request): braquage *en tangage* / *en lacet*, never profondeur/direction.
       Sections: A identity sheet + `idomai`
-      strips; B polars, CA0(M) with transonic zoom, M × α maps (+ delta); C control surfaces (δn has
+      strips; B all coefficients + Cz/Cx/finesse vs α, vs β at `etude.alpha_derapage`, vs M (`03_MACH`, CA0,
+      transonic zoom), M × α maps (+ delta); `Cn` saves as `Cn_lacet` (CN/Cn collide on case-insensitive
+      disks, refused by `_vides`); C control surfaces, all coefficients vs δm and δn (δn has
       no effect on Cn in this model — warned; α polars **folded by δm**, multiples of 5° within the
       stop, only for quantities δm measurably moves — here Cm alone, the others named in the bilan;
       an `Encart` pushes a legend of > 5 entries outside the axes); D CNα/Cmα/foyer/margins/route stability/x_CP +
@@ -947,7 +956,8 @@ not part of the Bash framework's runtime:
       figures (`habillage.Encart`, y top raised so data stay under it); E trim (δm_eq…finesse_eq vs
       α_eq and vs δm_eq, nz_eq, trimmed polar with iso-finesse, δm_eq map cropped two α steps above
       the last trim); F nz_eq max map (M × Z, nz admissible as a white iso-line named in the
-      subtitle), limits, level flight maps; G incidence/yaw/roll modes, maps, pole locus; H drag,
+      subtitle — its stroke goes through `habillage._effets_contour`: before Matplotlib 3.8 a
+      `ContourSet` has no `.set`/`.set_path_effects`, the effects go on `cs.collections`), limits, level flight maps; G incidence/yaw/roll modes, maps, pole locus; H drag,
       thrust excess, finesse max, Breguet map, glide, Δv; I dispersed polars (cfd-dispersion hook).
       Everything through `batch_plot`/`batch_carto` + picklable hooks (`carac/habillage.py`,
       `carac/entete.py`: French titles, `M = 0,95` legends, crossed config × altitude legends
@@ -973,7 +983,27 @@ not part of the Bash framework's runtime:
       merge. Views: overview, flight point (Mach/altitude/α sliders), curves (superpose a condition,
       config toggle, delta, drag zoom, values, CSV/SVG), maps (shared scale, delta, custom iso, two cuts
       at the clicked point), CDG/foyers, poles, dispersion fan (value or deviation from nominal). View
-      state in the hash. Tests: `tests/test_caracterisation.py`, `node tests/caracterisation_js/executer.js`.
+      state in the hash. Quantity buttons are **grouped** (`specs.GROUPES`: statiques / amortissements /
+      temporels / axes aéro; `gg=` shows one group), all-zero ones greyed with their reason. **Report figures
+      are filtered per view** (user request: links must match): `Registre.figures` parses the batch_plot
+      folders `<save_name>_<value>` into `cond`, `exporter` makes paths relative to the site, and
+      `CFDI.figuresDeLaVue` keeps those of the quantity and displayed conditions, compared to the
+      hundredth like the folders round (superposition sheets lack their superposed key); thumbnails.
+      User additions live in a separate **user state** (`50_notes.js`: per-view comments keyed on the hash
+      minus framing, numbered **pins** on curves and maps, report basket, computed additions) in
+      `localStorage`, and in `SORTIE/ANNOTATIONS.json` when served. **PDF export** (`60_rapport.js`):
+      editable cover, contents, one transition page per section, one view per A4 page re-rendered by the UI
+      at page width without controls, with its comment and pins; the browser prints (`@page A4`).
+      **`--servir` / `--servir-seul [--port N]`** (`carac/serveur.py`, stdlib `ThreadingHTTPServer` on
+      127.0.0.1, model calls serialised, POST needs `application/json` so cross-site forms can't):
+      `api/etat`, `api/calcul` (`{conf, fixes, points, colonnes}` → columns; neutral → configuration →
+      fixes → points; `x_cp`, `dCm_dm` on demand), `api/annotations`. Families straight from the model
+      carry a `recette` (constant inputs per source, `site._recette`), so the site adds a condition value
+      (e.g. Mach 0.87, over the family's whole grid, marked `*`) or a curve from 19 hand-typed inputs
+      (`70_calcul.js`). In `file://` the panel says which command to run. Silhouette painter order is
+      far-to-near seen from y < 0 (`silhouette.ordre_peintre`); trajcast `constats` and any CAD read error
+      become warnings. Tests: `tests/test_caracterisation.py`, `node tests/caracterisation_js/executer.js`
+      (31), server/registry tests in `tests/test_caracteristique_modele.py`.
 - **`tools/cfd-doe/`** — CFD design of experiments. Phase 1 (done): reduce the input domain
   (`alpha, beta, DL, DM, DN`, degrees) to the **sub-domains actually worth computing**, from the
   trajectory type and the vehicle's symmetries; phase 2 (done): fill them — `cfd-doe remplir`. CLI `cfd-doe domaine ETUDE.yaml | --traj … --sym … --alpha

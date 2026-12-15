@@ -20,7 +20,7 @@ import pandas as pd
 from cfd_atm import AtmosphereModel
 from cfd_atm.core.constants import GAMMA, R_AIR
 
-from .modele import ENTREES, SORTIES_CONTROLE, SORTIES_REQUISES, ErreurModele, Source
+from .modele import COEFFICIENTS, ENTREES, SORTIES_CONTROLE, SORTIES_REQUISES, ErreurModele, Source
 
 #: nom court (celui de ``carac/``) → colonne de ``calcul_aero``
 NOMS = {
@@ -51,6 +51,8 @@ class Aero:
         if None in self.bornes["mach"]:
             self.bornes["mach"] = mach or (0.3, 2.0)
         self.domaines = dict(source.domaines)
+        #: les coefficients que le site et les figures montrent : la forme standard, puis ceux déclarés en plus
+        self.coefficients = (*COEFFICIENTS, *source.en_plus)
         self.avertir = avertir or (lambda section, message: None)
         self.appels = 0
 
@@ -117,14 +119,14 @@ class Aero:
         if n_tirage is not None:
             donnees = pd.concat([donnees] * n_tirage, ignore_index=True)
             standard = pd.concat([standard] * n_tirage, ignore_index=True)
-        brut = controler_forme(brut, standard)
+        brut = controler_forme(brut, standard, self.source.en_plus)
         if n_tirage is not None:
             if "tirage" not in brut:
                 raise ErreurModele("dispersions : pas de colonne « tirage » (le numéro du tirage) en sortie")
             donnees["tirage"] = brut["tirage"]
         # l'index et les colonnes de l'appelant (étiquettes de plan comprises) sont rendus tels quels
-        sortie = donnees.assign(**{("idomai" if c == "iDomai" else c): brut[c] for c in (*SORTIES_REQUISES, *SORTIES_CONTROLE)
-                                   if c in brut})
+        sortie = donnees.assign(**{("idomai" if c == "iDomai" else c): brut[c]
+                                   for c in (*SORTIES_REQUISES, *self.source.en_plus, *SORTIES_CONTROLE) if c in brut})
         rho, son = atmosphere(sortie["altitude"].to_numpy(dtype=float))
         sortie["vitesse"] = sortie["mach"] * son
         sortie["pdyn"] = 0.5 * rho * sortie["vitesse"] ** 2
@@ -174,7 +176,7 @@ class Aero:
         return float(np.nanmax(ecarts)) if np.isfinite(ecarts).any() else 0.0
 
 
-def controler_forme(brut: Any, entrees: pd.DataFrame) -> pd.DataFrame:
+def controler_forme(brut: Any, entrees: pd.DataFrame, en_plus: tuple[str, ...] = ()) -> pd.DataFrame:
     """La sortie du modèle a la bonne forme : un tableau, une ligne par entrée, dans l'ordre, les colonnes requises.
 
     Vérifié à **chaque** appel : une ligne manquante ou déplacée donnerait des courbes fausses
@@ -185,7 +187,7 @@ def controler_forme(brut: Any, entrees: pd.DataFrame) -> pd.DataFrame:
     if len(brut) != len(entrees):
         raise ErreurModele(f"calcul_aero a rendu {len(brut)} ligne(s) pour {len(entrees)} : il en faut une par entrée, "
                            "dans l'ordre, y compris hors domaine (iDomai = 0)")
-    absentes = [c for c in SORTIES_REQUISES if c not in brut.columns]
+    absentes = [c for c in (*SORTIES_REQUISES, *en_plus) if c not in brut.columns]
     if absentes:
         minuscules = {str(c).lower(): str(c) for c in brut.columns}
         proches = [f"{minuscules[a.lower()]} → {a}" for a in absentes if a.lower() in minuscules]

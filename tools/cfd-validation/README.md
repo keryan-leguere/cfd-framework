@@ -214,7 +214,8 @@ Sur l'exemple : `python OUTILS/inspecter_modele.py` (cible CMake `inspection`).
 - `00_DOC/06_FORMULES.md` : formules et symétries, points, oracle, tolérances,
   attribution, pièces, figures ;
 - `00_DOC/09_SITE_ANALYSE.md` : le site d'analyse des résultats d'un modèle
-  (`ecrire_caracterisation`), utilisé par `CARACTERISTIQUE_MODELE/` ;
+  (`ecrire_caracterisation`), utilisé par `CARACTERISTIQUE_MODELE/` — données, figures
+  filtrées par vue, commentaires et épingles, rapport PDF, calculs servis par `--servir` ;
 - `00_DOC/07_INSPECTION.md` : la page d'inspection — ce qu'elle montre, ce qui
   est calculé où, les nœuds à regarder (mesures), la relecture des contrôles ;
 - `00_DOC/08_DISPERSIONS.md` : le fichier des lois, les tirages, les sondes, les six

@@ -14,7 +14,8 @@ du code : ``Cm(P) = Cm(G) + (x_P − x_G)/L · CZ``) :
 - centre de poussée ``x_CP(α) = x_G + L·Cm / CN`` (là où le moment s'annule).
 
 Dérivées d'amortissement, par rapport à la vitesse réduite ``q* = q·L/(2V)`` (rad) :
-``Clp``, ``Cmq``, ``Cmap``, ``Cnr``, ``Cnbp``, des sorties du modèle, lues telles quelles.
+les cinq amortissements ``Clp``, ``CYr``, ``Cmq``, ``CNq``, ``Cnr`` et les deux temporels
+``Cmap``, ``Cnbp``, des sorties du modèle, lues telles quelles.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ DERIVEES_ANGLES = (
     ("CYdn", "dn", "CY", H_ANGLE), ("Cldl", "dl", "Cl", H_ANGLE),
 )
 #: Dérivées d'amortissement rendues par le modèle, par radian réduit.
-AMORTISSEMENT = ("Clp", "Cmq", "Cmap", "Cnr", "Cnbp")
+AMORTISSEMENT = ("Clp", "CYr", "Cmq", "CNq", "Cnr", "Cmap", "Cnbp")
 
 
 def derivees(aero: Any, base: dict[str, Any], machs: np.ndarray, altitude: float = 0.0,
