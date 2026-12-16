@@ -175,6 +175,9 @@ class Grilles:
         )
 
 
+PALETTES_DEFAUT: dict[str, str] = {"courbes": "auto", "cartes": "auto"}
+
+
 @dataclass
 class Vehicule:
     """Tout ce que ``vehicule.yaml`` déclare ; ``None`` pour ce qui manque."""
@@ -192,6 +195,8 @@ class Vehicule:
     trajectoire: Trajectoire = DEFAUT
     #: la section « comparaison », telle quelle : comparaison.lire_declarations la lit
     comparaison: Any = None
+    #: la section « figures » : palettes des courbes superposées et des cartes, figures et site
+    palettes: Mapping[str, str] = field(default_factory=lambda: dict(PALETTES_DEFAUT))
 
     @property
     def butee_dm(self) -> float | None:
@@ -231,7 +236,7 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         raise ErreurVehicule(f"{chemin} : YAML illisible — {erreur}") from erreur
     if not isinstance(contenu, Mapping):
         raise ErreurVehicule(f"{chemin} : un dictionnaire de sections est attendu")
-    connues = {"nom", "modele", "trajectoire", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude", "comparaison"}
+    connues = {"nom", "modele", "trajectoire", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude", "comparaison", "figures"}
     if "repere" in contenu:
         av.ajouter("repere", "section inutile, à retirer : calcul_aero prend le CDG depuis le nez, comme ce fichier")
         contenu = {k: v for k, v in contenu.items() if k != "repere"}
@@ -252,7 +257,29 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         avertissements=av,
         trajectoire=_trajectoire(contenu.get("trajectoire"), av),
         comparaison=contenu.get("comparaison"),
+        palettes=_palettes(contenu.get("figures"), av),
     )
+
+
+def _palettes(bloc: Any, av: Avertissements) -> dict[str, str]:
+    """``figures: {courbes: viridis, cartes: plasma}`` ; un nom inconnu est dit et laisse la palette d'origine."""
+    from cfd_validation.report.palettes import CARTES, COURBES
+
+    lu = dict(PALETTES_DEFAUT)
+    if bloc is None:
+        return lu
+    if not isinstance(bloc, Mapping):
+        av.ajouter("figures", f"section ignorée : un dictionnaire est attendu ({', '.join(lu)})")
+        return lu
+    for cle, valeur in bloc.items():
+        connues = {"courbes": COURBES, "cartes": CARTES}.get(str(cle))
+        if connues is None:
+            av.ajouter("figures", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(lu)})")
+        elif valeur is not None and str(valeur) not in connues:
+            av.ajouter("figures", f"{cle} : palette « {valeur} » inconnue, ignorée (connues : {', '.join(connues)})")
+        elif valeur is not None:
+            lu[str(cle)] = str(valeur)
+    return lu
 
 
 def _trajectoire(spec: Any, av: Avertissements) -> Trajectoire:
@@ -286,7 +313,8 @@ def _modele(bloc: Any, av: Avertissements) -> dict[str, Any]:
         return {}
     if not isinstance(bloc, Mapping):
         raise ErreurVehicule("modele : un dictionnaire est attendu (source, lref, sref…)")
-    connues = {"source", "nom", "version", "lref", "sref", "xref", "domaines", "hors_domaine", "coefficients_en_plus"}
+    connues = {"source", "nom", "version", "lref", "sref", "xref", "domaines", "hors_domaine", "coefficients_en_plus",
+               "verbose"}
     for cle in sorted(set(bloc) - connues):
         av.ajouter("modele", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(sorted(connues))})")
     sortie = {k: v for k, v in bloc.items() if k in connues and v is not None}
@@ -295,6 +323,8 @@ def _modele(bloc: Any, av: Avertissements) -> dict[str, Any]:
             raise ErreurVehicule(f"modele.{cle} = {sortie[cle]!r} : un nombre > 0 est attendu")
     if "xref" in sortie and _nombre("modele", "xref", sortie["xref"], av) is None:
         raise ErreurVehicule(f"modele.xref = {sortie['xref']!r} : un nombre est attendu (m depuis le nez, négatif)")
+    if "verbose" in sortie:
+        sortie["verbose"] = _oui_non("modele.verbose", sortie["verbose"])
     domaines = sortie.get("domaines", {})
     if not isinstance(domaines, Mapping) or not all(_entier(k) for k in domaines):
         raise ErreurVehicule("modele.domaines : {numéro: nom} est attendu, par exemple {1: subsonique}")
@@ -305,6 +335,16 @@ def _modele(bloc: Any, av: Avertissements) -> dict[str, Any]:
             raise ErreurVehicule("modele.hors_domaine : un numéro de iDomai, ou une liste (vide : jamais hors domaine)")
         sortie["hors_domaine"] = [int(k) for k in hors]
     return sortie
+
+
+def _oui_non(cle: str, x: Any) -> bool:
+    """``oui`` / ``non`` : du texte pour YAML, qui ne reconnaît que ``yes``, ``no``, ``true``, ``false``."""
+    texte = str(x).strip().lower()
+    if texte in ("true", "oui", "yes", "1"):
+        return True
+    if texte in ("false", "non", "no", "0"):
+        return False
+    raise ErreurVehicule(f"{cle} = {x!r} : oui ou non est attendu")
 
 
 def _entier(x: Any) -> bool:

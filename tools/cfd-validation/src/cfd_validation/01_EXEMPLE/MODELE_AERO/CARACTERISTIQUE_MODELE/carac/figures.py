@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -125,6 +126,10 @@ class Atelier:
         #: ``False`` : tout est calculé et noté pour le site, aucune figure n'est tracée
         self.figures = figures
         self.site = site.Registre()
+        #: reçoit ``figures(nombre, secondes)`` après chaque famille tracée (``carac.avancement.Suivi``)
+        self.suivi: Any = None
+        #: une répétition (``carac.avancement.repeter``) : les figures sont comptées, pas tracées
+        self.repetition = False
         #: les arguments de chaque famille tracée : ``carac.comparaison`` réunit celles de plusieurs modèles
         self.traces: list[dict[str, Any]] = []
         #: dit en tête de chaque figure (la configuration d'une planche de comparaison) ; vide : rien
@@ -164,6 +169,15 @@ class Atelier:
         """Une famille que seul le site montre (sa planche est dessinée à la main)."""
         self._noter(genre, section, sous, sources, y, x, fp)
         self.site.ajouter(genre, section, sous, sources, y, x, fp)
+
+    def _compter(self, sources: dict[str, Any], y: dict[str, Any], fp: dict[str, Any] | None, superpose: str | None = None) -> int:
+        """Les figures qu'une famille demande : une par grandeur et par point de vol, plus les planches superposées."""
+        tables = [s["df"] for s in sources.values()]
+        tailles = {k: max((t[k].nunique() for t in tables if k in t), default=1) for k in (fp or {})}
+        n = int(np.prod(list(tailles.values()) or [1]))
+        if superpose:
+            n += n // max(tailles.get(superpose, 1), 1)
+        return n * len(y) * len(self.formats)
 
     def _sans_objet(self, section: str, quoi: str) -> None:
         self._bilan(section).chiffre(f"Sans objet en {self.t.nom}", quoi)
@@ -239,8 +253,11 @@ class Atelier:
         famille = self.site.ajouter("courbes", section, sous, sources, y, x, fp, crochets=crochets, notes=notes,
                                     tirages=tirages, vides=vides)
         y = self._a_tracer(section, famille, y, vides)
+        if self.repetition:
+            self.suivi.figures(self._compter(sources, y, fp, superpose), 0.0)
         if not self.figures or not y:
             return []
+        t0 = time.perf_counter()
         from cfd_plot import FoldSpec, batch_plot
 
         fold = None
@@ -249,12 +266,14 @@ class Atelier:
                             max_panels=max_superpose)
         sources = self._marquer(sources, x, fp)
         hooks = [*crochets, en.Entete(notes=notes, superpose=(superpose,) if superpose else (), altitude=self._altitude_dite,
-                                        contexte=self.contexte)]
+                                        contexte=self.contexte, palette=self.v.palettes["courbes"])]
         hooks = [h for h in hooks if not isinstance(h, hb.Encart)] + [h for h in hooks if isinstance(h, hb.Encart)]
         ecrits = batch_plot(configuration_dict=sources, y_axis_dict=y, sweep_dict=x,
                             flight_point_dict=fp if fp is not None else {},
                             output_base=self.racine / section / sous, style_profile="paper", formats=self.formats,
                             on_before_save=hooks, report=False, n_jobs=self.n_jobs, fold=fold)
+        if self.suivi is not None:
+            self.suivi.figures(self._compter(sources, y, fp, superpose), time.perf_counter() - t0)
         self.site.figures(famille, y, ecrits, fp, self.racine / section / sous)
         return self._enregistrer(section, ecrits)
 
@@ -273,8 +292,11 @@ class Atelier:
                                     ordonnee=(paire[1], x[paire[1]]), crochets=crochets, manquant=manquant,
                                     non_equilibre=non_equilibre, vides=vides)
         y = self._a_tracer(section, famille, y, vides)
+        if self.repetition:
+            self.suivi.figures(self._compter(sources, y, fp), 0.0)
         if not self.figures or not y:
             return []
+        t0 = time.perf_counter()
         from cfd_plot import batch_carto
 
         carto: dict[str, Any] = {"panel_title": "{label}", "max_cols": 2, "clabel_fmt": sp.etiquette,
@@ -305,6 +327,8 @@ class Atelier:
                              style_profile="paper", formats=self.formats,
                              on_before_save=[*crochets, hb.SousTitreCarte()],
                              report=False, n_jobs=self.n_jobs)
+        if self.suivi is not None:
+            self.suivi.figures(self._compter(sources, y, fp), time.perf_counter() - t0)
         self.site.figures(famille, y, ecrits, fp, self.racine / section / sous)
         return self._enregistrer(section, ecrits)
 
@@ -363,10 +387,18 @@ class Atelier:
             # une grandeur signée qui ne change pas de signe ici : l'échelle symétrique gaspillerait la
             # moitié des couleurs (excès de poussée partout positif) ; échelle de champ ordinaire
             carte["cmap"], signe = sp.CHAMP["cmap"], False
+        carte["cmap"] = self._teintes(signe) or carte["cmap"]
         remplissage, lignes = sp.niveaux(valeurs, symetrique=signe)
         lignes = lignes[::lignes_tous] if lignes_tous > 1 else lignes
         carte.update(levels=remplissage, line_levels=lignes)
         return {**spec, "CARTO": carte}
+
+    def _teintes(self, signe: bool) -> str | None:
+        """La carte de couleurs choisie (``figures.cartes``) ; ``None`` : celle d'origine."""
+        from cfd_validation.report.palettes import CARTES
+
+        nom: str | None = CARTES[self.v.palettes["cartes"]]["matplotlib"][int(signe)]
+        return nom
 
     def _delta(self, y: dict[str, Any], sources: dict[str, Any], x: dict[str, Any], paire: tuple[str, str]) -> Any:
         """Le panneau d'écart (2ᵉ − 1ʳᵉ configuration), sur une échelle symétrique ronde."""
@@ -380,7 +412,8 @@ class Atelier:
             b = second["df"].pivot_table(index=cols[1], columns=cols[0], values=spec["col_name"])
             ecarts.append((b - a).to_numpy(dtype=float).ravel())
         remplissage, lignes = sp.niveaux(np.concatenate(ecarts), symetrique=True)
-        return DeltaSpec(levels=remplissage, line_levels=lignes, bound=max(abs(remplissage[0]), remplissage[-1]),
+        teintes = self._teintes(True)
+        return DeltaSpec(**({"cmap": teintes} if teintes else {}), levels=remplissage, line_levels=lignes, bound=max(abs(remplissage[0]), remplissage[-1]),
                          clabel_fmt=sp.etiquette, extend="neither")
 
     def _enregistrer(self, section: str, ecrits: Sequence[Path]) -> list[Path]:

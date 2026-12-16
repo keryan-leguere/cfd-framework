@@ -40,6 +40,7 @@ modele:
   xref: -3.7                          # m depuis le nez : point de référence des moments (affiché)
   domaines: {1: subsonique, 2: transsonique, 3: supersonique}    # noms des iDomai
   hors_domaine: 0        # numéro(s) de iDomai à exclure de l'équilibrage ; 9, [9, 99], ou [] pour aucun
+  verbose: non           # ce que le modèle écrit va dans SORTIE/MODELE.log, pas à l'écran (défaut : oui)
 ```
 
 **3. Contrôler, puis lancer** :

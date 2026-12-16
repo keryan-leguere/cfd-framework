@@ -65,6 +65,8 @@ class Entete:
     altitude: float | None = None
     #: dit avant les conditions : la configuration d'une planche de comparaison
     contexte: str = ""
+    #: palette des courbes superposées (``cfd_validation.report.palettes.COURBES``) ; « auto » : celle de cfd-plot
+    palette: str = "auto"
 
     def __call__(self, fig: Any, ax: Any, context: Any) -> None:
         import cfd_plot as cp
@@ -93,6 +95,7 @@ class Entete:
             cp.set_title(ax, conditions(valeurs), fontsize=8.5, fontweight="normal", color="0.45")
             return
         if context.fold_layout == "overlay":
+            _recolorer(ax, self.palette)
             _franciser_legende(ax)
             restant = {k: v for k, v in valeurs.items() if k not in self.superpose}
             ligne = " · ".join(t for t in (conditions(restant), note) if t)
@@ -112,6 +115,37 @@ def _tenir_en_largeur(fig: Any, texte: Any, part: float = 0.8) -> None:
     largeur = texte.get_window_extent(fig.canvas.get_renderer()).width
     if largeur > part * fig.bbox.width:
         texte.set_fontsize(max(5.0, texte.get_fontsize() * part * fig.bbox.width / largeur))
+
+
+def _recolorer(ax: Any, palette: str) -> None:
+    """Une teinte de la palette par condition superposée ; les traits, qui disent la configuration, restent."""
+    import re
+
+    from matplotlib.colors import same_color
+
+    from cfd_validation.report.palettes import couleurs_courbes
+
+    lignes = [(ligne_, str(ligne_.get_label()).split(" · ", 1)[-1]) for ligne_ in ax.get_lines()
+              if not str(ligne_.get_label()).startswith("_")]
+    noms = list(dict.fromkeys(condition for _, condition in lignes))
+    nombres = [re.search(r"=\s*(-?[0-9.]+(?:e[-+]?[0-9]+)?)", nom) for nom in noms]
+    couleurs = couleurs_courbes(palette, [float(m.group(1)) if m else float(k) for k, m in enumerate(nombres)])
+    if couleurs is None:
+        return
+    teinte = dict(zip(noms, couleurs))
+    legende = ax.get_legend()
+    poignees = getattr(legende, "legend_handles", None) or getattr(legende, "legendHandles", None) or []  # 3.7 / avant
+    textes = legende.get_texts() if legende is not None else []
+    lignes += [(h, t.get_text().split(" · ", 1)[-1]) for h, t in zip(poignees, textes) if hasattr(h, "get_markeredgecolor")]
+    for ligne_, condition in lignes:
+        avant, apres = ligne_.get_color(), teinte.get(condition)
+        if apres is None:
+            continue
+        for quoi in ("markeredgecolor", "markerfacecolor"):
+            actuelle = getattr(ligne_, f"get_{quoi}")()
+            if same_color(actuelle, avant):
+                getattr(ligne_, f"set_{quoi}")(apres)
+        ligne_.set_color(apres)
 
 
 def _franciser_legende(ax: Any) -> None:

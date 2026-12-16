@@ -23,6 +23,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from .silence import BAVARD, Silence
+
 MODELE_AERO = Path(__file__).resolve().parents[2]
 
 #: Les 19 colonnes données à ``calcul_aero`` : nom → sens, unité.
@@ -82,6 +84,8 @@ class Source:
     dispersee: Callable[[Any, int, int | None], Any] | None = None
     #: colonnes rendues en plus des ``COEFFICIENTS`` et traitées comme eux (``modele.coefficients_en_plus``)
     en_plus: tuple[str, ...] = ()
+    #: entoure chaque appel : ce que le modèle écrit va à l'écran (``BAVARD``) ou dans un journal
+    silence: Silence = BAVARD
 
     @property
     def titre(self) -> str:
@@ -220,12 +224,19 @@ def lire_en_plus(declare: Mapping[str, Any]) -> tuple[str, ...]:
 
 
 def charger_source(choix: str | Path | None = None, declare: Mapping[str, Any] | None = None,
-                   dossier_yaml: Path | None = None) -> Source:
+                   dossier_yaml: Path | None = None, silence: Silence = BAVARD) -> Source:
     """Le modèle à caractériser : ``choix`` (``--modele``), sinon ``declare["source"]``, sinon ce MODELE_AERO.
 
     Un chemin relatif part du dossier courant pour ``choix``, de vehicule.yaml pour ``declare``.
+    ``silence`` : ce que le modèle écrit, dès son import, va dans son journal.
     """
-    declare = declare or {}
+    with silence():
+        source = _charger_source(choix, declare or {}, dossier_yaml)
+    source.silence = silence
+    return source
+
+
+def _charger_source(choix: str | Path | None, declare: Mapping[str, Any], dossier_yaml: Path | None) -> Source:
     if choix is None:
         choix = declare.get("source")
         racine = dossier_yaml or Path.cwd()

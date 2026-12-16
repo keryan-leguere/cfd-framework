@@ -18,7 +18,13 @@ python caracteriser.py --comparer V2=/chemin/MODELE_AERO_V2   # ce modèle, et l
 python caracteriser.py --controler         # les conventions du modèle seulement
 python caracteriser.py --site-seul --servir   # le site servi en local, le modèle derrière
 python caracteriser.py --servir-seul       # sert la SORTIE déjà écrite, sans rien recalculer
+python caracteriser.py --silencieux        # sans ce que le modèle écrit à l'écran (--verbose : avec)
+python caracteriser.py --rapport RAPPORT.json   # le PDF d'un rapport composé dans un site ouvert comme fichier
 ```
+
+**Le chemin le plus court vers un rapport**, surtout avec un modèle lent : `--site-seul --servir`, choisir (ou
+créer) ses figures dans le site, « Ajouter au rapport », puis « Créer le PDF (figures cfd-plot) ». Les
+figures de `SORTIE/` ne sont pas nécessaires.
 
 Le module compilé de `PYTHON/` doit être construit au préalable (`bash PYTHON/construire.sh`).
 Il faut aussi `cfd-plot`. `cfd-trajcast` est facultatif : sans lui, pas de silhouette.
@@ -57,7 +63,7 @@ dépendent et va au bout. Les avertissements sont repris dans `SORTIE/RESUME.txt
 
 | Section | Contenu | Sans elle |
 |:--|:--|:--|
-| `modele` | `source`, `lref`, `sref`, `domaines`, `hors_domaine`… (INTERFACE.md) | le MODELE_AERO qui contient ce dossier |
+| `modele` | `source`, `lref`, `sref`, `domaines`, `hors_domaine`, `verbose`… (INTERFACE.md) | le MODELE_AERO qui contient ce dossier |
 | `trajectoire` | un type de cfd-doe (`3DOF_TANGAGE`, `6DOF`…) ou `{efforts: [A, N, m]}` : les figures à faire et les moments à annuler | 6DOF, tout est fait |
 | `configurations` | états de masse : masse, CDG (mm, depuis le nez, FRD : `xg_mm` négatif), Ixx/Iyy/Izz, `ipropu`, `pp1` à `pp3` | pas de stabilité au CDG, d'équilibrage ni de dynamique |
 | `gouvernes` | butées `dm`, `dn`, `dl` (°) | équilibre non borné, nz max limité par le seul domaine |
@@ -66,8 +72,21 @@ dépendent et va au bout. Les avertissements sont repris dans `SORTIE/RESUME.txt
 | `maquette` | CAO STEP/STL lue avec les conventions **cfd-trajcast** (`unite`, `axe_nez`, `axe_haut`, `longueur_imposee`) ; la pointe avant est posée en x = 0 | figures sans silhouette |
 | `etude` | grilles et choix de tracé, voir ci-dessous | valeurs par défaut |
 | `comparaison` | d'autres modèles à comparer à celui-ci, voir « Comparer plusieurs modèles » | rien de plus n'est calculé |
+| `figures` | `courbes`, `cartes` : les palettes, voir « Couleurs » | les couleurs habituelles |
 
 Une clé inconnue est signalée, jamais ignorée en silence.
+
+### Un modèle bavard, un modèle lent
+
+`modele: {verbose: non}` (ou `--silencieux`) : ce que le modèle écrit ne va plus à l'écran, mais dans
+`SORTIE/MODELE.log`. C'est vrai des `print` de Python comme d'un Fortran, d'un C ou d'un exécutable qu'il
+appelle. Si un appel échoue, la fin de ce qu'il a écrit est affichée avec l'erreur. `--verbose` remet tout à
+l'écran pour une fois.
+
+Chaque section affiche ce qui est fait, **le temps qui lui reste et celui de l'ensemble**. Le script répète
+d'abord l'étude avec un modèle fictif, en quelques secondes, pour compter les points et les figures ; il
+mesure ensuite la vitesse du vrai modèle. La première estimation est grossière (de l'ordre du double, sur
+l'étude complète de l'exemple), puis elle se corrige à chaque section. Hors d'un terminal, une ligne est écrite toutes les 30 s.
 
 ### Type de trajectoire
 
@@ -159,13 +178,42 @@ sur 127.0.0.1 (`carac/serveur.py`).
 |:--|:--|
 | **Vue d'ensemble** | silhouette avec CDG et foyers, avertissements, chiffres clés par section, identité |
 | **Point de vol** | trois curseurs (Mach, altitude, incidence) : tout ce que le modèle dit du point, configuration par configuration, et le foyer et le centre de poussée qui bougent sur la silhouette |
-| **Courbes** | **tous les coefficients**, rangés par groupe (statiques, amortissements, amortissements temporels, axes aérodynamiques) : tous côte à côte, ceux d'un groupe, ou un en grand ; condition au choix ou **superposée**, configurations à cocher, **écart** entre les deux, valeurs au curseur, zoom par glisser, tableau de valeurs à copier ou enregistrer (CSV), figure en SVG ; **figures du rapport de la vue** (seulement celles de la grandeur et des conditions affichées, en vignettes) |
+| **Courbes** | **tous les coefficients**, rangés par groupe (statiques, amortissements, amortissements temporels, axes aérodynamiques) : tous côte à côte, ceux d'un groupe, ou un en grand ; condition au choix ou **superposée**, configurations à cocher, **écart** entre les deux, **couleurs** au choix, valeurs au curseur, zoom par glisser ; **figures du rapport de la vue** (seulement celles de la grandeur et des conditions affichées, en vignettes) |
+| **Créer une figure** (servi, dans chaque section) | l'abscisse parmi les 19 entrées, une courbe par valeur d'une autre entrée, les configurations, les entrées fixes ; tous les coefficients en ordonnée, grisés s'ils sont nuls. La figure s'ajoute à la section, avec les mêmes commandes que les autres, et se garde avec les notes |
+| **Copier, enregistrer** (sous chaque vue) | **copier les valeurs** (à coller dans un tableur), **copier l'image**, CSV, PNG, SVG ; site servi : la même vue **au format cfd-plot**, à copier ou en PNG, SVG, PDF |
 | **Calculer d'autres points** (servi) | une valeur de condition de plus (un Mach à 0,87…), calculée sur toute la grille de la famille et ajoutée aux boutons (marquée `*`) ; ou une **courbe à entrées données** : les 19 entrées du modèle pré-remplies avec la vue, à modifier à la main |
 | **Notes** | sous chaque vue : un commentaire, des **épingles** posées sur un point du graphique, « Ajouter au rapport » ; page *Commentaires* : toutes les vues annotées, export et import JSON |
-| **Rapport PDF** | page de garde à remplir (avec la maquette en vue isométrique), sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles ; aperçu, puis « Imprimer / enregistrer en PDF » (le navigateur fait le PDF) ; le rapport reste affiché jusqu'à « Revenir au site » |
+| **Rapport PDF** | page de garde à remplir (avec la maquette en vue isométrique), sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles. Voir « Le rapport PDF » |
 | **Cartes** | un panneau par configuration, échelle commune, panneau d'écart, iso-ligne à la valeur voulue ; un clic place les deux **coupes** tracées dessous |
 | **Foyers et CDG**, **pôles** | curseur de Mach sur la silhouette et marges en tableau ; pôles par altitude, amortissement au survol |
 | **Dispersions** | faisceau des tirages et bande à ± 2 écarts-types, en valeur ou en **écart au nominal** |
+
+### Le rapport PDF
+
+| | Figures | Comment |
+|:--|:--|:--|
+| **Créer le PDF** (site servi) | **cfd-plot** | `caracteriser.py` écrit `SORTIE/RAPPORT.pdf` lui-même ; le navigateur n'imprime rien |
+| **Enregistrer la description** (site ouvert comme fichier) | **cfd-plot** | donne `RAPPORT.json`, puis `python caracteriser.py --rapport RAPPORT.json` : ni modèle, ni calcul |
+| **Imprimer depuis le navigateur** | celles du site | « Enregistrer au format PDF » du navigateur |
+
+Les deux premières voies redessinent chaque vue telle qu'elle est affichée : mêmes courbes, même zoom, mêmes
+couleurs, mêmes épingles. Elles sont à préférer sous Linux : certains Firefox y impriment une feuille blanche
+(« received an invalid file descriptor »).
+
+### Couleurs
+
+Beaucoup de courbes superposées se lisent mieux en dégradé. Sous « Couleurs », le site propose neuf palettes
+de courbes et quatre de cartes. Le choix est dans l'adresse de la vue, donc gardé dans le rapport ; « garder pour
+tout le site » l'étend. Pour les figures de `SORTIE/`, et comme choix de départ du site :
+
+```yaml
+figures:
+  courbes: viridis   # auto, franche, sobre, viridis, plasma, cividis, bleus, arc, froid_chaud, gris
+  cartes: auto       # auto, spectral, viridis, plasma, gris
+```
+
+`froid_chaud` met zéro au milieu : elle convient aux braquages et aux incidences signés. La palette des
+courbes colore les planches `SUPERPOSITION/`, une teinte par condition.
 
 L'adresse de la page décrit la vue (`#page=famille&f=…&g=CN&par=mach`) : on garde ou on envoie un
 lien avec le fichier. Une nouvelle famille de courbes ajoutée dans `carac/figures.py` apparaît
@@ -181,7 +229,7 @@ Chaque figure est écrite en SVG et en PNG, profil `paper` de **cfd-plot**.
 - Les planches de synthèse sont dessinées à la main.
 
 On trouve aussi `CARTE_IDENTITE.html`, le site, et `RESUME.txt`, avec les chiffres clés et les
-avertissements. Le rapport PDF se compose dans le site (page *Rapport PDF*).
+avertissements, `MODELE.log` si le modèle est tu, et `RAPPORT.pdf` s'il a été demandé depuis le site.
 
 | | Section | Figures |
 |:--|:--|:--|
@@ -316,7 +364,11 @@ carac/
   figures.py        l'atelier : une méthode par section
   comparaison.py    d'autres modèles à côté de la référence : chargement, conversion, écarts, site
   site.py           les mêmes tables → le site (silhouette, point de vol, familles, figures par condition)
-  serveur.py        les sites servis en local : api/etat, api/calcul (le modèle), api/annotations
+  serveur.py        les sites servis en local : api/etat, api/calcul (le modèle), api/annotations, api/figure, api/rapport
+  rendu.py          une vue du site redessinée par cfd-plot
+  rapport.py        le rapport PDF : garde, sommaire, transitions, une vue par page
+  silence.py        ce que le modèle écrit, jusqu'aux descripteurs, envoyé au journal
+  avancement.py     phases, temps restant, répétition avec un modèle fictif
 ```
 
 Les tests sont dans `tests/test_caracteristique_modele.py` :

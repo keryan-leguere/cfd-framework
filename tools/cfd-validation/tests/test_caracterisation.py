@@ -43,8 +43,8 @@ def test_page_autonome_et_donnees_strictes(tmp_path: Path) -> None:
         assert f"/* {nom} */" in page
     assert not re.search(r'(?:src|href)="(?:https?:)?//', page) and "@import" not in page
     # le seul réseau : le serveur local de caracteriser.py --servir, à des adresses relatives api/…
-    assert set(re.findall(r"fetch\(([^,)]*)", page)) == {"chemin", "'api/etat'", "'api/annotations'"}
-    assert set(re.findall(r"appeler\('([^']*)'", page)) == {"api/calcul", "api/annotations"}
+    assert set(re.findall(r"fetch\(([^,)]*)", page)) == {"chemin", "'api/etat'", "'api/annotations'", "'api/figure'"}
+    assert set(re.findall(r"appeler\('([^']*)'", page)) == {"api/calcul", "api/annotations", "api/rapport"}
     d = _lire(page)["familles"][0]
     assert d["sources"][0]["col"]["CN"] == [0.3, None, None]
     assert d["grandeurs"][0]["symbole"] == "C<sub>N</sub>" and d["x"]["symbole"] == "α"

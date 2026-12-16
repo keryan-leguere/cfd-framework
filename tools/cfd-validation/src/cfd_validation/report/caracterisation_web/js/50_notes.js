@@ -8,10 +8,11 @@
  *     vues:    { cle: { titre, hash, commentaire, epingles: [{ id, x, y, texte }], modifie } },
  *     rapport: { garde: { titre, sous_titre, auteur, reference, date, resume },
  *                elements: [{ cle, hash, titre, section }] },
- *     ajouts:  { idFamille: [{ id, genre: 'valeur' | 'courbe', nom, … }] } }
+ *     ajouts:  { idFamille: [{ id, genre: 'valeur' | 'courbe', nom, … }] },
+ *     creations: [figure composée par l'utilisateur, 75_creer], palettes: { courbes, cartes } }
  *
  * La clé d'une vue ne retient que ce qui change ce qu'elle montre (page, famille, grandeur,
- * conditions, configurations) : ni le zoom, ni le curseur d'une carte. Un commentaire suit donc
+ * conditions, configurations) : ni le zoom, ni les couleurs, ni le curseur d'une carte. Un commentaire suit donc
  * la vue, quel que soit le cadrage.
  */
 (function (g) {
@@ -20,14 +21,14 @@
 
   CFDI.ETAT_VERSION = 1;
   /** Ce qui, dans le hash, ne change pas ce que montre la vue. */
-  var CADRAGE = { zx: 1, zy: 1, cx: 1, cy: 1, iso: 1 };
+  var CADRAGE = { zx: 1, zy: 1, cx: 1, cy: 1, iso: 1, pal: 1, pac: 1 };
 
   function maintenant() { return new Date().toISOString(); }
 
   CFDI.etatVide = function () {
     return { version: CFDI.ETAT_VERSION, modifie: '', vues: {},
              rapport: { garde: { titre: '', sous_titre: '', auteur: '', reference: '', date: '', resume: '' }, elements: [] },
-             ajouts: {} };
+             ajouts: {}, creations: [], palettes: { courbes: '', cartes: '' } };
   };
 
   /** La clé d'une vue : l'état du hash (lireEtat) sans le cadrage, clés triées. */
@@ -62,6 +63,8 @@
       return { cle: String(x.cle), hash: String(x.hash || ''), titre: String(x.titre || ''), section: String(x.section || '') };
     });
     Object.keys(e.ajouts || {}).forEach(function (f) { v.ajouts[f] = (e.ajouts[f] || []).filter(function (a) { return a && a.id; }); });
+    v.creations = (e.creations || []).filter(function (c) { return c && c.id && c.x && Array.isArray(c.grandeurs) && Array.isArray(c.sources); });
+    ['courbes', 'cartes'].forEach(function (k) { v.palettes[k] = String((e.palettes || {})[k] || ''); });
     return v;
   };
 
@@ -90,6 +93,10 @@
       (r.ajouts[f] = r.ajouts[f] || []).forEach(function (x) { ids[x.id] = 1; });
       b.ajouts[f].forEach(function (x) { if (!ids[x.id]) r.ajouts[f].push(x); });
     });
+    var crees = {};
+    r.creations.forEach(function (c) { crees[c.id] = 1; });
+    b.creations.forEach(function (c) { if (!crees[c.id]) r.creations.push(c); });
+    ['courbes', 'cartes'].forEach(function (k) { r.palettes[k] = r.palettes[k] || b.palettes[k]; });
     r.modifie = maintenant();
     return r;
   };
@@ -146,6 +153,8 @@
     return Object.keys(u.vues).map(function (k) { return Object.assign({ cle: k }, u.vues[k]); })
       .sort(function (a, b) { return String(b.modifie).localeCompare(String(a.modifie)); });
   };
+
+  CFDI.elementRapport = function (u, cle) { return u.rapport.elements.filter(function (x) { return x.cle === cle; })[0]; };
 
   CFDI.dansRapport = function (u, cle) { return u.rapport.elements.some(function (x) { return x.cle === cle; }); };
 

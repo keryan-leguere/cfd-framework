@@ -1038,6 +1038,22 @@ not part of the Bash framework's runtime:
       far-to-near seen from y < 0 (`silhouette.ordre_peintre`); trajcast `constats` and any CAD read error
       become warnings. Tests: `tests/test_caracterisation.py`, `node tests/caracterisation_js/executer.js`
       (31), server/registry tests in `tests/test_caracteristique_modele.py`.
+    - **Carte d'identité: noisy/slow models, browser-free PDF, home-made figures** (user requests; plan `00_PLAN.md` §7) —
+      `modele.verbose: non` / `--silencieux` (`--verbose` wins): `carac/silence.py` redirects file
+      **descriptors** 1/2 (a Fortran PRINT ignores `redirect_stdout`) to `SORTIE/MODELE.log`, tail shown on failure.
+      ETA per phase (`carac/avancement.py`): the sections are first *rehearsed* with a fictitious model to count
+      points and figures (no history kept), the pace is measured on the real one; big calls are split.
+      **PDF without the browser** (Firefox on RHEL 9 prints a blank page, "invalid file descriptor"; not reproduced
+      here): the site describes each view as data (`80_description.js`), `carac/rendu.py` redraws it with cfd-plot,
+      `carac/rapport.py` writes the A4 PDF with `PdfPages` — `POST api/rapport` → `SORTIE/RAPPORT.pdf`,
+      `POST api/figure` (svg/png/pdf), or `RAPPORT.json` + `--rapport` from a `file://` site (no model needed).
+      One drawing at a time under a lock (Matplotlib's style is global); site characters missing from TeX
+      Gyre Termes go through `rendu.ABSENTS`. "Créer une figure" per section (`75_creer.js`, `#page=creer&s=`): a
+      creation is an ordinary family kept in the user state (`creations`). Clipboard buttons for values and image
+      under every view. **Palettes**: `report/palettes.py` is the single source (site tints + the Matplotlib *name*
+      the figures use — cfd-plot needs a hashable cmap); `pal=`/`pac=` in the hash, `figures: {courbes, cartes}`
+      in `vehicule.yaml`; overlays are recoloured per *condition label* (`entete._recolorer`), since the colour
+      cycle repeats past its length. Without the section, figures are unchanged.
 - **`tools/cfd-doe/`** — CFD design of experiments. Phase 1 (done): reduce the input domain
   (`alpha, beta, DL, DM, DN`, degrees) to the **sub-domains actually worth computing**, from the
   trajectory type and the vehicle's symmetries; phase 2 (done): fill them — `cfd-doe remplir`. CLI `cfd-doe domaine ETUDE.yaml | --traj … --sym … --alpha

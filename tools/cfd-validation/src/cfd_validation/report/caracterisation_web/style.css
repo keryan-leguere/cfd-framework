@@ -181,3 +181,17 @@ ol.sommaire { padding-left: 0; list-style: none; } ol.sommaire > li { margin: 8p
 .delta { font-size: 0.85em; margin-left: 6px; }
 .document .defile { max-height: none; overflow: visible; }
 @media print { #impression table.ecarts { break-inside: auto; page-break-inside: auto; } #impression table.ecarts tr, #impression h3, #impression h4 { break-inside: avoid; break-after: avoid-page; } #impression table.ecarts tr { break-after: auto; } }
+/* palettes, barre d'outils d'une vue, figures à créer */
+.echantillon { display: inline-block; width: 46px; height: 10px; border-radius: 2px; vertical-align: middle; }
+.barre-figure { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 10px 0; }
+.barre-figure .separe { width: 1px; height: 20px; background: var(--filet); margin: 0 6px; }
+#menu a.creer { color: var(--discret); font-size: 12.5px; } #menu a.cree { padding-left: 26px; font-size: 13px; } #menu a.creer.actif { color: #005a8e; }
+.creer-grille { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; align-items: center; max-width: 1000px; }
+.creer-grille label { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.creer-grille select { padding: 4px 6px; border: 1px solid var(--filet); border-radius: 4px; background: #fff; font: inherit; width: 300px; max-width: 100%; }
+.creer-grille .ligne-calcul { margin: 0; }
+.coche { margin-right: 14px; cursor: pointer; }
+input.large { width: 100%; max-width: 620px; padding: 4px 8px; border: 1px solid var(--filet); border-radius: 4px; font: inherit; }
+select:focus-visible { outline: 2px solid var(--bleu); outline-offset: 1px; }
+@media (max-width: 760px) { .creer-grille { grid-template-columns: 1fr; } }
+.document .ecran, .document .barre-figure { display: none !important; }

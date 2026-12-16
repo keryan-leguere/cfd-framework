@@ -35,6 +35,12 @@ nom: "Fusée académique FA-1"
 #   domaines: {0: subsonique, 1: transsonique, 2: supersonique}   # facultatif : les noms sur les figures
 #
 # Sans « hors_domaine », nommer 0 dans « domaines » suffit aussi à le rendre valide.
+#
+# UN MODÈLE QUI ÉCRIT À CHAQUE APPEL ? Envoyer ce qu'il écrit dans SORTIE/MODELE.log plutôt qu'à l'écran
+# (--silencieux fait pareil, --verbose remet à l'écran) :
+#
+# modele:
+#   verbose: non
 
 # Type de trajectoire (ceux de cfd-doe) : les efforts que le simulateur consomme. Les figures des
 # variables et coefficients qu'il n'utilise pas ne sont pas faites, et l'équilibrage annule exactement
@@ -152,3 +158,10 @@ etude:
 #     # V3: {dossier: /chemin/V3, configurations: {PLEIN: DECOLLAGE}}   # une configuration d'un autre nom
 #   donnees: propres                    # masses, CDG, butées de chaque modèle ; reference : celles d'ici
 #   # reference: "V1"                   # nom de ce modèle-ci dans les légendes
+
+# Couleurs des courbes superposées et des cartes, sur les figures et au départ dans le site (où elles se
+# changent vue par vue). Sans cette section : les couleurs habituelles.
+#
+# figures:
+#   courbes: viridis    # auto, franche, sobre, viridis, plasma, cividis, bleus, arc, froid_chaud, gris
+#   cartes: auto        # auto, spectral, viridis, plasma, gris

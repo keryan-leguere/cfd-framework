@@ -10,7 +10,7 @@ var path = require('path');
 var assert = require('assert');
 var REPORT = path.join(__dirname, '..', '..', 'src', 'cfd_validation', 'report');
 ['00_base', '20_echelle'].forEach(function (m) { require(path.join(REPORT, 'inspection_web', 'js', m + '.js')); });
-['10_donnees', '20_courbes', '30_carte', '40_silhouette', '50_notes', '60_rapport', '70_calcul'].forEach(function (m) { require(path.join(REPORT, 'caracterisation_web', 'js', m + '.js')); });
+['10_donnees', '15_palettes', '20_courbes', '30_carte', '40_silhouette', '50_notes', '60_rapport', '70_calcul', '75_creer', '80_description'].forEach(function (m) { require(path.join(REPORT, 'caracterisation_web', 'js', m + '.js')); });
 var CFDI = globalThis.CFDI;
 
 var tests = [];
@@ -335,6 +335,58 @@ test('comparaison : la requête dit quel modèle appeler', function () {
   var F = { x: { col: 'alpha' }, dims: [], sources: [{ conf: 'P · V2', col: { alpha: [0, 1], CN: [0, 1] } }], grandeurs: [{ col: 'CN' }], recette: { 'P · V2': { mach: 0.5 } } };
   assert.strictEqual(CFDI.requeteCourbe(F, { mach: 0.9, alpha: 0 }, null, 'P · V2').conf, 'P · V2');
   assert.strictEqual(CFDI.requeteCourbe(F, { mach: 0.9, alpha: 0 }).conf, null);
+});
+
+/* ------------------------------------------------ 15_palettes, 75_creer, 80_description */
+var PAL = {
+  courbes: { auto: { genre: 'auto', couleurs: [] }, d: { genre: 'degrade', couleurs: ['#000000', '#808080', '#ffffff'] },
+             l: { genre: 'liste', couleurs: ['#111111', '#222222'] }, s: { genre: 'divergente', couleurs: ['#0000ff', '#444444', '#ff0000'] } },
+  cartes: { auto: { champ: [], signe: [] }, c: { champ: ['#000000', '#ffffff'], signe: ['#0000ff', '#ffffff', '#ff0000'] } }, defaut: {}
+};
+test('palettes : dégradé par rang, liste qui recommence, zéro au milieu d’une divergente', function () {
+  CFDI.chargerPalettes(PAL);
+  assert.deepStrictEqual(CFDI.couleursPalette('d', [0, 1, 50]), ['#000000', '#808080', '#ffffff']);
+  assert.deepStrictEqual(CFDI.couleursPalette('l', [1, 2, 3]), ['#111111', '#222222', '#111111']);
+  var c = CFDI.couleursPalette('s', [-5, 0, 10, 20]);
+  assert.strictEqual(c[0], '#0000ff'); assert.strictEqual(c[1], '#444444'); assert.strictEqual(c[3], '#ff0000');
+  assert.deepStrictEqual(CFDI.couleursPalette('auto', [1, 2]), [CFDI.couleurCourbe(0, 2), CFDI.couleurCourbe(1, 2)]);
+  assert.strictEqual(CFDI.couleurBandePalette('auto', [0, 1, 2], 0, false), CFDI.couleurBande([0, 1, 2], 0, false));
+  assert.strictEqual(CFDI.couleurBandePalette('c', [0, 1, 2], 1, false), '#ffffff');
+});
+test('créer : listes et plages tapées à la main', function () {
+  assert.deepStrictEqual(CFDI.lireListe('5 ; 0 ; 2,5 ; 5'), [0, 2.5, 5]);
+  assert.deepStrictEqual(CFDI.lireListe('-10:10:5'), [-10, -5, 0, 5, 10]);
+  assert.deepStrictEqual(CFDI.lireListe(''), []);
+  assert.strictEqual(CFDI.lireListe('a ; 2'), null);
+  assert.strictEqual(CFDI.plage(0, 1, 0), null);
+  assert.strictEqual(CFDI.plage(1, 0, 0.1), null);
+  assert.deepStrictEqual(CFDI.plage(0, 0.3, 0.1), [0, 0.1, 0.2, 0.3]);  /* pas de 0.30000000000000004 */
+  assert.strictEqual(CFDI.pasDeBalayage(-20, 20), 1);
+});
+test('créer : requêtes, famille montrée, grandeur nulle grisée, retrait avec ses vues', function () {
+  var d = { x: { col: 'alpha', valeurs: [0, 1] }, dims: [{ col: 'q', valeurs: [0, 10] }], fixes: { mach: 0.8 }, confs: ['A', 'B'] };
+  var r = CFDI.requetesCreation(d, ['CN']);
+  assert.strictEqual(r.length, 2); assert.strictEqual(r[1].conf, 'B'); assert.strictEqual(r[0].points.alpha.length, 4);
+  var rep = { colonnes: { alpha: r[0].points.alpha, q: r[0].points.q, mach: [0.8, 0.8, 0.8, 0.8], CN: [0, 1, 0, 1], CY: [0, 0, 0, 0] } };
+  var c = CFDI.assemblerCreation({ id: 'perso-1', section: 'B', titre: 't', x: { col: 'alpha' }, dims: [{ col: 'q' }] }, d, [rep, rep],
+                                 [{ cle: 'CN', col: 'CN' }, { cle: 'CY', col: 'CY' }], ['mach', 'alpha', 'q']);
+  assert.deepStrictEqual(c.sources[0].recette, { mach: 0.8 });
+  var F = CFDI.familleDeCreation(c);
+  assert.strictEqual(F.grandeurs[0].vide, ''); assert.strictEqual(F.grandeurs[1].vide, 'identiquement nul');
+  F.sources[0].col.CN.push(9); assert.strictEqual(c.sources[0].col.CN.length, 4);  /* la création n’est pas touchée */
+  var u = { creations: [], ajouts: { 'perso-1': 1 }, vues: { a: { hash: '#page=famille&f=perso-1&g=CN' }, b: { hash: '#page=famille&f=perso-12' } },
+            rapport: { elements: [{ hash: '#page=famille&f=perso-1' }, { hash: '#page=accueil' }] } };
+  CFDI.ajouterCreation(u, c); CFDI.ajouterCreation(u, c); assert.strictEqual(u.creations.length, 1);
+  CFDI.retirerCreation(u, 'perso-1');
+  assert.strictEqual(u.creations.length, 0); assert.deepStrictEqual(Object.keys(u.vues), ['b']);
+  assert.deepStrictEqual(u.rapport.elements, [{ hash: '#page=accueil' }]); assert.deepStrictEqual(u.ajouts, {});
+});
+test('description : une carte a une couleur par bande, et son tableau se colle', function () {
+  var G = CFDI.grille(source(plan), 'x', 'y', 'z', {}), N = [-5, 0, 5, 10, 15];
+  var b = CFDI.blocCarte({ G: G, niveaux: N, signe: false, palette: 'c', x: { titre: 'x' }, y: { titre: 'y' } });
+  assert.strictEqual(b.couleurs.length, 4); assert.strictEqual(b.couleurs[0], '#000000');
+  var l = CFDI.texteCarte(G, 'x', 'y', '\t').trim().split('\n');
+  assert.strictEqual(l.length, 1 + Y.length); assert.strictEqual(l[0].split('\t').length, 1 + X.length);
 });
 
 var rates = 0;

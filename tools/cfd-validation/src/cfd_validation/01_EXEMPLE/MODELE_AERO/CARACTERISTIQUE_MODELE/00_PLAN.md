@@ -201,3 +201,38 @@ référence, cartes d'écart, point de vol avec écarts, données qui diffèrent
 5. Modèle absent ou non conforme : avertissement, la référence est produite quand même.
 6. Sans comparaison : sorties identiques, octet pour octet, à celles d'avant.
 7. Le tout aussi sous Python 3.9 et Matplotlib 3.5.2 ; site regardé sous Firefox et Chrome.
+
+## 7. Sortie du modèle, temps restant, rapport sans navigateur, figures à soi
+
+Usage visé : `caracteriser.py --site-seul --servir`, choisir et créer ses figures dans le site, exporter le PDF.
+
+### 7.1 Faire taire le modèle (`carac/silence.py`)
+`modele.verbose: non` dans vehicule.yaml, ou `--silencieux` (`--verbose` l'emporte). `contextlib.redirect_stdout`
+n'attrape que les `print` de Python : un Fortran, un C ou un exécutable appelé écrivent sur le descripteur 1.
+On redirige donc les descripteurs 1 et 2 pendant l'appel (import compris), et on vide les tampons avant de les
+rendre. Si l'appel échoue, la fin de ce qu'il a écrit est donnée avec l'erreur.
+
+### 7.2 Temps restant (`carac/avancement.py`)
+Par section : ce qui est fait (points calculés, figures tracées), ce qui reste, le temps. La prévision vient d'une
+**répétition** : les mêmes sections avec un modèle fictif, sans tracer, en quelques secondes. Elle donne le nombre
+de points et de figures sans historique à tenir ; la cadence est mesurée sur le vrai modèle. Un gros appel d'un
+modèle lent est découpé : sans cela, rien ne bouge pendant plusieurs minutes.
+
+### 7.3 Le PDF sans le navigateur (`carac/rendu.py`, `carac/rapport.py`)
+Le site décrit ses vues en données (`80_description.js`) ; Python les redessine avec cfd-plot et écrit le PDF avec
+Matplotlib. `POST api/figure` (une vue, svg/png/pdf) et `POST api/rapport` (→ `SORTIE/RAPPORT.pdf`) quand le site
+est servi ; sinon `RAPPORT.json` puis `--rapport`. L'impression du navigateur reste, avec les figures du site.
+
+### 7.4 « Créer une figure » dans chaque section qui a des courbes
+Ordonnée : tous les coefficients par groupe, grisés s'ils sont nuls. Abscisse : une des 19 entrées. Une courbe par
+valeur d'une autre entrée (deux au plus), les autres entrées fixes, une ou plusieurs configurations. Une figure
+créée est une famille comme les autres (écart, commentaire, rapport, valeurs), gardée avec les notes.
+
+### 7.5 Copier, palettes
+Sous chaque vue : copier les valeurs, copier l'image, CSV, SVG, PNG, figure cfd-plot — légende et titre compris,
+cartes aussi. Palettes de courbes et de cartes (`report/palettes.py`, une seule source pour le site et les figures),
+gardées dans l'adresse de la vue donc dans le rapport ; les figures de SORTIE/ suivent `figures:` de vehicule.yaml.
+
+### 7.6 Vérifier
+Python 3.12 et 3.9 / Matplotlib 3.5.2 ; un Fortran bavard, un `print`, un exécutable ; site regardé sous Firefox et
+Chrome ; PDF regardé page à page ; sans option nouvelle, figures identiques à celles d'avant.

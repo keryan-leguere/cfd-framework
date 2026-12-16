@@ -11,8 +11,10 @@ traînée ``Cx``, ``finesse``.
 
 from __future__ import annotations
 
+import time
 import warnings
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -21,6 +23,9 @@ from cfd_atm import AtmosphereModel
 from cfd_atm.core.constants import GAMMA, R_AIR
 
 from .modele import COEFFICIENTS, ENTREES, SORTIES_CONTROLE, SORTIES_REQUISES, ErreurModele, Source
+
+#: Un appel dont la durée prévue dépasse ce temps (s) est coupé en paquets d'environ autant : l'avancement bouge.
+DUREE_PAQUET = 2.0
 
 #: nom court (celui de ``carac/``) → colonne de ``calcul_aero``
 NOMS = {
@@ -57,6 +62,9 @@ class Aero:
         self.coefficients = (*COEFFICIENTS, *source.en_plus)
         self.avertir = avertir or (lambda section, message: None)
         self.appels = 0
+        #: reçoit ``appel(points, secondes)`` après chaque paquet (``carac.avancement.Suivi``)
+        self.suivi: Any = None
+        self._cadence = 0.0  # secondes par point, au dernier appel
 
     # -- points ---------------------------------------------------------------
 
@@ -111,12 +119,7 @@ class Aero:
         standard = pd.DataFrame({nom: donnees[court] for court, nom in NOMS.items()})
         with warnings.catch_warnings(record=True) as recus:
             warnings.simplefilter("always")
-            if n_tirage is None:
-                brut = self.source.fonction(standard.copy())
-            elif self.source.dispersee is None:
-                raise ErreurModele(f"{self.source.titre} : pas de dispersions")
-            else:
-                brut = self.source.dispersee(standard.copy(), n_tirage, graine)
+            brut = self._appeler(standard) if n_tirage is None else self._appeler_disperse(standard, n_tirage, graine)
         for message in dict.fromkeys(str(w.message) for w in recus):
             self.avertir("modele", f"le modèle avertit : {message}")
         if n_tirage is not None:
@@ -141,6 +144,43 @@ class Aero:
         if n_tirage is None:
             sortie.index = entrees.index
         return sortie
+
+    def _appeler(self, standard: pd.DataFrame) -> Any:
+        """``calcul_aero``, muet s'il le faut ; un modèle lent reçoit ses points par paquets, dans l'ordre."""
+        n, i = len(standard), 0
+        rendus: list[Any] = []
+        while i < n or not rendus:
+            taille = n - i
+            if self._cadence * taille > 1.5 * DUREE_PAQUET:
+                taille = min(taille, max(1, int(DUREE_PAQUET / self._cadence)))
+            paquet = standard if taille == n else standard.iloc[i:i + taille].reset_index(drop=True)
+            i += taille
+            rendus.append(self._mesurer(partial(self.source.fonction, paquet.copy()), taille, i >= n))
+            if taille < n and not (isinstance(rendus[-1], pd.DataFrame) and len(rendus[-1]) == taille):
+                return rendus[-1]  # la forme est fausse : controler_forme le dira
+        return rendus[0] if len(rendus) == 1 else pd.concat(rendus, ignore_index=True)
+
+    def _appeler_disperse(self, standard: pd.DataFrame, n_tirage: int, graine: int | None) -> Any:
+        dispersee = self.source.dispersee
+        if dispersee is None:
+            raise ErreurModele(f"{self.source.titre} : pas de dispersions")
+        return self._mesurer(lambda: dispersee(standard.copy(), n_tirage, graine), len(standard) * n_tirage, True)
+
+    def _mesurer(self, appel: Callable[[], Any], points: int, entier: bool) -> Any:
+        t0 = time.perf_counter()
+        try:
+            with self.source.silence():
+                rendu = appel()
+        except Exception:
+            dit = self.source.silence.fin()
+            if dit:
+                self.avertir("modele", f"le modèle a échoué ; ses dernières lignes ({self.source.silence.journal}) :\n{dit}")
+            raise
+        secondes = time.perf_counter() - t0
+        self._cadence = secondes / max(points, 1)
+        if self.suivi is not None:
+            self.suivi.appel(points, secondes, entier=entier)
+        return rendu
 
     def dans_domaine(self, idomai: np.ndarray) -> np.ndarray:
         """Le seul endroit qui juge un ``iDomai`` : ni hors domaine, ni négatif sans nom.

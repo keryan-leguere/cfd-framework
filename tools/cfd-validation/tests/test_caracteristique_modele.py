@@ -1060,3 +1060,223 @@ def test_sous_titre_de_comparaison_tient_dans_la_figure() -> None:
         _tenir_en_largeur(fig, t)
     assert court.get_fontsize() == 8.5 and long_.get_fontsize() < 8.5
     assert long_.get_window_extent(fig.canvas.get_renderer()).width <= 0.82 * fig.bbox.width
+
+
+# -- écran du modèle, temps restant --------------------------------------------------------
+
+
+def test_silence_jusqu_aux_descripteurs(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """``print`` et l'écriture directe au descripteur (un PRINT Fortran) vont au journal ; l'écran revient après."""
+    import os
+
+    from carac.silence import Silence
+
+    journal = tmp_path / "MODELE.log"
+    silence = Silence(journal)
+    with silence():
+        print("bavardage python")
+        os.write(1, b"bavardage fortran\n")
+        os.write(2, b"erreur fortran\n")
+    print("visible")
+    sorti = capfd.readouterr()
+    assert sorti.out == "visible\n" and sorti.err == ""
+    texte = journal.read_text(encoding="utf-8")
+    assert all(m in texte for m in ("bavardage python", "bavardage fortran", "erreur fortran"))
+    with pytest.raises(ZeroDivisionError), silence():
+        _ = 1 / 0
+    os.write(1, b"rendu\n")
+    assert capfd.readouterr().out == "rendu\n"
+    with Silence(actif=False)():
+        print("bavard")
+    assert capfd.readouterr().out == "bavard\n"
+
+
+def test_prevision_du_temps_restant() -> None:
+    from carac.avancement import Cadence, duree
+
+    c = Cadence()
+    assert c.prevoir(1, 1000) == 0.0  # rien de mesuré, rien d'inventé
+    for n in (100, 1000, 5000):
+        c.noter(n, 0.5 + 0.001 * n)
+    assert c.prevoir(2, 10_000) == pytest.approx(2 * 0.5 + 10.0)
+    assert [duree(s) for s in (0.4, 7, 47, 200, 3900)] == ["moins de 1 s", "7 s", "45 s", "3 min 20", "1 h 05"]
+
+
+def test_repetition_compte_les_points_reels(tmp_path: Path) -> None:
+    """La durée annoncée vient d'une répétition avec un modèle fictif : mêmes points que le vrai calcul.
+
+    Sauf pour l'équilibrage, dont la recherche dépend du modèle : il suffit que l'ordre de grandeur y soit.
+    """
+    import caracteriser
+    from carac import avancement as av
+    from carac.figures import Atelier
+
+    v = lire_vehicule(DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml")
+    v.grilles = v.grilles.reduites()
+    vrai = Aero(_externe(), (float(v.grilles.mach[0]), float(v.grilles.mach[-1])))
+    points = []
+    for aero in (vrai, av.aero_fictif(vrai, ())):
+        at = Atelier(v, aero, None, tmp_path, figures=False)
+        at.repetition = True
+        points.append([av.mesurer(aero, lambda at=at, s=s: caracteriser.calculer_section(at, s), atelier=at).points for s in "BCDE"])
+    assert all(n > 0 for n in points[0]) and points[0][:3] == points[1][:3], points
+    assert 0.4 < points[1][3] / points[0][3] < 2.5, points
+
+
+@pytest.mark.parametrize("option, vu", [([], False), (["--verbose"], True)])
+def test_modele_bavard_tu_sauf_demande(option: list[str], vu: bool, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    d = tmp_path / "bavard"
+    d.mkdir()
+    (d / "bavard.py").write_text(f"""
+import importlib.util
+s = importlib.util.spec_from_file_location("muet", {str(next((DOSSIER / "EXEMPLE_EXTERNE").glob("*.py")))!r})
+m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+def calcul_aero(df):
+    print("BAVARDAGE DU MODELE")
+    return m.calcul_aero(df)
+""", encoding="utf-8")
+    import yaml
+
+    lu = yaml.safe_load((DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml").read_text(encoding="utf-8"))
+    lu["modele"]["source"] = str(d / "bavard.py") + ":calcul_aero"
+    lu["modele"]["verbose"] = False
+    (d / "v.yaml").write_text(yaml.safe_dump(lu, allow_unicode=True), encoding="utf-8")
+    assert _main()(["--vehicule", str(d / "v.yaml"), "--rapide", "--site-seul", "--sans-cao", "--sections", "B", "--sortie", str(tmp_path / "S"),
+                    *option]) == 0
+    assert ("BAVARDAGE DU MODELE" in capfd.readouterr().out) is vu
+
+
+# -- palettes ---------------------------------------------------------------------------------
+
+
+def test_palettes_declarees_dans_le_yaml(tmp_path: Path) -> None:
+    f = tmp_path / "v.yaml"
+    f.write_text("configurations: {A: {masse: 1, xg_mm: -10}}\nfigures: {courbes: viridis, cartes: fluo, taille: 3}\n", encoding="utf-8")
+    v = lire_vehicule(f)
+    assert v.palettes == {"courbes": "viridis", "cartes": "auto"}
+    textes = " ".join(message for _, message in v.avertissements)
+    assert "fluo" in textes and "taille" in textes
+    f.write_text("configurations: {A: {masse: 1, xg_mm: -10}}\n", encoding="utf-8")
+    assert lire_vehicule(f).palettes == {"courbes": "auto", "cartes": "auto"}
+
+
+def test_palettes_memes_teintes_que_matplotlib() -> None:
+    """Le site (des teintes) et les figures (un nom de carte) montrent la même palette."""
+    import matplotlib
+    from matplotlib.colors import to_rgb
+
+    from cfd_validation.report.palettes import CARTES, COURBES, couleurs_courbes
+
+    for cle, p in CARTES.items():
+        for teintes, nom in zip((p["champ"], p["signe"]), p["matplotlib"]):
+            assert bool(teintes) == (nom is not None) == (cle != "auto")
+            if nom:
+                milieu = matplotlib.colormaps[nom](0.5) if hasattr(matplotlib, "colormaps") else matplotlib.cm.get_cmap(nom)(0.5)
+                assert np.allclose(to_rgb(teintes[len(teintes) // 2]), milieu[:3], atol=0.08), (cle, nom)
+    for cle in COURBES:
+        n = couleurs_courbes(cle, [-10.0, 0.0, 5.0, 10.0])
+        assert n is None if cle == "auto" else (n is not None and len(set(n)) == 4)
+
+
+def test_courbes_superposees_recolorees_par_condition() -> None:
+    from carac.entete import _recolorer
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    from cfd_validation.report.palettes import couleurs_courbes
+
+    fig = Figure()
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot()
+    machs = [0.1 * k for k in range(1, 10)]  # plus de conditions que de couleurs dans le cycle
+    for k, m in enumerate(machs):
+        for conf, trait in (("Plein", "-"), ("Vide", "--")):
+            ax.plot([0, 1], [0, k], color=f"C{k % 4}", ls=trait, marker="o", label=f"{conf} · M={m:.1f}")
+    ax.legend()
+    _recolorer(ax, "viridis")
+    attendu = couleurs_courbes("viridis", machs)
+    assert attendu is not None
+    assert [ligne.get_color() for ligne in ax.get_lines()] == [c for c in attendu for _ in range(2)]
+    assert [ligne.get_color() for ligne in ax.get_legend().get_lines()] == [c for c in attendu for _ in range(2)]
+    assert ax.get_lines()[4].get_markerfacecolor() == attendu[2]
+
+
+# -- figures et rapport au format cfd-plot ------------------------------------------------------
+
+
+def _blocs() -> list[dict[str, Any]]:
+    """Ce que décrit le site (80_description.js), un bloc de chaque genre."""
+    courbes = {"genre": "courbes", "titre": "C<sub>N</sub>", "dx": [0, 2], "dy": [0, 4], "x": {"titre": "Incidence, α (°)", "inverse": False},
+               "y": {"titre": "C<sub>m<sub>α̇</sub></sub> ≥ 0"},
+               "series": [{"nom": "Plein · M = 0,5", "couleur": "#0072B2", "tirets": "7 4", "largeur": 2, "opacite": 1, "muette": False,
+                           "x": [0, 1, 2], "y": [0, None, 4]}],
+               "bandes": [], "zones": [], "hlignes": [], "vlignes": [], "obliques": [], "points": [], "epingles": [{"id": "e", "n": 1, "x": 1, "y": 2, "texte": "ici"}]}
+    carte = {"genre": "carte", "titre": "Plein", "x": {"titre": "M"}, "y": {"titre": "α (°)"}, "barre": "C<sub>N</sub>",
+             "grille": {"x": [0.5, 1, 2], "y": [-5, 5], "z": [[0, 1, 2], [1, 2, None]], "etat": [["OK"] * 3, ["OK", "OK", "HORS"]]},
+             "niveaux": [0, 1, 2], "couleurs": ["#ffffff", "#0072B2"], "isos": [], "epingles": []}
+    return [{"genre": "texte", "texte": "Un & deux, 5 < 6", "style": "note"}, {"genre": "mosaique", "panneaux": [courbes, courbes]}, carte]
+
+
+def _description(**garde: Any) -> dict[str, Any]:
+    vue = {"nom": "Vue", "titre": "C<sub>N</sub> vs. α", "sous": "M = 0,5", "blocs": _blocs(), "commentaire": "Un commentaire.\nDeux lignes.",
+           "epingles": [{"n": 1, "texte": "ici"}]}
+    long_ = {"nom": "Longue", "titre": "Longue", "sous": "", "commentaire": "mot " * 2500, "epingles": [],
+             "blocs": [{"genre": "mosaique", "panneaux": _blocs()[1]["panneaux"] * 7}]}
+    return {"version": 1, "garde": {"titre": "Carte d'identité aérodynamique : essai", "generateur": "x", **garde}, "isometrie": None, "silhouette": None,
+            "sections": [{"titre": "Section A", "legende": "ce qu'elle montre", "vues": [vue, long_]}, {"titre": "Vide", "legende": "", "vues": []}]}
+
+
+@pytest.mark.parametrize("format_, debut", [("svg", b"<?xml"), ("png", b"\x89PNG"), ("pdf", b"%PDF")])
+def test_vue_redessinee_au_format_cfd_plot(format_: str, debut: bytes) -> None:
+    import warnings
+
+    import matplotlib
+    from carac import rendu
+
+    avant = dict(matplotlib.rcParams)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*[Gg]lyph.*")  # un caractère absent de la police se verrait en carré
+        octets = rendu.octets({"titre": "C<sub>N</sub>", "sous": "M = 0,5", "blocs": _blocs()}, format_)
+    assert octets.startswith(debut) and len(octets) > 5000
+    assert dict(matplotlib.rcParams) == avant
+
+
+def test_rapport_pdf_sans_navigateur(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from carac import rapport
+
+    vues: list[tuple[int, int, str]] = []
+    n = rapport.ecrire(_description(auteur="A"), tmp_path / "R" / "RAPPORT.pdf", lambda *a: vues.append(a))
+    octets = (tmp_path / "R" / "RAPPORT.pdf").read_bytes()
+    assert octets.startswith(b"%PDF") and len(re.findall(rb"/Type /Page\b", octets)) == n
+    # garde, sommaire, transition, la vue, puis la longue sur plusieurs pages ; la section vide n'a rien
+    assert n >= 4 + 3 and vues == [(1, 2, "Vue"), (2, 2, "Longue")]
+    assert {m.decode() for m in re.findall(rb"/MediaBox \[ ([^\]]*) \]", octets)} <= {"0 0 595.44 841.68"}
+    # la description enregistrée par le site, sans serveur ni modèle
+    (tmp_path / "d.json").write_text(json.dumps(_description()), encoding="utf-8")
+    assert _main()(["--rapport", str(tmp_path / "d.json"), "--sortie", str(tmp_path / "S")]) == 0
+    assert (tmp_path / "S" / "RAPPORT.pdf").is_file()
+    (tmp_path / "d.json").write_text('{"version": 7}', encoding="utf-8")
+    assert _main()(["--rapport", str(tmp_path / "d.json"), "--sortie", str(tmp_path / "T")]) == 1
+    assert "RAPPORT.json" in capsys.readouterr().out and not (tmp_path / "T" / "RAPPORT.pdf").exists()
+
+
+def test_serveur_dessine_et_ecrit_le_rapport(tmp_path: Path) -> None:
+    import urllib.request
+
+    serveur, _ = _serveur(tmp_path)
+    try:
+        etat = _http(serveur, "/api/etat")[1]
+        assert [g["cle"] for g in etat["grandeurs"]][:2] == ["CA", "CN"] and {"Cz", "Cx"} <= {g["cle"] for g in etat["grandeurs"]}
+        assert all(g["groupe"] and g["col"] for g in etat["grandeurs"]) and etat["max_points"] > 0
+        url = f"http://127.0.0.1:{serveur.server_address[1]}/api/figure"
+        corps = json.dumps({"titre": "x", "sous": "", "blocs": _blocs(), "format": "png"}).encode()
+        with urllib.request.urlopen(urllib.request.Request(url, corps, {"Content-Type": "application/json"}), timeout=60) as r:
+            assert r.headers["Content-Type"] == "image/png" and r.read(4) == b"\x89PNG"
+        for faux in ({"blocs": _blocs(), "format": "bmp"}, {"titre": "x"}, {"blocs": [_blocs()[0]]}):
+            code, r = _http(serveur, "/api/figure", faux)
+            assert code == 400 and r["erreur"]
+        code, r = _http(serveur, "/api/rapport", {"version": 1})
+        assert code == 400 and not (tmp_path / "RAPPORT.pdf").exists()
+    finally:
+        serveur.shutdown()
+        serveur.server_close()

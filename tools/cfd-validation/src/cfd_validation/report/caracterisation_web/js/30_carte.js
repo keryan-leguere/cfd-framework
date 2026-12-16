@@ -102,7 +102,7 @@
   };
 
   /**
-   * spec = { largeur, hauteur, G, niveaux, signe, x: {titre}, y: {titre}, isos: [{ v, texte }],
+   * spec = { largeur, hauteur, G, niveaux, signe, palette, x: {titre}, y: {titre}, isos: [{ v, texte }],
    *          curseur: { x, y }, zones: [{ x0, x1, texte }], hors: 'texte', epingles: [{ x, y, n, texte }] }
    */
   CFDI.carte = function (spec) {
@@ -127,7 +127,7 @@
     CFDI.isobandes(G, N).forEach(function (polys, k) {
       if (!polys.length) return;
       var d = polys.map(function (p) { return 'M' + p.map(function (q) { return r(ex(q[0])) + ' ' + r(ey(q[1])); }).join('L') + 'Z'; }).join('');
-      var c = CFDI.couleurBande(N, k, spec.signe);
+      var c = CFDI.couleurBandePalette(spec.palette, N, k, spec.signe);
       o.push('<path d="' + d + '" fill="' + c + '" stroke="' + c + '" stroke-width="0.7"/>');
     });
     var poses = [];
@@ -177,9 +177,9 @@
   };
 
   /** L'échelle de couleurs commune aux panneaux, en paliers. */
-  CFDI.echelleCouleurs = function (N, signe, titre, largeur) {
+  CFDI.echelleCouleurs = function (N, signe, titre, largeur, palette) {
     var n = N.length - 1, L = largeur || 560, w = (L - 40) / n, o = ['<svg class="graphique" width="' + L + '" height="50" viewBox="0 0 ' + L + ' 50">'];
-    for (var k = 0; k < n; k++) o.push('<rect x="' + r(20 + k * w) + '" y="18" width="' + r(w + 0.3) + '" height="12" fill="' + CFDI.couleurBande(N, k, signe) + '"/>');
+    for (var k = 0; k < n; k++) o.push('<rect x="' + r(20 + k * w) + '" y="18" width="' + r(w + 0.3) + '" height="12" fill="' + CFDI.couleurBandePalette(palette, N, k, signe) + '"/>');
     var saut = Math.ceil(46 / w);
     N.forEach(function (v, i) { if (i % saut === 0) o.push('<text class="graduation" x="' + r(20 + i * w) + '" y="44" text-anchor="middle">' + CFDI.nb(v) + '</text>'); });
     o.push('<text class="titre-axe" x="20" y="12">' + CFDI.libelleSvg(titre) + '</text></svg>');

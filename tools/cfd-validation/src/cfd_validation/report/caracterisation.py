@@ -19,6 +19,7 @@ inlinés, les données intégrées en JSON : le fichier se copie seul et s'ouvre
      "isometrie":      "data:image/png;base64,…" | None          (page de garde du rapport)
      "sections":       [{"cle": …, "titre": …, "legende": …}, …],
      "familles":       [famille, …],
+     "palettes":       {"defaut": {"courbes": clé, "cartes": clé}} | None      (palettes.py ; « auto » sinon)
      "point":          {"tables": […], "grandeurs": […], …} | None}
 
 Une **famille** est ce qu'une figure montre, avec toutes ses données ::
@@ -43,16 +44,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from cfd_validation.report import inspection
+from cfd_validation.report import inspection, palettes
 
 __all__ = ["DOSSIER_WEB", "SCRIPTS", "ecrire_caracterisation", "rendre_caracterisation"]
 
 #: Gabarit, style et scripts de la page.
 DOSSIER_WEB = Path(__file__).resolve().parent / "caracterisation_web"
-#: Scripts repris de la page d'inspection, puis ceux du site (10 à 70 sans DOM, testés sous node).
+#: Scripts repris de la page d'inspection, puis ceux du site (10 à 80 sans DOM, testés sous node).
 SCRIPTS_COMMUNS = ("00_base.js", "20_echelle.js")
-SCRIPTS = ("10_donnees.js", "20_courbes.js", "30_carte.js", "40_silhouette.js", "50_notes.js", "60_rapport.js",
-           "70_calcul.js", "90_main.js")
+SCRIPTS = ("10_donnees.js", "15_palettes.js", "20_courbes.js", "30_carte.js", "40_silhouette.js", "50_notes.js",
+           "60_rapport.js", "70_calcul.js", "75_creer.js", "80_description.js", "90_main.js")
 GENRES = ("courbes", "carte", "poles", "diagramme")
 
 
@@ -103,6 +104,7 @@ def rendre_caracterisation(donnees: Mapping[str, Any], *, version: str = "") -> 
     """Le document HTML complet."""
     _verifier(donnees)
     propres = _propre(donnees)
+    propres["palettes"] = _propre(palettes.pour_le_site(**(propres.get("palettes") or {}).get("defaut", {})))
     propres.setdefault("date", datetime.now().strftime("%Y-%m-%d %H:%M"))
     gabarit = (DOSSIER_WEB / "gabarit.html").read_text(encoding="utf-8")
     remplacements = {

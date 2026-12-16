@@ -34,6 +34,7 @@ from . import habillage as hb
 from . import specs as sp
 from .aero import NOMS, Aero
 from .modele import ErreurModele, Source, charger_source, depuis_dossier
+from .silence import BAVARD, Silence
 from .vehicule import Avertissements, ErreurVehicule, Vehicule, lire_vehicule
 
 DOSSIER = "COMPARAISON"
@@ -196,17 +197,24 @@ class Modele:
 
 
 def charger(d: Declaration, ref: Modele, donnees: str, avertir: Callable[[str, str], None],
-            controler: Callable[[Aero, Vehicule, Callable[[str, str], None]], bool]) -> Modele:
-    """Charge et contrôle un modèle déclaré ; ``ErreurModele`` s'il ne peut pas être comparé."""
+            controler: Callable[[Aero, Vehicule, Callable[[str, str], None]], bool],
+            silence: Callable[[Mapping[str, Any]], Silence] = lambda _declare: BAVARD) -> Modele:
+    """Charge et contrôle un modèle déclaré ; ``ErreurModele`` s'il ne peut pas être comparé.
+
+    ``silence`` : d'après sa section ``modele``, ce qui entoure ses appels.
+    """
     dossier, yaml = situer(d)
     try:
         v = lire_vehicule(yaml) if yaml is not None else replace(ref.v, modele={}, avertissements=Avertissements())
     except ErreurVehicule as erreur:
         raise ErreurModele(str(erreur)) from erreur
     if v.modele.get("source") is not None:
-        source = charger_source(None, v.modele, yaml.parent if yaml is not None else None)
+        source = charger_source(None, v.modele, yaml.parent if yaml is not None else None, silence(v.modele))
     elif dossier is not None:
-        source = depuis_dossier(dossier, v.modele)
+        muet = silence(v.modele)
+        with muet():
+            source = depuis_dossier(dossier, v.modele)
+        source.silence = muet
     else:
         raise ErreurModele(f"{yaml} : pas de section modele.source, et pas de PYTHON/ à côté")
     nom = d.nom or nom_propre(source.titre)
@@ -712,6 +720,7 @@ class Comparaison:
                             "differences": self.differences(), "chiffres": self.chiffres(), "ecarts": ecarts,
                             "seuls": self.valides_chez_un_seul()},
             "domaines": None if dom is None else {"mach": dom.machs, "idomai": dom.idomai, "noms": dict(dom.noms), "hors": dom.hors},
+            "palettes": {"defaut": dict(at.v.palettes)},
             "silhouette": image_silhouette(at.sil), "isometrie": image_isometrique(at.sil),
             "sections": [{"cle": s, "titre": t, "legende": x} for s, t, x in sections],
             "familles": self.familles_du_site(), "point": self.point_du_site(),

@@ -66,13 +66,15 @@ python caracteriser.py</pre>
    <tr><td class="k f">--sortie D</td><td>Où écrire (défaut : <code>SORTIE/</code>).</td></tr>
    <tr><td class="k f">--servir</td><td>Sert le site en local : il peut alors appeler le modèle, et garde les notes dans <code>ANNOTATIONS.json</code>.</td></tr>
    <tr><td class="k f">--servir-seul</td><td>Pareil, sans rien recalculer.</td></tr>
+   <tr><td class="k f">--silencieux</td><td>Ce que le modèle écrit va dans <code>MODELE.log</code> ; <code>--verbose</code> : à l'écran.</td></tr>
+   <tr><td class="k f">--rapport R.json</td><td>Le PDF d'un rapport composé dans un site ouvert comme fichier.</td></tr>
    <tr><td class="k f">--formats svg</td><td>Formats des figures (défaut : svg et png).</td></tr>
    <tr><td class="k f">--jobs N</td><td>Processus de tracé (défaut : tous les cœurs).</td></tr>
    <tr><td class="k f">--tolerance T</td><td>Écart admis par le contrôle du modèle.</td></tr>
    <tr><td class="k f">--passer-outre</td><td>Continue malgré une faute de convention.</td></tr></table></section>
   <section><h2>Le site et le rapport PDF</h2>
-   <p><code>SORTIE/CARTE_IDENTITE.html</code> s'ouvre d'un double-clic, sans réseau. Curseurs au point de vol, courbes superposées, écart entre configurations, cartes avec coupes, export CSV et SVG.</p>
-   <p><b>Rapport</b> : sous chaque vue, commentaire, épingles et « Ajouter au rapport ». Puis page <b>Rapport PDF</b> : garde, sommaire, une vue par page, et « Imprimer / enregistrer en PDF ».</p></section>
+   <p><code>SORTIE/CARTE_IDENTITE.html</code> s'ouvre d'un double-clic, sans réseau. Curseurs au point de vol, courbes superposées, écarts, cartes avec coupes, palettes ; copier ou enregistrer les valeurs et l'image. Servi (<code>--servir</code>) : <b>« Créer une figure »</b> dans chaque section.</p>
+   <p><b>Rapport</b> : sous chaque vue, commentaire, épingles et « Ajouter au rapport ». Puis page <b>Rapport PDF</b> : <b>« Créer le PDF »</b> l'écrit sans l'impression du navigateur, en figures cfd-plot.</p></section>
  </div>
 
  <div class="col">
@@ -133,6 +135,7 @@ python caracteriser.py</pre>
    <tr><td><b>voir l'effet de PP1</b> (PP2, PP3)</td><td><code>pp1: [0, 0.5, 1]</code> dans <code>etude</code> ; à défaut, les valeurs des configurations</td></tr>
    <tr><td><b>choisir les <code>iDomai</code> exclus</b></td><td><code>modele: {hors_domaine: 9}</code>, ou <code>[9, 99]</code>, ou <code>[]</code>. Défaut : 0. La liste décide seule : 0 devient valide s'il n'y est pas</td></tr>
    <tr><td><b>brancher mon modèle</b></td><td><code>modele: {source: f.py:calcul_aero, lref: 0.2, sref: 0.0314}</code> ; colonnes dans <code>INTERFACE.md</code></td></tr>
+   <tr><td><b>d'autres couleurs</b></td><td><code>figures: {courbes: viridis, cartes: auto}</code>, ou vue par vue dans le site</td></tr>
    <tr><td><b>une valeur de Mach de plus</b></td><td>Site servi (<code>--servir</code>), « Calculer d'autres points »</td></tr>
    <tr><td><b>comparer des modèles</b></td><td><code>comparaison: {modeles: {V2: ../../MODELE_AERO_V2}}</code> → <code>SORTIE/COMPARAISON/</code>. <code>donnees: reference</code> : l'aérodynamique seule</td></tr></table></section>
   <section><h2>Lire les figures</h2><table>

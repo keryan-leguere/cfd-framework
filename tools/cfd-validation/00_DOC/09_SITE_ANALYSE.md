@@ -75,7 +75,7 @@ refuse sur une page `file://`.
 ## 4. Ce que l'utilisateur ajoute
 
 **L'état utilisateur** est un objet JSON à part des données : `{version: 1, modifie, vues, rapport,
-ajouts}`. `vues` est indexé par la *clé de la vue* : le hash sans le cadrage (`zx`, `zy`, `cx`, `cy`,
+ajouts, creations, palettes}`. `vues` est indexé par la *clé de la vue* : le hash sans le cadrage (`zx`, `zy`, `cx`, `cy`,
 `iso`), clés triées. Un commentaire suit donc la vue (grandeur, conditions, configurations) quel
 que soit le zoom. Chaque vue a un `commentaire` et des `epingles` `{id, x, y, texte}` en unités des
 données, dessinées en pastilles numérotées sur les courbes et les cartes. L'état est gardé dans le
@@ -87,19 +87,35 @@ fusionnent vue par vue.
 `rapport.elements` (`{cle, hash, titre, section}`). Le document est la page de garde (bandeau, vue isométrique de la maquette, informations), le sommaire,
 puis une page de transition par section, dans l'ordre des `sections` des données, et une vue par
 page. Chaque vue est rendue par l'interface elle-même, à la largeur d'une page A4, sans ses
-commandes, avec son commentaire et ses épingles. C'est le navigateur qui imprime (`@page A4`,
+commandes, avec son commentaire et ses épingles. Pour « Imprimer depuis le navigateur », c'est lui qui imprime (`@page A4`,
 « Enregistrer au format PDF ») : rien à installer, et le PDF montre ce qu'on a regardé.
 Le rapport prend la place du site jusqu'à « Revenir au site » : l'effacer sur `afterprint` donnait un
 PDF sans rapport quand la boîte d'impression du système (« Print to PDF ») relisait la page ensuite.
 
+**Le même rapport sans le navigateur.** `80_description.js` décrit chaque vue en données : `{titre, sous,
+blocs}`, où un bloc est une `courbes`, une `carte`, une `mosaique`, une `silhouette`, un `tableau` ou un `texte`,
+avec ses étendues, ses couleurs et ses épingles. Le rapport entier est `{version: 1, garde, isometrie, silhouette, sections:
+[{titre, legende, vues}]}`. `carac/rendu.py` redessine ces blocs avec cfd-plot et `carac/rapport.py` en fait un
+PDF. Le moteur du site n'a donc pas à connaître Matplotlib, ni l'inverse.
+
+**Les figures créées** (`creations`, `75_creer.js`) : `{id, section, titre, x, dims, grandeurs, sources}`, la forme
+d'une famille. Elles sont calculées par `api/calcul`, puis gardées avec leurs valeurs : elles restent lisibles quand
+le site est rouvert comme simple fichier.
+
+**Les palettes** (`report/palettes.py`, injectées dans la page) : `pal=` pour les courbes et `pac=` pour les cartes dans
+l'adresse ; `palettes` dans l'état pour tout le site. La clé d'entrée facultative `palettes: {"defaut": {"courbes",
+"cartes"}}` donne le choix de départ.
+
 **Les calculs.** Un navigateur ne peut pas appeler le modèle. `caracteriser.py --servir` sert le
-dossier sur `http://127.0.0.1:<port>/`, avec trois adresses (`carac/serveur.py`) :
+dossier sur `http://127.0.0.1:<port>/`, avec ces adresses (`carac/serveur.py`) :
 
 | Adresse | |
 |:--|:--|
-| `GET api/etat` | les 19 entrées du modèle (nom, symbole, unité, défaut, bornes), les configurations, les coefficients |
+| `GET api/etat` | les 19 entrées du modèle (nom, symbole, unité, défaut, bornes), les configurations, les coefficients, les `grandeurs` qu'une figure créée peut montrer, `max_points` |
 | `POST api/calcul` | `{conf, fixes, points: {col: [..]}, colonnes}` → `{colonnes: {col: [..]}}`, une valeur par point ; `x_cp` et `dCm_dm` calculés à la demande |
 | `GET`/`POST api/annotations` | l'état utilisateur, écrit de façon atomique |
+| `POST api/figure` | une vue décrite et un `format` (svg, png, pdf) → l'image dessinée par cfd-plot |
+| `POST api/rapport` | le rapport décrit → `RAPPORT.pdf` à côté du site ; rend `{fichier, adresse, pages}` |
 
 Le point d'un calcul est pris dans cet ordre : le neutre du modèle, la configuration (CDG,
 propulsion), `fixes`, puis `points`. Une **valeur ajoutée** (un Mach à 0,87) est calculée sur toute
