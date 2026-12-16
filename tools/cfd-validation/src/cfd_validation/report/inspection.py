@@ -30,7 +30,7 @@ _GRECQUES = {
     "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "upsilon": "υ", "phi": "ϕ", "varphi": "φ",
     "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ",
     "Pi": "Π", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
-    "infty": "∞", "cdot": "·", "times": "×", "pm": "±", "circ": "°", "prime": "′",
+    "infty": "∞", "partial": "∂", "cdot": "·", "times": "×", "pm": "±", "circ": "°", "prime": "′",
 }
 
 

@@ -84,6 +84,17 @@
     }) };
   };
 
+  /** 0.0784 → « 7,84 % ». */
+  CFDI.pourcent = function (r) { return CFDI.nb(100 * r, 3) + ' %'; };
+
+  /** L'écart d'une valeur à sa référence : « +8,1 % », « = », ou en absolu quand la référence est nulle. */
+  CFDI.texteEcart = function (ref, v) {
+    var d = v - ref, e = Math.max(Math.abs(ref), Math.abs(v));
+    if (Math.abs(d) <= Math.max(1e-6 * e, 1e-12)) return '=';
+    var signe = d > 0 ? '+' : '';
+    return Math.abs(ref) <= 1e-9 * e ? signe + CFDI.nb(d, 3) : signe + CFDI.nb(100 * d / Math.abs(ref), 3) + ' %';
+  };
+
   /** Interpolation linéaire de y(x) (x croissants ou non) ; null hors de la plage ou sur un trou. */
   CFDI.lire = function (x, y, v) {
     for (var i = 0; i + 1 < x.length; i++) {

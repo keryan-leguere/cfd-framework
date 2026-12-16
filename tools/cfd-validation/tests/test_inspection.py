@@ -315,6 +315,7 @@ def test_relecture_refus(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(("entree", "sortie"), [
     (r"$\Delta C_{X,\mathrm{prop}}$", "ΔC<sub>X,prop</sub>"),
+    (r"$\partial\alpha$", "∂α"),
     (r"$\alpha_T$", "α<sub>T</sub>"),
     (r"$C_{m_{\alpha}}$", "C<sub>m<sub>α</sub></sub>"),
     (r"Mach $M^2$ <b>", "Mach M<sup>2</sup> &lt;b&gt;"),

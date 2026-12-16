@@ -125,6 +125,10 @@ class Atelier:
         #: ``False`` : tout est calculé et noté pour le site, aucune figure n'est tracée
         self.figures = figures
         self.site = site.Registre()
+        #: les arguments de chaque famille tracée : ``carac.comparaison`` réunit celles de plusieurs modèles
+        self.traces: list[dict[str, Any]] = []
+        #: dit en tête de chaque figure (la configuration d'une planche de comparaison) ; vide : rien
+        self.contexte = ""
         self.confs = list(v.configurations.values())
         self.bilans: dict[str, Bilan] = {}
         self._cache: dict[str, Any] = {}
@@ -148,6 +152,18 @@ class Atelier:
     def base(self, c: Any) -> dict[str, Any]:
         """Les entrées constantes d'une configuration : CDG, propulsion, PP1 à PP3, altitude de référence."""
         return {**self.aero.config(c), "altitude": self.z}
+
+    def _noter(self, genre: str, section: str, sous: str, sources: dict[str, Any], y: dict[str, Any], x: dict[str, Any],
+               fp: dict[str, Any] | None = None, *, crochets: Sequence[Any] = (), paire: tuple[str, str] | None = None,
+               tirages: dict[str, pd.DataFrame] | None = None, options: dict[str, Any] | None = None) -> None:
+        self.traces.append({"genre": genre, "section": section, "sous": sous, "sources": sources, "y": y, "x": x, "fp": fp,
+                            "crochets": list(crochets), "paire": paire, "tirages": tirages, "options": options or {}})
+
+    def _seule(self, genre: str, section: str, sous: str, sources: dict[str, Any], y: dict[str, Any], x: dict[str, Any],
+               fp: dict[str, Any] | None = None) -> None:
+        """Une famille que seul le site montre (sa planche est dessinée à la main)."""
+        self._noter(genre, section, sous, sources, y, x, fp)
+        self.site.ajouter(genre, section, sous, sources, y, x, fp)
 
     def _sans_objet(self, section: str, quoi: str) -> None:
         self._bilan(section).chiffre(f"Sans objet en {self.t.nom}", quoi)
@@ -173,6 +189,7 @@ class Atelier:
 
     def _dossier(self, section: str) -> Path:
         self.site.oublier(section)
+        self.traces = [t for t in self.traces if t["section"] != section]
         d = self.racine / section
         if not self.figures:
             return d
@@ -216,6 +233,8 @@ class Atelier:
         sources = {k: s for k, s in sources.items() if len(s["df"])}
         if not sources or not y:
             return []
+        self._noter("courbes", section, sous, sources, y, x, fp, crochets=crochets, tirages=tirages,
+                    options={"superpose": superpose, "notes": notes, "max_superpose": max_superpose})
         vides = self._vides(sources, y)
         famille = self.site.ajouter("courbes", section, sous, sources, y, x, fp, crochets=crochets, notes=notes,
                                     tirages=tirages, vides=vides)
@@ -229,7 +248,8 @@ class Atelier:
             fold = FoldSpec(kind="context", layout="overlay", over=(superpose,), folder="SUPERPOSITION",
                             max_panels=max_superpose)
         sources = self._marquer(sources, x, fp)
-        hooks = [*crochets, en.Entete(notes=notes, superpose=(superpose,) if superpose else (), altitude=self._altitude_dite)]
+        hooks = [*crochets, en.Entete(notes=notes, superpose=(superpose,) if superpose else (), altitude=self._altitude_dite,
+                                        contexte=self.contexte)]
         hooks = [h for h in hooks if not isinstance(h, hb.Encart)] + [h for h in hooks if isinstance(h, hb.Encart)]
         ecrits = batch_plot(configuration_dict=sources, y_axis_dict=y, sweep_dict=x,
                             flight_point_dict=fp if fp is not None else {},
@@ -246,6 +266,8 @@ class Atelier:
         y = self.t.garder(y)
         if not sources or not y:
             return []
+        self._noter("carte", section, sous, sources, y, x, fp, crochets=crochets, paire=paire,
+                    options={"manquant": manquant, "non_equilibre": non_equilibre, "lignes_tous": lignes_tous, "legende": legende})
         vides = self._vides(sources, y)
         famille = self.site.ajouter("carte", section, sous, sources, y, {paire[0]: x[paire[0]]}, fp,
                                     ordonnee=(paire[1], x[paire[1]]), crochets=crochets, manquant=manquant,
@@ -260,7 +282,7 @@ class Atelier:
         y = {cle: self._niveaux(spec, sources, lignes_tous) for cle, spec in y.items()}
         if delta and len(sources) == 2:
             delta = self._delta(y, sources, x, paire)
-        legendes = []
+        legendes = [self.contexte] if self.contexte else []
         if manquant:
             # une bande étroite ne peut pas porter son nom : il n'y est écrit que si elle est large,
             # et le sous-titre le dit dans tous les cas
@@ -703,7 +725,7 @@ class Atelier:
                       crochets=[hb.Reperes(tuple(("x_cp", ((c.xg, f"CDG {c.nom.lower()}"),)) for c in self.confs)),
                                 *self._encart(("x_cp",))])
         self._sauver(s, lambda: diagramme_stabilite(self), "04_diagramme_stabilite")
-        self.site.ajouter("diagramme", s, "04_DIAGRAMME", sources,
+        self._seule("diagramme", s, "04_DIAGRAMME", sources,
                           {k: sp.Y(k, k, k, "m") for k in ("x_g", "x_foyer", "x_foyer_route", "marge", "marge_route")},
                           {"mach": sp.MACH})
         b = self._bilan(s)
@@ -967,7 +989,7 @@ class Atelier:
             self._cartes(s, "02_CARTES", self._sources(cartes, confs), {"tangage_wn": sp.WN_T, "tangage_zeta": sp.ZETA_T},
                          {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"))
         self._sauver(s, lambda: lieu_des_poles(self, modes, oscillations), "03_lieu_des_poles")
-        self.site.ajouter("poles", s, "03_POLES", self._sources({k: dy.poles(t) for k, t in modes.items()}, confs),
+        self._seule("poles", s, "03_POLES", self._sources({k: dy.poles(t) for k, t in modes.items()}, confs),
                           {c: sp.Y(c, c, c) for c in dy.COLONNES_POLES if c.split("_")[0] in oscillations},
                           {"mach": sp.MACH}, {"altitude": sp.FP_ALTITUDE})
         for c in confs:

@@ -219,8 +219,12 @@ def _etiqueter(ax: Any, items: list[tuple[float, str, str]], sens: int, hauteur:
         return
     y_txt = sens * (hauteur * 1.25 + r)
     centre = float(np.mean([x for x, _, _ in items]))
+    # deux longs textes (« CDG V2 ») se toucheraient, centrés : chacun part alors de son côté
+    longs = len(items) == 2 and max(len(t) for _, t, _ in items) > 12
+    if longs:
+        police *= 0.8
     for i, (x, texte, couleur) in enumerate(items):
-        x_txt = centre + (i - (len(items) - 1) / 2.0) * ecart
-        ax.annotate(texte, xy=(x, sens * r), xytext=(x_txt, y_txt), ha="center",
+        x_txt = centre + (i - (len(items) - 1) / 2.0) * (0.2 * ecart if longs else ecart)
+        ax.annotate(texte, xy=(x, sens * r), xytext=(x_txt, y_txt), ha=("left", "right")[i] if longs else "center",
                     va="bottom" if sens > 0 else "top", fontsize=police, color=couleur,
                     arrowprops={"arrowstyle": "-", "color": couleur, "lw": 0.6, "shrinkA": 1, "shrinkB": 0})

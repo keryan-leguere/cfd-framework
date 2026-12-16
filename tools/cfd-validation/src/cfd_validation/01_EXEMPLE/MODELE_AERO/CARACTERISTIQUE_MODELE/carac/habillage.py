@@ -71,7 +71,12 @@ class Domaines:
             else:
                 domaines[valeur] = Domain(name=nom, color=teintes[valeur])
         ax.set_xlim(*ax.get_xlim())
-        plot_domains(ax, np.asarray(self.machs), np.asarray(self.idomai), domains=domaines,
+        # sur un zoom, les seuls domaines visibles : le nom d'un autre s'écrirait hors du cadre
+        machs, numeros = np.asarray(self.machs), np.asarray(self.idomai)
+        vus = (machs >= min(ax.get_xlim())) & (machs <= max(ax.get_xlim()))
+        if vus.sum() >= 2:
+            machs, numeros = machs[vus], numeros[vus]
+        plot_domains(ax, machs, numeros, domains=domaines,
                      extend="axes", label_kwargs={"fontsize": 7.5})
 
 

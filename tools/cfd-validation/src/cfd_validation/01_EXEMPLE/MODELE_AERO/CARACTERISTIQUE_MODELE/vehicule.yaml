@@ -137,3 +137,13 @@ etude:
 
   n_tirage: 50                                # dispersions : nombre de tirages
   graine: 2026
+
+# D'autres modèles (dossiers du type MODELE_AERO, chacun avec son CARACTERISTIQUE_MODELE/vehicule.yaml) à
+# comparer à celui-ci, la référence. Sans cette section, rien de plus n'est calculé. README, « Comparer
+# plusieurs modèles ».
+# comparaison:
+#   modeles:
+#     V2: ../../MODELE_AERO_V2          # relatif à ce fichier
+#     # V3: {dossier: /chemin/V3, configurations: {PLEIN: DECOLLAGE}}   # une configuration d'un autre nom
+#   donnees: propres                    # masses, CDG, butées de chaque modèle ; reference : celles d'ici
+#   # reference: "V1"                   # nom de ce modèle-ci dans les légendes

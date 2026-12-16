@@ -71,13 +71,16 @@
     });
   };
 
-  /** La requête d'une courbe à entrées données : l'abscisse de la famille balayée, le reste tel quel. */
-  CFDI.requeteCourbe = function (F, entrees, abscisses) {
+  /**
+   * La requête d'une courbe à entrées données : l'abscisse de la famille balayée, le reste tel quel.
+   * `conf` ne sert qu'à dire quel modèle appeler (comparaison) : toutes les entrées sont données.
+   */
+  CFDI.requeteCourbe = function (F, entrees, abscisses, conf) {
     var fixes = {};
     Object.keys(entrees).forEach(function (k) { if (k !== F.x.col) fixes[k] = entrees[k]; });
     var points = {};
     points[F.x.col] = abscisses || CFDI.valeurs(F.sources, F.x.col);
-    return { conf: null, fixes: fixes, points: points, colonnes: CFDI.colonnesFamille(F) };
+    return { conf: conf || null, fixes: fixes, points: points, colonnes: CFDI.colonnesFamille(F) };
   };
 
   /** Verse les réponses d'un ajout « valeur » dans les sources : chaque colonne reçoit ses lignes (null si absente). */

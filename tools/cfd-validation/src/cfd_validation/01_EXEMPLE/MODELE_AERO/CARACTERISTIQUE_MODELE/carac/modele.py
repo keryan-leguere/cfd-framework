@@ -101,6 +101,37 @@ def _importer(fichier: Path, nom: str) -> ModuleType:
     return module
 
 
+#: Les dossiers des modèles externes déjà chargés.
+_DOSSIERS: list[Path] = []
+
+
+def _importer_isole(fichier: Path) -> ModuleType:
+    """Importe un modèle externe avec ses modules voisins **à lui**, même si un autre en a de mêmes noms.
+
+    Deux versions d'un modèle ont chacune leur ``noyau.py`` : sans cela, la seconde prendrait
+    celui de la première, sans un mot. Les modules voisins s'importent en tête du fichier.
+    """
+    dossier = fichier.parent
+    autres = [d for d in _DOSSIERS if d != dossier]
+    prefixe = str(dossier)
+    ecartes = {n: m for n, m in list(sys.modules.items()) if not n.startswith("_modele_externe_")
+               and any(d in Path(str(getattr(m, "__file__", None) or "/")).parents for d in autres)}
+    for n in ecartes:
+        del sys.modules[n]
+    if dossier not in _DOSSIERS:
+        _DOSSIERS.append(dossier)
+    if prefixe not in sys.path:
+        sys.path.append(prefixe)
+    if autres:
+        sys.path.insert(0, prefixe)
+    try:
+        return _importer(fichier, f"_modele_externe_{fichier.stem}" + (f"_{len(_DOSSIERS)}" if autres else ""))
+    finally:
+        if autres:
+            sys.path.remove(prefixe)
+        sys.modules.update(ecartes)
+
+
 def depuis_dossier(dossier: Path, declare: Mapping[str, Any] | None = None) -> Source:
     """Un MODELE_AERO : références, bornes, domaines et lois sont lus dans ses classes."""
     outil = _importer(MODELE_AERO / "OUTILS" / "charger_modele.py", "_carac_charger_modele")
@@ -130,9 +161,7 @@ def depuis_fonction(fichier: Path, nom: str, declare: Mapping[str, Any]) -> Sour
     """``fichier.py:nom`` ; ``declare`` : la section ``modele`` de vehicule.yaml (lref, sref…)."""
     if not fichier.is_file():
         raise ErreurModele(f"{fichier} introuvable")
-    if str(fichier.parent) not in sys.path:  # ses propres imports, voisins de lui
-        sys.path.append(str(fichier.parent))
-    fonction = getattr(_importer(fichier, f"_modele_externe_{fichier.stem}"), nom, None)
+    fonction = getattr(_importer_isole(fichier), nom, None)
     if not callable(fonction):
         raise ErreurModele(f"{fichier} : pas de fonction « {nom} »")
     absents = [c for c in ("lref", "sref") if declare.get(c) is None]

@@ -324,6 +324,19 @@ test('épingles dessinées sur courbes et carte, celles hors cadre omises', func
   assert.strictEqual((c.match(/class="epingle"/g) || []).length, 1);
 });
 
+test('comparaison : écart écrit à côté d’une valeur', function () {
+  assert.strictEqual(CFDI.texteEcart(2, 2.2), '+10 %');
+  assert.strictEqual(CFDI.texteEcart(-2, -2.2), '−10 %');  /* signe de l’écart, pas du module */
+  assert.strictEqual(CFDI.texteEcart(5, 5 + 1e-9), '=');
+  assert.strictEqual(CFDI.texteEcart(0, 0), '=');
+  assert.strictEqual(CFDI.texteEcart(0, 0.25), '+0,25');
+});
+test('comparaison : la requête dit quel modèle appeler', function () {
+  var F = { x: { col: 'alpha' }, dims: [], sources: [{ conf: 'P · V2', col: { alpha: [0, 1], CN: [0, 1] } }], grandeurs: [{ col: 'CN' }], recette: { 'P · V2': { mach: 0.5 } } };
+  assert.strictEqual(CFDI.requeteCourbe(F, { mach: 0.9, alpha: 0 }, null, 'P · V2').conf, 'P · V2');
+  assert.strictEqual(CFDI.requeteCourbe(F, { mach: 0.9, alpha: 0 }).conf, null);
+});
+
 var rates = 0;
 tests.forEach(function (t) {
   try { t.f(); console.log('✓ ' + t.titre); } catch (e) { rates += 1; console.log('✗ ' + t.titre + '\n  ' + e.message); }

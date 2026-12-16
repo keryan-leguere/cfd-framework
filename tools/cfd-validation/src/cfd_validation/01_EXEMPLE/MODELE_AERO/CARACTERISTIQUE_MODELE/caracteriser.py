@@ -10,6 +10,7 @@
     python caracteriser.py --controler            # le modèle respecte-t-il la forme standard ? rien d'autre
     python caracteriser.py --site-seul --servir   # le site, servi en local : calculer depuis le navigateur
     python caracteriser.py --servir-seul          # sert la SORTIE déjà écrite, avec le modèle derrière
+    python caracteriser.py --comparer V2=/chemin/MODELE_AERO_V2    # ce modèle face à un ou plusieurs autres
 
 Le modèle est appelé **de l'extérieur**, par une fonction ``calcul_aero(df) -> df`` à la forme
 standard : la surcouche de ce MODELE_AERO par défaut, ou une fonction à soi (INTERFACE.md).
@@ -40,6 +41,11 @@ fichier, sans réseau ; servi par ``--servir``, il appelle aussi le modèle et g
 épingles et rapport dans ``SORTIE/ANNOTATIONS.json``), ``SORTIE/<section>/…`` (SVG + PNG),
 ``SORTIE/RESUME.txt`` (chiffres clés, avertissements). Le rapport PDF se compose dans le site :
 « Ajouter au rapport » en bas d'une vue, puis « Rapport PDF ».
+
+Comparer des modèles : ``--comparer``, ou la section ``comparaison`` de vehicule.yaml. Chacun a son
+``CARACTERISTIQUE_MODELE/vehicule.yaml``. En plus de la carte d'identité, inchangée :
+``SORTIE/COMPARAISON/`` avec son site (``COMPARAISON.html``), ses figures (une courbe par modèle, un
+dossier par configuration), ``ECARTS.csv`` et ``COMPARAISON.txt``.
 """
 
 from __future__ import annotations
@@ -57,6 +63,7 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 ICI = Path(__file__).resolve().parent
 sys.path.insert(0, str(ICI))
 
+from carac import comparaison as cmp  # noqa: E402
 from carac import contrat  # noqa: E402
 from carac import silhouette as sh  # noqa: E402
 from carac.aero import Aero  # noqa: E402
@@ -75,6 +82,7 @@ console = Console(highlight=False)
 ORDRE = ("B", "C", "D", "E", "F", "G", "H", "I", "A")
 METHODES = {"A": "identite", "B": "polaires", "C": "gouvernes", "D": "stabilite", "E": "equilibrage",
             "F": "manoeuvrabilite", "G": "dynamique", "H": "performances", "I": "dispersions"}
+DOSSIERS = {d[0][0]: d[0] for d in SECTIONS}
 
 
 def analyseur() -> argparse.ArgumentParser:
@@ -101,6 +109,10 @@ def analyseur() -> argparse.ArgumentParser:
                    help="à la fin, sert SORTIE/ sur http://127.0.0.1 : le site appelle alors le modèle (une valeur de Mach "
                         "à soi, des entrées données à la main) et garde les notes dans SORTIE/ANNOTATIONS.json")
     p.add_argument("--servir-seul", action="store_true", help="sert la SORTIE déjà écrite, avec le modèle, sans rien recalculer")
+    p.add_argument("--comparer", nargs="+", metavar="[NOM=]DOSSIER", default=None,
+                   help="autres modèles à comparer à celui-ci : des dossiers MODELE_AERO (ou leur vehicule.yaml) ; "
+                        "remplace comparaison.modeles de vehicule.yaml")
+    p.add_argument("--sans-comparaison", action="store_true", help="ignore la section comparaison de vehicule.yaml")
     p.add_argument("--port", type=int, default=8765, help="port du serveur local (défaut : 8765 ; 0 : un port libre)")
     p.add_argument("--sans-navigateur", action="store_true", help="avec --servir : n'ouvre pas le navigateur")
     return p
@@ -143,8 +155,19 @@ def main(argv: list[str] | None = None) -> int:
     except ErreurModele as erreur:
         console.print(f"[red]modèle : {escape(str(erreur))}[/]")
         return 1
+    try:
+        declares, donnees, nom = ([], "", None) if args.sans_comparaison else cmp.lire_declarations(
+            v.comparaison, args.vehicule.resolve().parent, args.comparer)
+    except ErreurVehicule as erreur:
+        console.print(f"[red]{escape(str(erreur))}[/]")
+        return 1
+    modeles = [cmp.Modele(nom or cmp.nom_propre(source.titre), v, aero, aero.l_ref, aero.s_ref, source.origine)]
+    messages: list[tuple[str, str]] = []  # ceux de la comparaison, repris dans son site
+    if declares:
+        modeles += charger_compares(declares, modeles[0], donnees, args, avertir, messages)
+        conforme_tous = len(modeles) == len(declares) + 1
     if args.controler:
-        return 0 if conforme else 2
+        return 0 if conforme and (not declares or conforme_tous) else 2
     if args.servir_seul:
         if not conforme and not args.passer_outre:
             console.print("[red]Le modèle ne respecte pas la forme standard[/] : --passer-outre pour le servir quand même.")
@@ -153,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             console.print(f"[red]{args.sortie / 'CARTE_IDENTITE.html'} n'existe pas[/] : lancer d'abord caracteriser.py "
                           "(--site-seul suffit), ou --servir après le calcul")
             return 1
-        return servir(aero, v, args.sortie, args.port, ouvrir=not args.sans_navigateur)
+        return servir(aero, v, args.sortie, args.port, ouvrir=not args.sans_navigateur, modeles=modeles)
     if not conforme:
         if not args.passer_outre:
             console.print("[red]Le modèle ne respecte pas la forme standard : les figures seraient fausses.[/] "
@@ -172,19 +195,16 @@ def main(argv: list[str] | None = None) -> int:
         console.print(f"  {', '.join(atelier.selon_z)} : dépendent de l'altitude à Mach donné. Équilibre, stabilité et modes "
                       "refaits à chaque altitude (plus long)")
     titres = {d[0]: (d[0], d[1], d[2]) for d in SECTIONS}
-    lettre_vers = {d[0][0]: d[0] for d in SECTIONS}
     tableau = Table(title="Figures", title_justify="left", show_edge=False, header_style="blue")
     for col in ("Section", "Fichiers", "Durée"):
         tableau.add_column(col, justify="right" if col != "Section" else "left")
     for lettre in ORDRE:
         if lettre not in args.sections:
             continue
-        dossier = lettre_vers[lettre]
+        dossier = DOSSIERS[lettre]
         t0 = time.time()
-        with console.status(f"{lettre}. {titres[dossier][1]} …"), warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message=".*tight_layout.*")
-            warnings.filterwarnings("ignore", message="No contour levels were found.*")  # une carte uniforme
-            bilan = getattr(atelier, METHODES[lettre])()
+        with console.status(f"{lettre}. {titres[dossier][1]} …"):
+            bilan = calculer_section(atelier, lettre)
         duree = time.time() - t0
         console.print(f"[green]✓[/] {lettre}. {titres[dossier][1]} : {len(bilan.fichiers)} fichier(s) en {duree:.0f} s")
         tableau.add_row(f"{lettre}. {titres[dossier][1]}", str(len(bilan.fichiers)), f"{duree:.0f} s")
@@ -198,33 +218,127 @@ def main(argv: list[str] | None = None) -> int:
         for k, val in chiffres:
             t.add_row(k, val)
         console.print(t)
+    comparaison = None
+    if len(modeles) > 1:
+        modeles[0].atelier = atelier
+        comparaison = comparer(modeles, donnees, args, avertir, messages)
     ecrire_resume(args.sortie / "RESUME.txt", v, aero, chiffres)
     if not args.sans_site:
-        site = ecrire_site(atelier, args.sortie / "CARTE_IDENTITE.html", SECTIONS)
+        liens = [("Comparaison de modèles", f"{cmp.DOSSIER}/{cmp.SITE}")] if comparaison is not None else []
+        site = ecrire_site(atelier, args.sortie / "CARTE_IDENTITE.html", SECTIONS, liens=liens)
         console.print(f"[green]✓[/] site {site} ({site.stat().st_size / 1e6:.1f} Mo, à ouvrir dans un navigateur)")
     n = sum(1 for _ in v.avertissements)
     console.print(f"\n{sum(len(b.fichiers) for b in atelier.bilans.values())} fichiers, {aero.appels} appels du "
                   f"modèle, {time.time() - debut:.0f} s · "
                   + (f"[yellow]{n} avertissement(s), repris dans RESUME.txt[/]" if n else "[green]aucun avertissement[/]"))
     if args.servir and not args.sans_site:
-        return servir(aero, v, args.sortie, args.port, ouvrir=not args.sans_navigateur)
+        return servir(aero, v, args.sortie, args.port, ouvrir=not args.sans_navigateur,
+                      modeles=comparaison.modeles if comparaison is not None else ())
     return 0
 
 
-def servir(aero: Aero, v: Any, sortie: Path, port: int, *, ouvrir: bool = True) -> int:
-    """Sert ``sortie`` sur 127.0.0.1 avec le modèle derrière (``carac/serveur.py``), jusqu'à Ctrl-C."""
+def calculer_section(atelier: Atelier, lettre: str) -> Any:
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*tight_layout.*")
+        warnings.filterwarnings("ignore", message="No contour levels were found.*")  # une carte uniforme
+        return getattr(atelier, METHODES[lettre])()
+
+
+def charger_compares(declares: Any, reference: Any, donnees: str, args: argparse.Namespace, avertir: Any,
+                     messages: list[tuple[str, str]]) -> list[Any]:
+    """Les modèles à comparer, contrôlés ; celui qui ne se charge pas est écarté avec un avertissement."""
+    def dire(section: str, message: str) -> None:
+        if (section, message) not in messages:
+            messages.append((section, message))
+            console.print(f"  [yellow]⚠ {escape(section)} : {escape(message)}[/]")
+
+    def conforme(aero: Aero, v: Any, dire_de: Any) -> bool:
+        return controler(aero, v, dire_de, detail=args.controler, tolerance=args.tolerance) or args.passer_outre
+
+    prets, chemins = [], []
+    for d in declares:
+        console.print(f"Comparé à [cyan]{escape(d.nom or str(d.chemin))}[/] ({escape(str(d.chemin))})")
+        try:
+            m = cmp.charger(d, reference, donnees, dire, conforme)
+        except ErreurModele as erreur:
+            avertir("comparaison", f"{d.nom or d.chemin} écarté : {erreur}")
+            continue
+        prets.append(m)
+        chemins.append(d.chemin)
+    cmp.distinguer([reference, *prets], chemins)
+    return prets
+
+
+def comparer(modeles: list[Any], donnees: str, args: argparse.Namespace, avertir: Any, messages: list[tuple[str, str]]) -> Any:
+    """Calcule les modèles comparés, trace, chiffre et écrit ``SORTIE/COMPARAISON/`` ; ``None`` si rien n'est comparable."""
+    reference, t0 = modeles[0], time.time()
+    gardes = [reference]
+    for m in modeles[1:]:
+        with console.status(f"Comparaison : calcul de {m.nom} …"):
+            try:
+                m.atelier = Atelier(m.v, m.aero, reference.atelier.sil, args.sortie, n_jobs=1, figures=False,
+                                    avertir=lambda s, x, nom=m.nom: messages.append((f"{nom}, {s}", x)))  # type: ignore[misc]
+                for lettre in ORDRE:
+                    if lettre in args.sections and lettre in cmp.SECTIONS:
+                        calculer_section(m.atelier, lettre)
+            except Exception as erreur:  # un modèle qui casse n'emporte ni la référence ni les autres
+                avertir("comparaison", f"{m.nom} écarté, son calcul échoue : {type(erreur).__name__} : {erreur}")
+                continue
+        gardes.append(m)
+        console.print(f"[green]✓[/] {escape(m.nom)} calculé, {m.aero.appels} appels")
+    if len(gardes) < 2:
+        return None
+    c = cmp.Comparaison(gardes, args.sortie / cmp.DOSSIER, donnees=donnees, avertissements=list(dict.fromkeys(messages)))
+    if not c.confs:
+        avertir("comparaison", "aucune configuration de masse commune : rien à comparer")
+        return None
+    with console.status("Comparaison : écarts et figures …"), warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*tight_layout.*")
+        warnings.filterwarnings("ignore", message="No contour levels were found.*")
+        c.tracer(formats=tuple(args.formats), n_jobs=args.jobs, figures=not args.site_seul)
+    ecrits = c.ecrire_tableaux()
+    principaux = [e for e in c.ecarts_principaux().to_dict("records") if not e["identique"]]
+    if principaux:
+        titre = f"Écarts à {reference.nom}" + (f" : les 15 plus grands sur {len(principaux)}, en relatif" if len(principaux) > 15 else "")
+        t = Table(title=titre, title_justify="left", show_edge=False, header_style="blue")
+        for col in ("", "Grandeur", "Écart max", "Relatif", "Où"):
+            t.add_column(col, justify="right" if col in ("Écart max", "Relatif") else "left")
+        for e in principaux[:15]:
+            conf, nom, grandeur, ecart, relatif, _, _, ou = cmp.ligne_ecart(e)
+            t.add_row(*map(escape, (f"{conf}, {nom}", grandeur, ecart, relatif, ou)))
+        console.print(t)
+    for ligne in c.identiques():
+        console.print(f"  identiques en {escape(ligne)}")
+    if not args.sans_site:
+        ecrits.append(c.ecrire_site(SECTIONS))
+    console.print(f"[green]✓[/] comparaison de {len(gardes)} modèles : {len(c.fichiers)} figure(s) et "
+                  f"{', '.join(p.name for p in ecrits)} dans {c.racine}, {time.time() - t0:.0f} s")
+    return c
+
+
+def servir(aero: Aero, v: Any, sortie: Path, port: int, *, ouvrir: bool = True, modeles: Any = ()) -> int:
+    """Sert ``sortie`` sur 127.0.0.1 avec le modèle derrière (``carac/serveur.py``), jusqu'à Ctrl-C.
+
+    ``modeles`` : ceux de la comparaison ; son site, s'il est écrit, est servi aussi, chacun appelant le sien.
+    """
     import webbrowser
 
     from carac.serveur import ANNOTATIONS, Calculateur, creer_serveur
 
+    sous_sites = {}
+    if len(modeles) > 1 and (sortie / cmp.DOSSIER / cmp.SITE).exists():
+        lies = cmp.calculables(modeles)
+        sous_sites[cmp.DOSSIER] = Calculateur(aero, {n: c for n, (_, c) in lies.items()}, {n: a for n, (a, _) in lies.items()})
     try:
-        serveur = creer_serveur(Calculateur(aero, v.configurations), sortie, port)
+        serveur = creer_serveur(Calculateur(aero, v.configurations), sortie, port, sous_sites=sous_sites)
     except OSError as erreur:
         console.print(f"[red]port {port} indisponible ({erreur})[/] : --port N, ou --port 0 pour un port libre")
         return 1
     url = f"http://127.0.0.1:{serveur.server_address[1]}/CARTE_IDENTITE.html"
     console.print(Panel.fit(f"Site servi : [cyan]{url}[/]\n[dim]modèle {escape(aero.source.titre)} derrière ; notes dans "
-                            f"{sortie / ANNOTATIONS}\nCtrl-C pour arrêter[/]", border_style="green"))
+                            f"{sortie / ANNOTATIONS}\n"
+                            + (f"comparaison : http://127.0.0.1:{serveur.server_address[1]}/{cmp.DOSSIER}/{cmp.SITE}\n" if sous_sites else "")
+                            + "Ctrl-C pour arrêter[/]", border_style="green"))
     if ouvrir:
         webbrowser.open(url)
     try:

@@ -972,6 +972,20 @@ not part of the Bash framework's runtime:
       the paper style's layout engine; margins then go through the **gridspec** — the placeholder
       engine left behind makes `subplots_adjust` a no-op. Tests: `tests/test_caracteristique_modele.py`
       (hand cases + quick end-to-end runs, skipped without the built module).
+      **Comparing models** (user request; plan `00_PLAN.md` §6, README « Comparer plusieurs modèles ») —
+      `vehicule.yaml` `comparaison: {modeles: {V2: DIR}, donnees: propres | reference, reference: NAME}` or
+      `--comparer [NAME=]DIR …` (`--sans-comparaison` ignores the section); without it outputs are unchanged.
+      `carac/comparaison.py`: each model gets its own full `Atelier(figures=False)` on the **reference's** grids
+      and trajectory; `Atelier.traces` keeps every family's arguments, families of the same name are merged
+      (one source per model, one mass configuration at a time) and redrawn by the same `_courbes`/`_cartes` into
+      `SORTIE/COMPARAISON/<CONF>/` (delta map panel with two models). Coefficients of a model with another
+      lref/sref are **converted** (`convertir`, `EXPOSANTS`), after its contract check; a model that fails to
+      load or to conform is dropped with a warning, the reference is still produced. Gaps are measured only at
+      points both models compute (others counted in `seuls`); families on a computed abscissa (δm_eq, nz_eq)
+      are drawn, not measured. `ECARTS.csv`, `COMPARAISON.txt`, `COMPARAISON.html` (same page engine, key
+      `comparaison` in the data, hash `etat=`/`mod=`, sources named `"<CONF> · <model>"`; `09_SITE_ANALYSE.md` §5).
+      `--servir` serves both sites, `/COMPARAISON/api/…` calling the right model. Two external models with
+      same-named neighbour modules are isolated (`modele._importer_isole`).
       **Trajectory type** (`vehicule.yaml` `trajectoire:`, `carac/trajectoire.py`, a standalone copy of cfd-doe's
       table, tested against it): an unconsumed coefficient and the figures of its driving variable are not
       made (`Trajectoire.garder/active/tangage/lacet`, said in the bilan « Sans objet en … »).

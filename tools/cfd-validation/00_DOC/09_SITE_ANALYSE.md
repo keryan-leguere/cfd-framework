@@ -112,3 +112,28 @@ Le serveur n'écoute que sur 127.0.0.1. Un `POST` exige `Content-Type: applicati
 d'un autre site ne peut l'envoyer sans requête CORS préalable, à laquelle il ne répond pas. Les
 appels du modèle sont faits un par un, car un module f2py n'est pas réentrant. Une requête mal
 formée reçoit un 400 qui dit pourquoi.
+
+## 5. Comparer plusieurs modèles
+
+La clé `comparaison` change le site en site de comparaison. Sans elle, rien ne change. Une configuration y
+est un couple (configuration de masse, modèle) :
+
+```python
+"configurations": [{"nom": "PLEIN · V2", "libelle": "V2", "etat": "PLEIN", "modele": "V2", "xg": -3.6}, …],
+"comparaison": {"reference": "V1", "modeles": ["V1", "V2"], "donnees": "propres",
+                "etats": [{"nom": "PLEIN", "libelle": "Décollage"}],
+                "differences": [{"libelle", "valeurs": [une par modèle], "differe"}],
+                "chiffres": [{"section", "libelle", "valeurs"}],
+                "ecarts": [{"etat", "modele", "famille", "grandeur", "max", "relatif", "identique",
+                            "reference", "valeur", "ou", "d": {conditions de la vue}}],
+                "seuls": [{"configuration", "modele", "id", "communs", "seule_reference", "seul_modele"}]}
+```
+
+On regarde **une configuration de masse à la fois** (`etat=` dans l'adresse) : la couleur et le trait portent
+alors le modèle (`mod=` pour en choisir quelques-uns). « Écart à la référence » trace chaque autre modèle
+moins la référence, à toute vue dont l'abscisse est commune ; `sans_ecart` sur une famille le retire.
+Une iso-ligne remarquable (`isos`) porte en troisième le modèle dont c'est la limite.
+
+`liens` (`[{"texte", "href"}]`) ajoute des liens en tête du menu : la carte d'identité et la comparaison se
+renvoient l'une à l'autre. Servies ensemble, chacune a ses adresses : `api/…` pour la première,
+`COMPARAISON/api/…` pour la seconde, où `conf` dit quel modèle appeler, et ses propres `ANNOTATIONS.json`.

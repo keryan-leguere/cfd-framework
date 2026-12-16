@@ -14,6 +14,7 @@ python caracteriser.py --sections D F      # quelques sections
 python caracteriser.py --vehicule autre.yaml --sortie /tmp/carte --jobs 4 --formats png
 python caracteriser.py --modele /chemin/MODELE_AERO         # un autre modèle de ce paquet
 python caracteriser.py --modele mon_modele.py:calcul_aero   # n'importe quelle fonction df → df
+python caracteriser.py --comparer V2=/chemin/MODELE_AERO_V2   # ce modèle, et l'écart de l'autre à lui
 python caracteriser.py --controler         # les conventions du modèle seulement
 python caracteriser.py --site-seul --servir   # le site servi en local, le modèle derrière
 python caracteriser.py --servir-seul       # sert la SORTIE déjà écrite, sans rien recalculer
@@ -64,6 +65,7 @@ dépendent et va au bout. Les avertissements sont repris dans `SORTIE/RESUME.txt
 | `propulsion` | poussée (N), durée (s), Isp (s) | pas d'excès de poussée, de Δv ni de Breguet |
 | `maquette` | CAO STEP/STL lue avec les conventions **cfd-trajcast** (`unite`, `axe_nez`, `axe_haut`, `longueur_imposee`) ; la pointe avant est posée en x = 0 | figures sans silhouette |
 | `etude` | grilles et choix de tracé, voir ci-dessous | valeurs par défaut |
+| `comparaison` | d'autres modèles à comparer à celui-ci, voir « Comparer plusieurs modèles » | rien de plus n'est calculé |
 
 Une clé inconnue est signalée, jamais ignorée en silence.
 
@@ -224,6 +226,57 @@ interpolé **à la butée exacte**, entre les deux α de la grille qui l'encadre
 interpolation, ces grandeurs avanceraient par marches d'un pas d'α et les iso-lignes seraient
 en escalier.
 
+## Comparer plusieurs modèles
+
+Chaque modèle est un dossier du type MODELE_AERO, avec son propre `CARACTERISTIQUE_MODELE/vehicule.yaml`.
+Celui d'où l'on lance le script est **la référence** ; on lui déclare les autres dans `vehicule.yaml` :
+
+```yaml
+comparaison:
+  modeles:
+    V2: ../../MODELE_AERO_V2          # relatif à ce YAML ; un dossier, ou un vehicule.yaml
+    V3: {dossier: /chemin/V3, configurations: {PLEIN: DECOLLAGE}}   # « PLEIN » s'y appelle DECOLLAGE
+  donnees: propres                    # masses, CDG, butées de chacun ; « reference » : celles d'ici
+  # reference: "V1"                   # nom de ce modèle-ci dans les légendes
+```
+
+ou en ligne de commande, sans toucher au YAML :
+
+```bash
+python caracteriser.py --comparer V2=../../MODELE_AERO_V2 V3=/chemin/V3
+python caracteriser.py --site-seul --servir --comparer V2=../../MODELE_AERO_V2   # le site seul, servi
+python caracteriser.py --sans-comparaison      # ignore la section du YAML
+```
+
+**`donnees` change la question posée.** `propres` compare deux fusées, masses et CDG compris : un écart de
+Cm ou de marge peut ne venir que du CDG. `reference` ne compare que l'aérodynamique. Ce qui diffère
+avant tout calcul est listé en tête des résultats.
+
+**Ce qui est commun** : les grilles (`etude`), le type de trajectoire et les sections de la référence. Les
+coefficients d'un modèle qui a d'autres `lref` ou `sref` sont **convertis** aux siens : bruts, ils ne se
+comparent pas. Un modèle introuvable, ou qui ne respecte pas la forme standard, est écarté avec un
+avertissement ; la référence est produite quand même.
+
+La carte d'identité de la référence est écrite comme d'habitude. S'y ajoute `SORTIE/COMPARAISON/` :
+
+| Fichier | |
+|:--|:--|
+| `COMPARAISON.html` | le site de comparaison : « ce qui diffère », les plus grands écarts (chacun mène à sa courbe), les chiffres clés en colonnes ; partout, le choix de la configuration et des modèles, et l'**écart à la référence** ; au point de vol, l'écart à côté de chaque valeur |
+| `COMPARAISON.txt` | la même synthèse en texte |
+| `ECARTS.csv` | par configuration, modèle et grandeur : l'écart le plus grand, sa valeur relative, et le point où il se trouve |
+| `<CONF>/<section>/…` | les figures des sections B à H, une courbe par modèle ; à deux modèles, les cartes ont un panneau d'écart |
+
+À savoir en lisant :
+
+- L'écart n'est chiffré qu'aux points que les deux modèles calculent. Ceux qui ne sont équilibrés (ou dans le
+  domaine) que chez l'un sont comptés à part : c'est parfois là qu'est la vraie différence.
+- Les courbes dont l'abscisse est un résultat (en δm_eq, en nz_eq, polaire équilibrée) sont tracées, pas
+  chiffrées : leurs points ne sont pas aux mêmes abscisses.
+- L'écart relatif est rapporté à la plus grande valeur de la référence sur la courbe, pas à la valeur locale.
+- Les dispersions (section I) se comparent dans le site seulement.
+- Les `coefficients_en_plus` ne sont pas convertis : leur définition n'est pas connue.
+- Un modèle de plus, c'est un calcul de plus : compter la durée de `--site-seul` par modèle, et les figures.
+
 ## Organisation
 
 ```
@@ -249,8 +302,9 @@ carac/
   silhouette.py     CAO → silhouette de profil et vue isométrique (cfd-trajcast), symboles CDG et foyer
   planches.py       planches dessinées à la main : identité, domaine, diagramme, pôles
   figures.py        l'atelier : une méthode par section
+  comparaison.py    d'autres modèles à côté de la référence : chargement, conversion, écarts, site
   site.py           les mêmes tables → le site (silhouette, point de vol, familles, figures par condition)
-  serveur.py        le site servi en local : api/etat, api/calcul (le modèle), api/annotations
+  serveur.py        les sites servis en local : api/etat, api/calcul (le modèle), api/annotations
 ```
 
 Les tests sont dans `tests/test_caracteristique_modele.py` :

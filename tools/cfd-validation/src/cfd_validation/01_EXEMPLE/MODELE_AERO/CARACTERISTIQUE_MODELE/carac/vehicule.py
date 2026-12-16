@@ -190,6 +190,8 @@ class Vehicule:
     grilles: Grilles
     avertissements: Avertissements
     trajectoire: Trajectoire = DEFAUT
+    #: la section « comparaison », telle quelle : comparaison.lire_declarations la lit
+    comparaison: Any = None
 
     @property
     def butee_dm(self) -> float | None:
@@ -229,7 +231,7 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         raise ErreurVehicule(f"{chemin} : YAML illisible — {erreur}") from erreur
     if not isinstance(contenu, Mapping):
         raise ErreurVehicule(f"{chemin} : un dictionnaire de sections est attendu")
-    connues = {"nom", "modele", "trajectoire", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude"}
+    connues = {"nom", "modele", "trajectoire", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude", "comparaison"}
     if "repere" in contenu:
         av.ajouter("repere", "section inutile, à retirer : calcul_aero prend le CDG depuis le nez, comme ce fichier")
         contenu = {k: v for k, v in contenu.items() if k != "repere"}
@@ -249,6 +251,7 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         grilles=_grilles(contenu.get("etude"), av),
         avertissements=av,
         trajectoire=_trajectoire(contenu.get("trajectoire"), av),
+        comparaison=contenu.get("comparaison"),
     )
 
 

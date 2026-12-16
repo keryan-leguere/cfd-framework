@@ -62,6 +62,7 @@ python caracteriser.py</pre>
    <tr><td class="k f">--sections D E F</td><td>Seulement ces sections.</td></tr>
    <tr><td class="k f">--vehicule F.yaml</td><td>Une autre fusée, ou une autre étude.</td></tr>
    <tr><td class="k f">--modele SOURCE</td><td>Un dossier MODELE_AERO, ou <code>fichier.py:fonction</code>.</td></tr>
+   <tr><td class="k f">--comparer V2=DIR</td><td>Compare à d'autres modèles ; la référence est celui-ci.</td></tr>
    <tr><td class="k f">--sortie D</td><td>Où écrire (défaut : <code>SORTIE/</code>).</td></tr>
    <tr><td class="k f">--servir</td><td>Sert le site en local : il peut alors appeler le modèle, et garde les notes dans <code>ANNOTATIONS.json</code>.</td></tr>
    <tr><td class="k f">--servir-seul</td><td>Pareil, sans rien recalculer.</td></tr>
@@ -126,13 +127,14 @@ python caracteriser.py</pre>
    <tr><td class="f">6DOF</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td>Cl, Cm, Cn</td></tr></table>
    <p class="note" style="margin-top:1mm">Un coefficient non consommé n'est pas tracé, ni les figures de la variable qui le pilote (CN : α, CY : β, Cm : δm, Cn : δn, Cl : δl). Sans Cm : ni équilibrage, ni manœuvre. À la main : <code>trajectoire: {efforts: [A, N, Y, m]}</code>.</p></section>
   <section><h2>Je veux…</h2><table>
-   <tr><td><b>tracer aux incidences de mon calcul</b></td><td><code>alpha: [-10, -5, 0, 5, 10]</code>, et garder fin <code>alpha_equilibre: {de: 0, a: 20, pas: 0.5}</code></td></tr>
-   <tr><td><b>choisir les braquages des polaires</b></td><td><code>braquage_polaires: [-15, -5, 0, 5, 15]</code></td></tr>
-   <tr><td><b>voir l'effet de l'altitude</b> sur les coefficients</td><td>Fait d'office si le modèle en dépend. <code>effet_altitude: oui</code> le force, <code>non</code> le retire</td></tr>
+   <tr><td><b>mes incidences de calcul</b></td><td><code>alpha: [-10, -5, 0, 5, 10]</code>, et garder fin <code>alpha_equilibre: {de: 0, a: 20, pas: 0.5}</code></td></tr>
+   <tr><td><b>choisir les braquages</b></td><td><code>braquage_polaires: [-15, -5, 0, 5, 15]</code></td></tr>
+   <tr><td><b>l'effet de l'altitude</b></td><td>Fait d'office si le modèle en dépend. <code>effet_altitude: oui</code> le force, <code>non</code> le retire</td></tr>
    <tr><td><b>voir l'effet de PP1</b> (PP2, PP3)</td><td><code>pp1: [0, 0.5, 1]</code> dans <code>etude</code> ; à défaut, les valeurs des configurations</td></tr>
    <tr><td><b>que <code>iDomai = 0</code> soit valide</b></td><td>Le nommer : <code>domaines: {0: subsonique, 1: …}</code>. « Hors domaine » est alors à dire : <code>hors_domaine: -1</code></td></tr>
    <tr><td><b>brancher mon modèle</b></td><td><code>modele: {source: f.py:calcul_aero, lref: 0.2, sref: 0.0314}</code> ; colonnes dans <code>INTERFACE.md</code></td></tr>
-   <tr><td><b>une valeur de Mach de plus</b></td><td>Site servi (<code>--servir</code>), « Calculer d'autres points »</td></tr></table></section>
+   <tr><td><b>une valeur de Mach de plus</b></td><td>Site servi (<code>--servir</code>), « Calculer d'autres points »</td></tr>
+   <tr><td><b>comparer des modèles</b></td><td><code>comparaison: {modeles: {V2: ../../MODELE_AERO_V2}}</code> → <code>SORTIE/COMPARAISON/</code>. <code>donnees: reference</code> : l'aérodynamique seule</td></tr></table></section>
   <section><h2>Lire les figures</h2><table>
    <tr><td class="k">Ronds blancs</td><td>points calculés, sur les courbes d'au plus 15 points</td></tr>
    <tr><td class="k">Trait au bord hachuré</td><td>butée de gouverne</td></tr>
@@ -182,7 +184,8 @@ python caracteriser.py</pre>
    <tr><td><b>forme standard non respectée</b></td><td>Axe, unité ou point de réduction. Le contrôle nomme la relation fausse ; voir <code>INTERFACE.md</code>.</td></tr>
    <tr><td><b>identiquement nul, sans figure</b></td><td>Le modèle rend 0 partout pour cette grandeur.</td></tr>
    <tr><td><b>δl est sans effet sur Cl</b>, « pas d'équilibre possible »</td><td>Le moment existe, sa gouverne n'agit pas. Prendre une trajectoire qui ne consomme pas ce moment, ou admettre le résidu.</td></tr>
-   <tr><td><b>dépendent de l'altitude</b></td><td>Équilibre et stabilité sont refaits à chaque altitude. Rien à faire, c'est plus long.</td></tr></table></section>
+   <tr><td><b>dépendent de l'altitude</b></td><td>Équilibre et stabilité sont refaits à chaque altitude. Rien à faire, c'est plus long.</td></tr>
+   <tr><td><b>coefficients rapportés à lref, sref</b></td><td>Modèle comparé d'autres références : converti à celles de la référence avant tout écart.</td></tr></table></section>
  </div>
 
  <div id="eq">

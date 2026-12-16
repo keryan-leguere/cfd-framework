@@ -843,3 +843,199 @@ def test_isometrie_nez_a_gauche_et_montant() -> None:
     np.testing.assert_allclose(longueurs, math.sqrt(2.0 / 3.0))
     nez = next(t[1] for t in tri if t[1][0] < -0.1 and t[1][1] > 0.1)
     assert nez[0] < 0.0 < nez[1]
+
+
+# -- comparer plusieurs modèles --------------------------------------------------------------
+
+#: L'exemple livré, réécrit : ``K`` fois sa force normale (au même foyer), autres lref et sref. Chaque
+#: modèle a son propre ``reglages.py``, du même nom : ils ne doivent pas se mélanger.
+VARIANTE = '''
+import importlib.util
+from reglages import K, L, S
+
+spec = importlib.util.spec_from_file_location("base_de_la_variante", {chemin!r})
+base = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(base)
+origine = base.code_maison
+
+
+def code(mach, alpha, beta, dm, dn, propulsion):
+    cx, cy, cz, cl, cm, cn = origine(mach, alpha, beta, dm, dn, propulsion)
+    return cx, cy, K * cz, cl, K * cm, cn
+
+
+def calcul_aero(df):
+    base.code_maison = code
+    r = base.calcul_aero(df)
+    s, x = base.SREF / S, base.LREF / L
+    for c in ("CA", "CN", "CY", "CA_tot", "CN_tot", "CY_tot"):
+        r[c] *= s
+    for c in ("Cl", "Cm", "Cn", "Cl_tot", "Cm_tot", "Cn_tot"):
+        r[c] *= s * x
+    for c in ("CYr", "CNq"):
+        r[c] *= s * x
+    for c in ("Clp", "Cmq", "Cnr", "Cmap", "Cnbp"):
+        r[c] *= s * x * x
+    return r
+'''
+
+
+def _variante(dossier: Path, *, k: float = 1.0, lref: float = 0.15, sref: float = 0.0176715, **sections: Any) -> Path:
+    import yaml
+
+    dossier.mkdir()
+    (dossier / "variante.py").write_text(VARIANTE.format(chemin=str(EXTERNE)), encoding="utf-8")
+    (dossier / "reglages.py").write_text(f"K, L, S = {k}, {lref}, {sref}\n", encoding="utf-8")
+    d = yaml.safe_load((DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml").read_text(encoding="utf-8"))
+    d["modele"].update(source="variante.py:calcul_aero", lref=lref, sref=sref, nom="Variante")
+    d.update(sections)
+    (dossier / "vehicule.yaml").write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    return dossier
+
+
+def _comparer(sortie: Path, *demandes: str, sections: str = "BDE", yaml: Path | None = None) -> tuple[int, dict[str, Any], pd.DataFrame]:
+    """Le script de bout en bout ; rend le code, les données du site de comparaison et ECARTS.csv."""
+    code = _main()(["--vehicule", str(yaml or DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml"), "--rapide", "--site-seul", "--sections",
+                    *sections, "--sortie", str(sortie), *(["--comparer", *demandes] if demandes else [])])
+    dossier = sortie / "COMPARAISON"
+    if not dossier.is_dir():
+        return code, {}, pd.DataFrame()
+    html = (dossier / "COMPARAISON.html").read_text(encoding="utf-8")
+    bloc = re.search(r'<script[^>]*id="donnees"[^>]*>(.*?)</script>', html, re.S)
+    assert bloc is not None
+    return code, json.loads(bloc.group(1)), pd.read_csv(dossier / "ECARTS.csv", sep=None, engine="python")
+
+
+def _par_grandeur(donnees: dict[str, Any], modele: str) -> dict[str, dict[str, Any]]:
+    return {e["grandeur"]: e for e in donnees["comparaison"]["ecarts"] if e["modele"] == modele}
+
+
+def test_comparaison_references_converties_et_force_normale_retrouvee(tmp_path: Path) -> None:
+    """Trois modèles : le même sous d'autres lref/sref (écarts nuls), et CN + 10 % (retrouvé, au bon endroit)."""
+    meme = _variante(tmp_path / "meme", lref=0.3, sref=0.07)
+    plus = _variante(tmp_path / "plus", k=1.1)
+    code, d, table = _comparer(tmp_path / "S", f"Autres refs={meme}", f"CN+10={plus}")
+    assert code == 0 and d["comparaison"]["modeles"] == ["Modèle maison 0.1", "Autres refs", "CN+10"]
+    identiques = _par_grandeur(d, "Autres refs")
+    assert {"CN", "Cm", "Cmq", "CNq", "dm_eq"} <= set(identiques)
+    assert all(e["identique"] for e in identiques.values()), [k for k, e in identiques.items() if not e["identique"]]
+    e = _par_grandeur(d, "CN+10")
+    for c in ("CN", "Cm"):
+        assert not e[c]["identique"] and abs(e[c]["relatif"]) == pytest.approx(0.1, rel=1e-6)
+    assert e["CA"]["identique"] and e["Cn"]["identique"] and e["dm_eq"]["identique"]  # foyers inchangés
+    assert len(table) and any("rapportés à" in a[1] for a in d["avertissements"])
+    texte = (tmp_path / "S" / "COMPARAISON" / "COMPARAISON.txt").read_text(encoding="utf-8")
+    assert "CN+10" in texte and "Autres refs" in texte
+    # chaque source du site dit sa configuration et son modèle, les valeurs sont celles de son modèle
+    f = next(f for f in d["familles"] if f["id"] == "B_POLAIRES/01_INCIDENCE")
+    assert [s["conf"] for s in f["sources"]] == [f"PLEIN · {m}" for m in d["comparaison"]["modeles"]]
+    a, _, b = (np.array(s["col"]["CN"], float) for s in f["sources"])
+    np.testing.assert_allclose(b, 1.1 * a, rtol=1e-5)
+    assert (tmp_path / "S" / "CARTE_IDENTITE.html").is_file()
+
+
+def test_comparaison_declaree_dans_le_yaml(tmp_path: Path) -> None:
+    """Section ``comparaison``, chemins relatifs au YAML, configuration d'un autre nom, données propres ou non."""
+    import yaml
+
+    ref = _variante(tmp_path / "ref")
+    confs = yaml.safe_load((ref / "vehicule.yaml").read_text(encoding="utf-8"))["configurations"]
+    _variante(tmp_path / "autre", configurations={"DECOLLAGE": {**confs["PLEIN"], "xg_mm": -1700.0}}, gouvernes={"dm": 10.0, "dn": 10.0, "dl": 10.0})
+    f = ref / "vehicule.yaml"
+    base = f.read_text(encoding="utf-8")
+
+    def lancer(nom: str, **bloc: Any) -> dict[str, Any]:
+        f.write_text(base + yaml.safe_dump({"comparaison": {"reference": "Réf", **bloc}}, allow_unicode=True), encoding="utf-8")
+        code, d, _ = _comparer(tmp_path / nom, sections="D", yaml=f)
+        assert code == 0
+        return d
+
+    autre = {"dossier": "../autre", "configurations": {"PLEIN": "DECOLLAGE"}}
+    d = lancer("propres", modeles={"B": autre})
+    assert d["comparaison"]["modeles"] == ["Réf", "B"]
+    differe = {x["libelle"]: x["valeurs"] for x in d["comparaison"]["differences"] if x["differe"]}
+    assert any("CDG" in k for k in differe) and any("tangage" in k for k in differe)
+    assert not _par_grandeur(d, "B")["Cma"]["identique"]
+    d = lancer("reference", modeles={"B": autre}, donnees="reference")
+    assert all(e["identique"] for e in _par_grandeur(d, "B").values())
+    # sans la correspondance des noms, rien de commun : le modèle est écarté, la référence faite
+    d = lancer("sans", modeles={"B": "../autre"})
+    assert d == {} and "aucune configuration commune" in (tmp_path / "sans" / "RESUME.txt").read_text(encoding="utf-8")
+
+
+def test_comparaison_modele_absent_ou_faux_ecarte(tmp_path: Path) -> None:
+    faux = _variante(tmp_path / "faux")
+    (faux / "variante.py").write_text((faux / "variante.py").read_text(encoding="utf-8").replace('("Cl", "Cm", "Cn", ', '("Cl", "Cn", ')
+                                      .replace("    return r\n", '    return r.assign(Cm=-r["Cm"])\n'), encoding="utf-8")
+    code, d, _ = _comparer(tmp_path / "S", str(tmp_path / "absent"), f"Faux={faux}", sections="D")
+    resume = " ".join((tmp_path / "S" / "RESUME.txt").read_text(encoding="utf-8").split())
+    assert code == 0 and d == {} and "introuvable" in resume and "forme standard" in resume
+
+
+@pytest.mark.parametrize("bloc, message", [
+    ("x", "dictionnaire"), ({"modele": {}}, "modele"), ({"donnees": "autres"}, "propres"), ({"modeles": 3}, "liste"),
+    ({"modeles": {"A": {"chemin": "x"}}}, "dossier"), ({"modeles": {"A": {"dossier": "x", "conf": {}}}}, "conf"),
+])
+def test_comparaison_declarations_refusees(bloc: Any, message: str, tmp_path: Path) -> None:
+    from carac.comparaison import lire_declarations
+
+    with pytest.raises(ErreurVehicule, match=message):
+        lire_declarations(bloc, tmp_path)
+
+
+def test_sans_comparaison_rien_de_plus(tmp_path: Path) -> None:
+    code, d, _ = _comparer(tmp_path / "S", sections="D")
+    assert code == 0 and d == {} and not (tmp_path / "S" / "COMPARAISON").exists()
+    assert "Comparaison de modèles" not in (tmp_path / "S" / "CARTE_IDENTITE.html").read_text(encoding="utf-8").split('id="donnees"')[1].split("</script>")[0]
+
+
+def test_serveur_de_la_comparaison_appelle_le_bon_modele(tmp_path: Path) -> None:
+    import threading
+
+    from carac.serveur import Calculateur, creer_serveur
+
+    v = lire_vehicule(DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml")
+    d = _variante(tmp_path / "plus", k=1.1)
+    w = lire_vehicule(d / "vehicule.yaml")
+    ref, autre = Aero(_externe()), Aero(charger_source(None, w.modele, d))
+    from carac.comparaison import nom_source
+
+    noms = {nom_source("PLEIN", "R"): (ref, v.configurations["PLEIN"]), nom_source("PLEIN", "B"): (autre, w.configurations["PLEIN"])}
+    sous = Calculateur(ref, {n: c for n, (_, c) in noms.items()}, {n: a for n, (a, _) in noms.items()})
+    (tmp_path / "COMPARAISON").mkdir()
+    (tmp_path / "CARTE_IDENTITE.html").write_text("<p>x</p>", encoding="utf-8")
+    serveur = creer_serveur(Calculateur(ref, v.configurations), tmp_path, 0, sous_sites={"COMPARAISON": sous})
+    threading.Thread(target=serveur.serve_forever, daemon=True).start()
+    try:
+        corps = {"points": {"mach": [0.9], "alpha": [4.0]}, "colonnes": ["CN"]}
+        lu = [_http(serveur, "/COMPARAISON/api/calcul", {**corps, "conf": n})[1]["colonnes"]["CN"][0] for n in noms]
+        assert lu[1] == pytest.approx(1.1 * lu[0]) and lu[0] == _http(serveur, "/api/calcul", {**corps, "conf": "PLEIN"})[1]["colonnes"]["CN"][0]
+        notes = {"version": 1, "modifie": "x", "vues": {}, "rapport": {}, "ajouts": {}}
+        assert _http(serveur, "/COMPARAISON/api/annotations", notes)[0] == 200
+        assert (tmp_path / "COMPARAISON" / "ANNOTATIONS.json").is_file() and not (tmp_path / "ANNOTATIONS.json").exists()
+    finally:
+        serveur.shutdown()
+        serveur.server_close()
+
+
+def test_comparaison_figures_et_carte_d_ecart(tmp_path: Path) -> None:
+    """Les figures elles-mêmes : une courbe par modèle, la configuration dans le dossier."""
+    autre = _variante(tmp_path / "autre", k=1.1)
+    assert _main()(["--vehicule", str(DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml"), "--rapide", "--sections", "D", "--sans-cao", "--formats", "svg",
+                    "--jobs", "1", "--sortie", str(tmp_path / "S"), "--comparer", f"B={autre}"]) == 0
+    figures = list((tmp_path / "S" / "COMPARAISON" / "PLEIN").rglob("*.svg"))
+    assert figures and not any(p.stat().st_size == 0 for p in figures)
+
+
+def test_sous_titre_de_comparaison_tient_dans_la_figure() -> None:
+    from carac.entete import _tenir_en_largeur
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    fig = Figure(figsize=(6, 4))
+    FigureCanvasAgg(fig)
+    court, long_ = fig.text(0.5, 0.5, "M = 0,95", fontsize=8.5), fig.text(0.5, 0.4, "configuration · note " * 6, fontsize=8.5, family="DejaVu Sans")
+    for t in (court, long_):
+        _tenir_en_largeur(fig, t)
+    assert court.get_fontsize() == 8.5 and long_.get_fontsize() < 8.5
+    assert long_.get_window_extent(fig.canvas.get_renderer()).width <= 0.82 * fig.bbox.width

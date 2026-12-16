@@ -63,6 +63,8 @@ class Entete:
     superpose: tuple[str, ...] = ()
     #: altitude de calcul (m), dite quand ni l'abscisse ni les conditions ne la donnent ; ``None`` : sans objet
     altitude: float | None = None
+    #: dit avant les conditions : la configuration d'une planche de comparaison
+    contexte: str = ""
 
     def __call__(self, fig: Any, ax: Any, context: Any) -> None:
         import cfd_plot as cp
@@ -77,6 +79,8 @@ class Entete:
         valeurs = {**context.flight_point, **context.fixed_sweeps}
         if self.altitude is not None and "altitude" not in valeurs and context.sweep_key != "altitude":
             note = " · ".join(t for t in (conditions({"altitude": self.altitude}), note) if t)
+        if self.contexte:
+            note = " · ".join(t for t in (self.contexte, note) if t)
         if context.fold_kind == "y":
             # planche « toutes les grandeurs d'un point de vol » : batch_plot titre la planche
             cp.set_title(ax, f"{y}", fontsize=9, fontweight="bold", color="black")
@@ -98,7 +102,16 @@ class Entete:
             fig._suptitle.set_text("")
         cp.set_title(ax, titre, fontsize=10, fontweight="bold", color="black")
         if ligne:
-            cp.set_subtitle(ax, ligne, fontsize=8.5, fontweight="normal", color="0.45")
+            sous_titre = cp.set_subtitle(ax, ligne, fontsize=8.5, fontweight="normal", color="0.45")
+            if self.contexte:  # la configuration en plus : un sous-titre plus large que la figure écraserait le tracé
+                _tenir_en_largeur(fig, sous_titre)
+
+
+def _tenir_en_largeur(fig: Any, texte: Any, part: float = 0.8) -> None:
+    """Réduit un texte centré sur les axes jusqu'à ce qu'il tienne dans ``part`` de la figure."""
+    largeur = texte.get_window_extent(fig.canvas.get_renderer()).width
+    if largeur > part * fig.bbox.width:
+        texte.set_fontsize(max(5.0, texte.get_fontsize() * part * fig.bbox.width / largeur))
 
 
 def _franciser_legende(ax: Any) -> None:

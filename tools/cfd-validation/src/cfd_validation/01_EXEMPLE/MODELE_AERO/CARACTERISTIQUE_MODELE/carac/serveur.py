@@ -49,6 +49,8 @@ LIBELLES = {
     "pp1": ("Paramètre de propulsion 1", "PP1", "-"), "pp2": ("Paramètre de propulsion 2", "PP2", "-"),
     "pp3": ("Paramètre de propulsion 3", "PP3", "-"),
 }
+#: Un appel du modèle à la fois, tous calculateurs confondus : ils peuvent partager un module compilé.
+_VERROU = threading.Lock()
 #: Colonnes calculées ici et non par le modèle, et ce qu'elles demandent.
 DERIVEES = ("x_cp", "dCm_dm")
 
@@ -75,10 +77,11 @@ def _json(v: Any) -> Any:
 class Calculateur:
     """Le modèle derrière le site : ``etat`` et ``calculer``, sans rien de HTTP (testé tel quel)."""
 
-    def __init__(self, aero: Aero, configurations: dict[str, Any]) -> None:
+    def __init__(self, aero: Aero, configurations: dict[str, Any], aeros: dict[str, Aero] | None = None) -> None:
         self.aero = aero
         self.configurations = configurations
-        self._verrou = threading.Lock()
+        #: le modèle de chaque configuration, quand elles n'ont pas toutes le même (comparaison)
+        self.aeros = aeros or {}
 
     def etat(self) -> dict[str, Any]:
         neutre = self.aero.neutre()
@@ -121,19 +124,20 @@ class Calculateur:
         df = pd.DataFrame({k: [_nombre(k, x) for x in v] for k, v in points.items()})
         base = {**(self.aero.config(self.configurations[conf]) if conf is not None else {}),
                 **{k: _nombre(k, v) for k, v in fixes.items()}}
-        df = self.aero.completer(df, base)
+        aero = self.aeros.get(conf, self.aero) if conf is not None else self.aero
+        df = aero.completer(df, base)
         df["ipropu"] = df["ipropu"].round().astype(int)
-        with self._verrou:
-            s = self.aero.calculer(df)
+        with _VERROU:
+            s = aero.calculer(df)
             colonnes = requete.get("colonnes") or []
             if "dCm_dm" in colonnes:
-                reference = self.aero.calculer(df.assign(dm=0.0))
+                reference = aero.calculer(df.assign(dm=0.0))
                 s["dCm_dm"] = s["Cm"] - reference["Cm"].to_numpy()
         if "x_cp" in colonnes:
             with np.errstate(divide="ignore", invalid="ignore"):
-                x = s["xcdg"] + self.aero.l_ref * s["Cm"] / s["CN"]
+                x = s["xcdg"] + aero.l_ref * s["Cm"] / s["CN"]
             s["x_cp"] = x.where(s["alpha"].abs() >= 1.0)
-        rendues = [c for c in dict.fromkeys([*NOMS, "idomai", *self.aero.coefficients, "Cz", "Cx", "finesse",
+        rendues = [c for c in dict.fromkeys([*NOMS, "idomai", *aero.coefficients, "Cz", "Cx", "finesse",
                                               "vitesse", "pdyn", *colonnes]) if c in s.columns]
         return {"colonnes": {c: [_json(x) for x in s[c].tolist()] for c in rendues}, "n": n}
 
@@ -160,9 +164,19 @@ class _Gestionnaire(SimpleHTTPRequestHandler):
     calculateur: Calculateur
     dossier: Path
     journal: Callable[[str], None]
+    #: un site dans un sous-dossier (COMPARAISON/) a son calculateur et ses annotations
+    sous_sites: dict[str, Calculateur]
+
+    def _adresse(self) -> tuple[str, Calculateur, Path]:
+        """``/COMPARAISON/api/etat`` → ``("/api/etat", son calculateur, son dossier)``."""
+        chemin = self.path.split("?", 1)[0]
+        for sous, calculateur in self.sous_sites.items():
+            if chemin.startswith(f"/{sous}/api/"):
+                return chemin[len(sous) + 1:], calculateur, self.dossier / sous
+        return chemin, self.calculateur, self.dossier
 
     def log_message(self, format: str, *args: Any) -> None:
-        if self.path.startswith("/api/calcul"):
+        if "/api/calcul" in self.path:
             self.journal(format % args)
 
     def end_headers(self) -> None:
@@ -178,12 +192,12 @@ class _Gestionnaire(SimpleHTTPRequestHandler):
         self.wfile.write(donnees)
 
     def do_GET(self) -> None:
-        chemin = self.path.split("?", 1)[0]
+        chemin, calculateur, dossier = self._adresse()
         if chemin == "/api/etat":
-            self._repondre(200, {**self.calculateur.etat(), "fichier": str(self.dossier / ANNOTATIONS)})
+            self._repondre(200, {**calculateur.etat(), "fichier": str(dossier / ANNOTATIONS)})
         elif chemin == "/api/annotations":
             try:
-                self._repondre(200, {"annotations": lire_annotations(self.dossier)})
+                self._repondre(200, {"annotations": lire_annotations(dossier)})
             except (OSError, ValueError) as erreur:
                 self._repondre(500, {"erreur": f"{ANNOTATIONS} illisible : {erreur}"})
         elif chemin.startswith("/api/"):
@@ -192,7 +206,7 @@ class _Gestionnaire(SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_POST(self) -> None:
-        chemin = self.path.split("?", 1)[0]
+        chemin, calculateur, dossier = self._adresse()
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             self._repondre(415, {"erreur": "Content-Type: application/json attendu"})
             return
@@ -203,9 +217,9 @@ class _Gestionnaire(SimpleHTTPRequestHandler):
         try:
             corps = json.loads(self.rfile.read(taille).decode("utf-8"))
             if chemin == "/api/calcul":
-                self._repondre(200, self.calculateur.calculer(corps))
+                self._repondre(200, calculateur.calculer(corps))
             elif chemin == "/api/annotations":
-                ecrire_annotations(self.dossier, corps)
+                ecrire_annotations(dossier, corps)
                 self._repondre(200, {"ok": True})
             else:
                 self._repondre(404, {"erreur": f"adresse inconnue : {chemin}"})
@@ -216,8 +230,12 @@ class _Gestionnaire(SimpleHTTPRequestHandler):
 
 
 def creer_serveur(calculateur: Calculateur, dossier: Path, port: int = 0,
-                  journal: Callable[[str], None] = lambda _m: None) -> ThreadingHTTPServer:
-    """Le serveur, pas encore démarré (``serve_forever``) ; ``port`` 0 : un port libre."""
+                  journal: Callable[[str], None] = lambda _m: None,
+                  sous_sites: dict[str, Calculateur] | None = None) -> ThreadingHTTPServer:
+    """Le serveur, pas encore démarré (``serve_forever``) ; ``port`` 0 : un port libre.
+
+    ``sous_sites`` : ``{sous-dossier: Calculateur}`` des autres sites de ``dossier``.
+    """
     gestionnaire = type("Gestionnaire", (_Gestionnaire,), {"calculateur": calculateur, "dossier": Path(dossier),
-                                                           "journal": staticmethod(journal)})
+                                                           "journal": staticmethod(journal), "sous_sites": sous_sites or {}})
     return ThreadingHTTPServer(("127.0.0.1", port), partial(gestionnaire, directory=str(dossier)))

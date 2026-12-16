@@ -83,6 +83,8 @@ class Registre:
 
     def __init__(self) -> None:
         self.familles: list[dict[str, Any]] = []
+        #: la dernière famille notée, nouvelle ou complétée
+        self.derniere: dict[str, Any] | None = None
 
     def oublier(self, section: str) -> None:
         """Une section recalculée repart de zéro."""
@@ -110,6 +112,7 @@ class Registre:
                 f["grandeurs"] += grandeurs
                 for s in f["sources"]:
                     s["col"].update({c: tables[s["conf"]][c] for c in colonnes if c in tables[s["conf"]]})
+                self.derniere = f
                 return f
         rang = 1 + sum(f["id"].startswith(base) for f in self.familles)
         cle = sous if rang == 1 else f"{sous}_{rang}"
@@ -143,6 +146,7 @@ class Registre:
                     famille["butee_x"] = h.butee
                 famille.setdefault("butees_y", {}).update({k: h.butee for k in h.y_keys if k in y})
         self.familles.append(famille)
+        self.derniere = famille
         return famille
 
     @staticmethod
@@ -322,8 +326,12 @@ def tables_point(at: Any) -> dict[str, Any] | None:
 # -- la page -----------------------------------------------------------------------------
 
 
-def ecrire_site(at: Any, chemin: Path, sections: Sequence[tuple[str, str, str]], *, date: str | None = None) -> Path:
-    """Écrit le site de l'atelier ``at`` (ses sections déjà calculées) et rend son chemin."""
+def ecrire_site(at: Any, chemin: Path, sections: Sequence[tuple[str, str, str]], *, date: str | None = None,
+                liens: Sequence[tuple[str, str]] = ()) -> Path:
+    """Écrit le site de l'atelier ``at`` (ses sections déjà calculées) et rend son chemin.
+
+    ``liens`` : (texte, adresse) ajoutés en tête du menu, par exemple vers la comparaison de modèles.
+    """
     from cfd_validation import ecrire_caracterisation
 
     from .planches import blocs_identite
@@ -344,6 +352,8 @@ def ecrire_site(at: Any, chemin: Path, sections: Sequence[tuple[str, str, str]],
         "familles": at.site.exporter(chemin.parent),
         "point": tables_point(at),
     }
+    if liens:
+        donnees["liens"] = [{"texte": t, "href": h} for t, h in liens]
     if date is not None:
         donnees["date"] = date
     return ecrire_caracterisation(donnees, chemin)

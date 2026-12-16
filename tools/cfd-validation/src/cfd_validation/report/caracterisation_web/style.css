@@ -175,3 +175,9 @@ ol.sommaire { padding-left: 0; list-style: none; } ol.sommaire > li { margin: 8p
   #impression .vignette, #impression .boite, #impression table, #impression svg { break-inside: avoid; page-break-inside: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+/* comparaison de modèles */
+#menu a.lien-site { font-style: italic; border-bottom: 1px solid var(--filet); margin-bottom: 4px; }
+.jauge { display: inline-block; width: 90px; height: 8px; background: #eef2f7; border-radius: 2px; overflow: hidden; } .jauge i { display: block; height: 100%; background: #D55E00; }
+.delta { font-size: 0.85em; margin-left: 6px; }
+.document .defile { max-height: none; overflow: visible; }
+@media print { #impression table.ecarts { break-inside: auto; page-break-inside: auto; } #impression table.ecarts tr, #impression h3, #impression h4 { break-inside: avoid; break-after: avoid-page; } #impression table.ecarts tr { break-after: auto; } }
