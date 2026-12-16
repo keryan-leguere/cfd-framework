@@ -142,3 +142,62 @@ Toutes par **cfd-plot** (`batch_plot`, `batch_carto`, `plot_domains`, `ZoomSpec`
 - Sensibilité : tornado des coefficients au point de design (±1 σ des lois de dispersion).
 - Comparaison à une méthode semi-empirique (DATCOM / Barrowman) en deuxième configuration de
   `configuration_dict` → panneau Δ des cartes.
+
+## 6. Comparer plusieurs modèles
+
+Objectif : mettre côte à côte ce modèle (**la référence**) et d'autres dossiers du type MODELE_AERO,
+chacun avec son propre `CARACTERISTIQUE_MODELE/vehicule.yaml`. Sans modèle ajouté, rien ne change :
+ni les fichiers écrits, ni leur contenu, ni la durée.
+
+### 6.1 Déclarer
+
+```yaml
+comparaison:
+  modeles:
+    V2: /chemin/MODELE_AERO_V2                # un dossier, un vehicule.yaml, ou {dossier, vehicule, configurations}
+  donnees: propres                            # masses, CDG, butées… de chaque modèle ; « reference » : celles d'ici
+```
+
+En ligne de commande : `--comparer [NOM=]DOSSIER …` (remplace la liste du YAML), `--sans-comparaison`.
+
+### 6.2 Ce qui est commun, ce qui est propre
+
+| Commun, pris à la référence | Propre à chaque modèle |
+|:--|:--|
+| grilles (`etude`), type de trajectoire, sections | `calcul_aero`, domaines, dispersions |
+| **lref et sref des coefficients** : ceux des autres sont convertis | masses, CDG, inerties, butées, propulsion (`donnees: propres`) |
+
+- Deux modèles qui n'ont pas les mêmes références donnent des coefficients incomparables tels quels :
+  la conversion est un préalable, pas une option. Efforts, nz et braquages d'équilibre n'en dépendent pas.
+- Les configurations se correspondent par leur nom (`configurations: {PLEIN: DECOLLAGE}` sinon).
+- Des masses ou un CDG différents se mélangent à l'écart aérodynamique : le dire, les lister.
+
+### 6.3 Calculer et tracer
+
+Un `Atelier` complet par (configuration × modèle), celui qui sert déjà : mêmes équations, même
+équilibrage, son domaine et ses butées à lui. `Atelier` note chaque famille de courbes ou de cartes ; la
+comparaison réunit celles de même nom, une source par modèle, et les confie au même `batch_plot`. Les cartes
+à deux modèles ont leur panneau d'écart.
+
+Sorties : `SORTIE/COMPARAISON/COMPARAISON.html`, `<CONF>/<section>/…`, `ECARTS.csv`, `COMPARAISON.txt`.
+
+### 6.4 Chiffrer
+
+Par grandeur, sur les points communs : écart max et où, écart relatif, écart type. Les familles dont
+l'abscisse est un résultat (δm_eq, nz_eq…) n'ont pas de points communs : tracées, pas chiffrées. Les
+points équilibrés chez un seul modèle sont comptés.
+
+### 6.5 Le site
+
+Même moteur : sources « configuration × modèle », choix de la configuration et des modèles, écart à la
+référence, cartes d'écart, point de vol avec écarts, données qui diffèrent. `--servir` appelle le bon modèle.
+
+### 6.6 Vérifier
+
+1. Un modèle comparé à sa propre copie : tous les écarts nuls.
+2. Le même modèle réécrit avec d'autres lref et sref : écarts nuls après conversion.
+3. Une faute connue (CN + 10 %) : retrouvée, bonne grandeur, bon ordre.
+4. Deux modules Fortran du même nom chargés ensemble : chacun ses valeurs.
+5. Modèle absent ou non conforme : avertissement, la référence est produite quand même.
+6. Sans comparaison : sorties identiques, octet pour octet, à celles d'avant.
+7. Le tout aussi sous Python 3.9 et Matplotlib 3.5.2 ; site regardé sous Firefox et Chrome.

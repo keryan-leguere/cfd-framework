@@ -7,7 +7,7 @@
  *
  *   CFDI.documentRapport(u, meta, rendre) → HTML
  *     u      : l'état utilisateur (50_notes) — page de garde et éléments
- *     meta   : { titre, sous_titre, date, modele, generateur, sections: [{ cle, titre, legende }] }
+ *     meta   : { titre, date, modele, generateur, isometrie, sections: [{ cle, titre, legende }] }
  *     rendre : function (element, numero) → le HTML de la vue (graphiques compris)
  */
 (function (g) {
@@ -41,9 +41,12 @@
 
   CFDI.documentRapport = function (u, meta, rendre) {
     var G = u.rapport.garde, o = [], groupes = CFDI.groupesRapport(u.rapport.elements, meta.sections), n = 0;
-    var titre = G.titre || meta.titre, sous = G.sous_titre || meta.sous_titre || '';
+    var titre = G.titre || meta.titre, sous = G.sous_titre || '';
+    // le titre par défaut commence par le genre du document, écrit au-dessus : ne pas le dire deux fois
+    var court = titre.replace(/^Carte d['’]identité aérodynamique\s*:\s*/, '');
     o.push('<section class="page garde"><div class="garde-haut"><p class="garde-genre">Carte d’identité aérodynamique</p>' +
-           '<h1>' + E(titre) + '</h1>' + (sous ? '<p class="garde-sous">' + E(sous) + '</p>' : '') + '</div>' +
+           '<h1>' + E(court.charAt(0).toUpperCase() + court.slice(1)) + '</h1>' + (sous ? '<p class="garde-sous">' + E(sous) + '</p>' : '') + '</div>' +
+           (meta.isometrie ? '<div class="garde-engin"><img alt="Vue isométrique de la maquette" src="' + E(meta.isometrie) + '"></div>' : '') +
            '<table class="garde-infos">' + [['Auteur', G.auteur], ['Référence', G.reference], ['Date', G.date || meta.date],
              ['Modèle', meta.modele]].filter(function (l) { return l[1]; }).map(function (l) {
              return '<tr><th>' + E(l[0]) + '</th><td>' + E(l[1]) + '</td></tr>';

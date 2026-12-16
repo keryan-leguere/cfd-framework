@@ -923,8 +923,8 @@ not part of the Bash framework's runtime:
     - **`01_EXEMPLE/MODELE_AERO/CARACTERISTIQUE_MODELE/`** (user request: the student rocket's
       « carte d'identité », a *functional* validation — does the model describe a rocket that is
       stable, trims, manoeuvres?). `caracteriser.py [--rapide] [--sections A…I] [--vehicule Y]
-      [--sortie D] [--sans-cao] [--sans-rapport] [--jobs N]` → `SORTIE/<section>/` (SVG+PNG),
-      `CARTE_IDENTITE.pdf` (`cfd_plot.pdf`), `RESUME.txt`. **Calls `calcul_aero` only, imports
+      [--sortie D] [--sans-cao] [--jobs N]` → `SORTIE/<section>/` (SVG+PNG), `CARTE_IDENTITE.html`,
+      `RESUME.txt` (no PDF: the report is composed in the site; the script's own PDF was dropped, user request). **Calls `calcul_aero` only, imports
       nothing from `VALIDATION/`** (user rule: validation checks the code, this looks at the rocket).
       Non-aero data in `vehicule.yaml` (configurations mass/CDG mm/inertia/ipropu, `gouvernes`
       stops, `structure.nz_max`, `propulsion`, `maquette` read with cfd-trajcast conventions +
@@ -972,6 +972,24 @@ not part of the Bash framework's runtime:
       the paper style's layout engine; margins then go through the **gridspec** — the placeholder
       engine left behind makes `subplots_adjust` a no-op. Tests: `tests/test_caracteristique_modele.py`
       (hand cases + quick end-to-end runs, skipped without the built module).
+      **Trajectory type** (`vehicule.yaml` `trajectoire:`, `carac/trajectoire.py`, a standalone copy of cfd-doe's
+      table, tested against it): an unconsumed coefficient and the figures of its driving variable are not
+      made (`Trajectoire.garder/active/tangage/lacet`, said in the bilan « Sans objet en … »).
+      **Trim** (`carac/equilibre.py`, rewritten; user: « trouver le braquage tel que Cl + Cm + Cn = 0 », read as **each**
+      consumed moment zero at once, never their algebraic sum): `resoudre_braquages(moments, n, grilles)` — per-axis
+      grid scan, root nearest zero deflection, Illinois refinement (a jump is not a root), then Newton on the coupled
+      axes; `equilibrer` re-calls the model and `Equilibre = OUI` iff every re-read |moment| ≤ `etude.tolerance_equilibre`
+      (1e-6); `blocage` names the others; an ineffective control against a non-zero moment is warned about. Stops =
+      `max |δ|/butée` over the controls. `E_EQUILIBRE/points_equilibres_<CONF>.csv`, family `07_EN_DERAPAGE`.
+      **Altitude / PP1–PP3 effects** (`Atelier._effet`): families `05_`/`06_` and `07_PPk`/`08_PPk`, only the
+      coefficients that change; when the model depends on altitude (`Aero.depend_de_l_altitude` returns the names), trim,
+      derivatives and modes are redone per altitude (`_groupes`, `_par_altitude`). `pp1..3` per configuration or
+      `etude.pp1`. **Out of domain** is judged only by `Aero.dans_domaine` (column `dans_domaine`): number 0 unless
+      `modele.domaines` names it, or `modele.hors_domaine`. Every `etude` grid is `{de, a, pas}` or a list; the hard-coded
+      incidences became keys (`alpha_braquage`, `alpha_lacet`, `braquage_polaires`, `alpha_equilibre`…). A curve of ≤ 15
+      points (`POINTS_MARQUES`) keeps cfd-plot's default markers, in the site too. `DOC/CARTE_IDENTITE_A3.pdf` is the
+      two-sided A3 (use / inner workings; source `carte_identite_a3.html`, command in its header): update it when a
+      YAML key, option or the trim algorithm changes.
       **Analysis site** (user request: « comme pour la validation logicielle, un site internet en full
       html/css/js ») — `SORTIE/CARTE_IDENTITE.html`, written by default; `--site-seul` computes and writes
       only it (30 s, no figure), `--sans-site` skips it. The page engine is in the package
@@ -993,7 +1011,8 @@ not part of the Bash framework's runtime:
       minus framing, numbered **pins** on curves and maps, report basket, computed additions) in
       `localStorage`, and in `SORTIE/ANNOTATIONS.json` when served. **PDF export** (`60_rapport.js`):
       editable cover, contents, one transition page per section, one view per A4 page re-rendered by the UI
-      at page width without controls, with its comment and pins; the browser prints (`@page A4`).
+      at page width without controls, with its comment and pins; the browser prints (`@page A4`). The cover has a colour
+      band and the CAD in true isometric view (`silhouette.isometrie` → `isometrie` data URL, optional).
       **`--servir` / `--servir-seul [--port N]`** (`carac/serveur.py`, stdlib `ThreadingHTTPServer` on
       127.0.0.1, model calls serialised, POST needs `application/json` so cross-site forms can't):
       `api/etat`, `api/calcul` (`{conf, fixes, points, colonnes}` → columns; neutral → configuration →

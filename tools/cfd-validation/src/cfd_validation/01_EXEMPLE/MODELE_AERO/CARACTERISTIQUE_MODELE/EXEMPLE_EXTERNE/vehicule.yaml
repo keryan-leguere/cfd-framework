@@ -10,6 +10,8 @@ modele:
   version: "0.1"
   domaines: {1: subsonique, 2: supersonique}
 
+trajectoire: 5DOF        # ce modèle n'a pas de braquage en roulis
+
 configurations:
   PLEIN:
     libelle: "Décollage"

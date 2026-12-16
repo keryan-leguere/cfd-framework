@@ -74,7 +74,8 @@ class Source:
     version: str = ""
     origine: str = ""  # d'où il vient, pour l'affichage
     x_ref: float | None = None  # point de référence des moments, m depuis le nez ; None : inconnu
-    domaines: dict[int, str] = field(default_factory=dict)  # {iDomai: nom}, sans le 0
+    domaines: dict[int, str] = field(default_factory=dict)  # {iDomai: nom}, sans les numéros hors domaine
+    hors_domaine: tuple[int, ...] = (0,)  # les iDomai qui veulent dire « hors domaine »
     bornes: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)  # par ENTREES
     ignores: tuple[str, ...] = ()
     dispersee: Callable[[Any, int, int | None], Any] | None = None
@@ -117,7 +118,7 @@ def depuis_dossier(dossier: Path, declare: Mapping[str, Any] | None = None) -> S
         fonction=modele.calcul_aero, l_ref=float(defauts["lref"]), s_ref=float(defauts["sref"]),
         nom=elem.NOM, version=elem.VERSION, origine=f"module {elem.bibliotheque.__name__}",
         x_ref=round(float(defauts["xref"]) - modele.X_NEZ, 9) if "xref" in defauts else None,
-        domaines={n: nom for n, nom in modele.DOMAINES.items() if n},
+        **lire_domaines(declare or {}, modele.DOMAINES),
         bornes={n: (bas, haut) for n, (_, bas, haut, _) in modele.PARAMETRES.items()},
         ignores=tuple(modele.PARAMETRES_IGNORES),
         dispersee=(lambda df, n, graine: modele.calcul_aero(df, n, graine=graine)) if elem.DISPERSIONS else None,
@@ -154,9 +155,25 @@ def depuis_fonction(fichier: Path, nom: str, declare: Mapping[str, Any]) -> Sour
         fonction=fonction, l_ref=float(declare["lref"]), s_ref=float(declare["sref"]),
         nom=str(declare.get("nom") or fichier.stem), version=str(declare.get("version") or ""),
         origine=f"{fichier.name}:{nom}", x_ref=None if declare.get("xref") is None else float(declare["xref"]),
-        domaines={int(k): str(v) for k, v in (declare.get("domaines") or {}).items() if int(k)},
+        **lire_domaines(declare),
         dispersee=dispersee, en_plus=lire_en_plus(declare),
     )
+
+
+def lire_domaines(declare: Mapping[str, Any], du_modele: Mapping[int, str] | None = None) -> dict[str, Any]:
+    """``domaines`` et ``hors_domaine`` de la ``Source``, d'après ``vehicule.yaml`` puis le modèle.
+
+    Les noms du YAML l'emportent, numéro par numéro, sur ceux du modèle. Un numéro est **hors domaine**
+    s'il est dans ``hors_domaine`` (YAML, qui décide alors seul) ; sinon, s'il porte un nom qui commence
+    par « hors » ; sinon, 0 quand personne ne l'a nommé. Un 0 nommé « subsonique » est donc un domaine
+    comme un autre.
+    """
+    noms = {int(k): str(v) for k, v in {**(du_modele or {}), **{int(k): v for k, v in (declare.get("domaines") or {}).items()}}.items()}
+    if "hors_domaine" in declare:
+        hors = {int(k) for k in declare["hors_domaine"]}
+    else:
+        hors = {n for n, nom in noms.items() if nom.strip().lower().startswith("hors")} | ({0} - set(noms))
+    return {"domaines": {n: nom for n, nom in noms.items() if n not in hors}, "hors_domaine": tuple(sorted(hors))}
 
 
 def lire_en_plus(declare: Mapping[str, Any]) -> tuple[str, ...]:

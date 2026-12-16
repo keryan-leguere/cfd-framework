@@ -39,7 +39,7 @@ AMORTISSEMENT = ("Clp", "CYr", "Cmq", "CNq", "Cnr", "Cmap", "Cnbp")
 
 
 def derivees(aero: Any, base: dict[str, Any], machs: np.ndarray, altitude: float = 0.0,
-             *, ignorer: tuple[str, ...] = ("dl",)) -> pd.DataFrame:
+             *, ignorer: tuple[str, ...] = ()) -> pd.DataFrame:
     """Les dérivées de stabilité le long d'un balayage de Mach, au point ``base``.
 
     Une ligne par Mach. Dérivées d'angles par **degré**, d'amortissement par **radian
@@ -68,7 +68,7 @@ def derivees(aero: Any, base: dict[str, Any], machs: np.ndarray, altitude: float
         diff = (plus[coeff_de[nom]] - moins[coeff_de[nom]]).reindex(machs).to_numpy()
         out[nom] = diff / pas_de[nom]
     centre = aero.calculer(aero.plan({**base, "altitude": altitude}, mach=machs))
-    for nom in (*AMORTISSEMENT, "idomai"):
+    for nom in (*AMORTISSEMENT, "idomai", "dans_domaine"):
         out[nom] = centre[nom].to_numpy()
     out["lref"] = aero.l_ref
     return out

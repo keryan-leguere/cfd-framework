@@ -17,6 +17,31 @@
     return CFDI.fmt(v, n || 4).replace('.', ',').replace(/-/g, '−');
   };
 
+  /** Valeurs distinctes d'une liste de nombres, triées. */
+  CFDI.unique = function (v) {
+    return v.filter(function (x, i) { return v.indexOf(x) === i; }).sort(function (a, b) { return a - b; });
+  };
+
+  /**
+   * La colonne col d'une table au point v, sur 1 à 3 axes : linéaire en chacun. Le troisième (l'altitude,
+   * quand le modèle en dépend) se lit entre ses deux niveaux voisins, borné aux extrêmes.
+   */
+  CFDI.lireTable = function (s, axes, col, v) {
+    if (axes.length === 1) return CFDI.lire(s.col[axes[0]], s.col[col], v[axes[0]]);
+    if (axes.length === 2) return CFDI.bilineaire(CFDI.grille(s, axes[0], axes[1], col), v[axes[0]], v[axes[1]]);
+    var niveaux = CFDI.unique(s.col[axes[2]]), z = Math.min(Math.max(v[axes[2]], niveaux[0]), niveaux[niveaux.length - 1]), i = 0;
+    while (i < niveaux.length - 2 && niveaux[i + 1] <= z) i++;
+    function a(niveau) {
+      var lignes = [], c = {};
+      s.col[axes[2]].forEach(function (x, k) { if (x === niveau) lignes.push(k); });
+      [axes[0], axes[1], col].forEach(function (n) { c[n] = lignes.map(function (k) { return s.col[n][k]; }); });
+      return CFDI.lireTable({ conf: s.conf, col: c }, axes.slice(0, 2), col, v);
+    }
+    if (niveaux.length === 1) return a(niveaux[0]);
+    var f = (z - niveaux[i]) / (niveaux[i + 1] - niveaux[i]), bas = f < 1 ? a(niveaux[i]) : 0, haut = f > 0 ? a(niveaux[i + 1]) : 0;
+    return CFDI.fini(bas) && CFDI.fini(haut) ? bas + f * (haut - bas) : null;
+  };
+
   /** Valeurs distinctes et triées d'une colonne, toutes sources confondues. */
   CFDI.valeurs = function (sources, col) {
     var vus = {}, v = [];

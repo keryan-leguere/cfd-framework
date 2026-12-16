@@ -34,6 +34,7 @@ from . import performances as pf
 from . import site
 from . import specs as sp
 from . import stabilite as st
+from .aero import NOMS
 
 #: Sections, dans l'ordre du rapport : (dossier, titre, légende de la page de garde).
 SECTIONS = (
@@ -48,6 +49,10 @@ SECTIONS = (
     ("H_PERFORMANCES", "Performances", "Traînée, excès de poussée, finesse max, Breguet, planée"),
     ("I_DISPERSIONS", "Dispersions", "Polaires dispersées (i_disp = 1)"),
 )
+
+#: Une courbe d'au plus ce nombre de points porte ses marqueurs (le rond blanc de cfd-plot) : on voit ce
+#: qui est calculé. Au-delà, ils se touchent et cachent la courbe.
+POINTS_MARQUES = 15
 
 #: Notes du sous-titre, par grandeur : ce qu'il faut savoir pour lire la courbe.
 NOTES = (
@@ -70,7 +75,6 @@ NOTES = (
     ("x_cp", "x depuis le nez, vers l'avant"),
     ("nz_eq", "nz = q·S·CN_eq / (m·g0)"),
     ("nz_eq_max", "dans la butée en tangage et le domaine du modèle"),
-    ("dm_eq", "Cm(α, δm_eq) = 0 au CDG"),
     ("exces", "poussée constante, α = 0"),
     ("portee_breguet_km", "R = V·Isp·f·ln(m0/m1), en palier"),
     ("distance_planee_km", "d = Z·f_max"),
@@ -79,10 +83,9 @@ NOTES = (
 
 @dataclass
 class Bilan:
-    """Ce qu'une section a produit : fichiers, pages du rapport, chiffres clés."""
+    """Ce qu'une section a produit : fichiers, chiffres clés."""
 
     fichiers: list[Path] = field(default_factory=list)
-    pages: list[Path] = field(default_factory=list)
     chiffres: list[tuple[str, str]] = field(default_factory=list)
 
     def chiffre(self, libelle: str, valeur: str) -> None:
@@ -116,7 +119,7 @@ class Atelier:
                  n_jobs: int = -1, avertir: Callable[[str, str], None] | None = None, figures: bool = True) -> None:
         self.v, self.aero, self.sil, self.racine = v, aero, silhouette, Path(racine)
         self.g = v.grilles
-        self.formats = tuple(dict.fromkeys((*formats, "png")))  # le PNG sert au rapport PDF et au contrôle
+        self.formats = tuple(dict.fromkeys(formats))
         self.n_jobs = (os.cpu_count() or 1) if n_jobs < 0 else max(1, n_jobs)
         self.avertir = avertir or (lambda s, m: None)
         #: ``False`` : tout est calculé et noté pour le site, aucune figure n'est tracée
@@ -127,11 +130,46 @@ class Atelier:
         self._cache: dict[str, Any] = {}
         #: tous les coefficients aéro du modèle (forme standard et ``coefficients_en_plus``)
         self.coefficients = sp.coefficients(aero.source.en_plus)
+        self.t = v.trajectoire
+        #: l'altitude des figures qui ne la balaient pas
+        self.z = float(self.g.altitude_reference)
+        self.bases = [self.base(c) for c in self.confs] or [{"altitude": self.z}]
         machs = np.asarray(self.g.mach, dtype=float)
-        self.domaines = hb.Domaines(tuple(machs), tuple(int(i) for i in aero.domaine_mach(machs)),
-                                    tuple(sorted({0: "hors domaine", **aero.domaines}.items())))
+        #: coefficients qui changent avec l'altitude ; vide : un équilibre par Mach sert à toutes les altitudes
+        self.selon_z = aero.depend_de_l_altitude(machs, (*self.g.altitudes, float(self.g.altitude_carte[0]), float(self.g.altitude_carte[-1])),
+                                                 self.bases)
+        numeros = tuple(int(i) for i in aero.domaine_mach(machs, self.bases))
+        hors = tuple(sorted({i for i in numeros if not aero.dans_domaine(np.array([i]))[0]} | set(aero.hors_domaine)))
+        self.domaines = hb.Domaines(tuple(machs), numeros,
+                                    tuple(sorted({**dict.fromkeys(hors, "hors domaine"), **aero.domaines}.items())), hors=hors)
 
     # -- outils ------------------------------------------------------------------
+
+    def base(self, c: Any) -> dict[str, Any]:
+        """Les entrées constantes d'une configuration : CDG, propulsion, PP1 à PP3, altitude de référence."""
+        return {**self.aero.config(c), "altitude": self.z}
+
+    def _sans_objet(self, section: str, quoi: str) -> None:
+        self._bilan(section).chiffre(f"Sans objet en {self.t.nom}", quoi)
+
+    @property
+    def _altitude_dite(self) -> float | None:
+        """L'altitude à écrire sur les figures : seulement quand elle change quelque chose à lire."""
+        return self.z if self.selon_z or self.z != 0.0 else None
+
+    @staticmethod
+    def _marquer(sources: dict[str, Any], x: dict[str, Any], fp: dict[str, Any] | None) -> dict[str, Any]:
+        """Peu de points par courbe : les marqueurs par défaut de cfd-plot ; sinon une courbe nue."""
+        abscisse = next(iter(x.values()))["col_name"]
+        n = 0
+        for s in sources.values():
+            df = s["df"]
+            cles = [k for k in (fp or {}) if k in df]
+            tailles = df.groupby(cles)[abscisse].nunique() if cles else [df[abscisse].nunique()]
+            n = max(n, *map(int, tailles)) if len(tailles) else n
+        if n > POINTS_MARQUES:
+            return sources
+        return {k: {c: v for c, v in s.items() if c != "marker"} for k, s in sources.items()}
 
     def _dossier(self, section: str) -> Path:
         self.site.oublier(section)
@@ -169,12 +207,14 @@ class Atelier:
                  fp: dict[str, Any] | None = None, *, crochets: Sequence[Any] = (), superpose: str | None = None,
                  notes: tuple[tuple[str, str], ...] = NOTES, max_superpose: int = 6,
                  tirages: dict[str, pd.DataFrame] | None = None) -> list[Path]:
-        """``batch_plot`` d'une famille ; la planche superposée (``superpose``) va au rapport.
+        """``batch_plot`` d'une famille : ce que la trajectoire ne consomme pas est retiré de ``y``.
 
         ``max_superpose`` : courbes par planche superposée au-delà desquelles elle est paginée ;
         ``tirages`` : les tables dispersées, pour le site (les figures les reçoivent par leur crochet).
         """
-        if not sources:
+        y = self.t.garder(y)
+        sources = {k: s for k, s in sources.items() if len(s["df"])}
+        if not sources or not y:
             return []
         vides = self._vides(sources, y)
         famille = self.site.ajouter("courbes", section, sous, sources, y, x, fp, crochets=crochets, notes=notes,
@@ -188,21 +228,23 @@ class Atelier:
         if superpose:
             fold = FoldSpec(kind="context", layout="overlay", over=(superpose,), folder="SUPERPOSITION",
                             max_panels=max_superpose)
-        hooks = [*crochets, en.Entete(notes=notes, superpose=(superpose,) if superpose else ())]
+        sources = self._marquer(sources, x, fp)
+        hooks = [*crochets, en.Entete(notes=notes, superpose=(superpose,) if superpose else (), altitude=self._altitude_dite)]
         hooks = [h for h in hooks if not isinstance(h, hb.Encart)] + [h for h in hooks if isinstance(h, hb.Encart)]
         ecrits = batch_plot(configuration_dict=sources, y_axis_dict=y, sweep_dict=x,
                             flight_point_dict=fp if fp is not None else {},
                             output_base=self.racine / section / sous, style_profile="paper", formats=self.formats,
                             on_before_save=hooks, report=False, n_jobs=self.n_jobs, fold=fold)
         self.site.figures(famille, y, ecrits, fp, self.racine / section / sous)
-        return self._enregistrer(section, ecrits, prefere="SUPERPOSITION" if superpose else None)
+        return self._enregistrer(section, ecrits)
 
     def _cartes(self, section: str, sous: str, sources: dict[str, Any], y: dict[str, Any], x: dict[str, Any],
                 paire: tuple[str, str], fp: dict[str, Any] | None = None, *, crochets: Sequence[Any] = (),
                 delta: bool = False, manquant: str | None = None, non_equilibre: str | None = None,
                 lignes_tous: int = 1, legende: str | None = None) -> list[Path]:
         """batch_carto avec niveaux ronds ; ``lignes_tous`` = une iso-ligne étiquetée toutes les n bandes."""
-        if not sources:
+        y = self.t.garder(y)
+        if not sources or not y:
             return []
         vides = self._vides(sources, y)
         famille = self.site.ajouter("carte", section, sous, sources, y, {paire[0]: x[paire[0]]}, fp,
@@ -231,6 +273,8 @@ class Atelier:
             legendes.append(f"croisillons : {non_equilibre}")
         if legende:
             legendes.append(legende)
+        if self._altitude_dite is not None and "altitude" not in paire and "altitude" not in (fp or {}):
+            legendes.append(en.conditions({"altitude": self.z}))
         if legendes:
             carto["subtitle"] = " · ".join(legendes)
         ecrits = batch_carto(configuration_dict=sources, y_axis_dict=y, sweep_dict=x,
@@ -317,14 +361,9 @@ class Atelier:
         return DeltaSpec(levels=remplissage, line_levels=lignes, bound=max(abs(remplissage[0]), remplissage[-1]),
                          clabel_fmt=sp.etiquette, extend="neither")
 
-    def _enregistrer(self, section: str, ecrits: Sequence[Path], prefere: str | None = None) -> list[Path]:
-        bilan = self._bilan(section)
+    def _enregistrer(self, section: str, ecrits: Sequence[Path]) -> list[Path]:
         ecrits = [Path(p) for p in ecrits]
-        bilan.fichiers.extend(ecrits)
-        png = sorted(p for p in ecrits if p.suffix == ".png")
-        if prefere and any(prefere in p.parts for p in png):
-            png = [p for p in png if prefere in p.parts]
-        bilan.pages.extend(png)
+        self._bilan(section).fichiers.extend(ecrits)
         return ecrits
 
     def _sauver(self, section: str, dessin: Callable[[], Any], nom: str) -> list[Path]:
@@ -341,21 +380,43 @@ class Atelier:
 
     # -- tables partagées ----------------------------------------------------------
 
-    def derivees(self, c: Any) -> pd.DataFrame:
-        cle = f"der_{c.nom}"
+    def derivees(self, c: Any, altitudes: Sequence[float] | None = None) -> pd.DataFrame:
+        """Dérivées, foyers et marges le long du Mach, à l'altitude de référence.
+
+        ``altitudes`` : à chacune d'elles si les coefficients en dépendent ; sinon la même table sert à toutes.
+        """
+        zs = tuple(float(z) for z in altitudes) if altitudes is not None and self.selon_z else (self.z,)
+        cle = f"der_{c.nom}_{zs}"
         if cle not in self._cache:
-            d = st.foyers(st.derivees(self.aero, self.aero.config(c), np.asarray(self.g.mach)), c.xg)
+            ignorer = tuple(court for court, nom in NOMS.items() if nom in self.aero.source.ignores)
+            d = pd.concat([st.derivees(self.aero, self.base(c), np.asarray(self.g.mach), z, ignorer=ignorer) for z in zs],
+                          ignore_index=True)
+            d = st.foyers(d, c.xg)
             d["Cmq_tot"] = d["Cmq"] + d["Cmap"]
             d["configuration"] = c.nom
             self._cache[cle] = d
         return cast(pd.DataFrame, self._cache[cle])
 
-    def equilibre(self, c: Any) -> pd.DataFrame:
-        cle = f"eq_{c.nom}"
+    def equilibrer(self, c: Any, machs: Any, alphas: Any, *, betas: Any = (0.0,), altitudes: Sequence[float] | None = None) -> pd.DataFrame:
+        """``equilibre.equilibrer`` avec ce que dit vehicule.yaml : moments de la trajectoire, grilles, butées, tolérance."""
+        return eqm.equilibrer(self.aero, self.base(c), machs, alphas, self.t.axes_equilibre,
+                              {g: self.g.braquages(g) for g in eqm.GOUVERNES}, self.v.butees, betas=betas,
+                              altitudes=(self.z,) if altitudes is None else altitudes,
+                              tolerance=self.g.tolerance_equilibre, nom=c.nom)
+
+    def equilibre(self, c: Any, altitudes: Sequence[float] | None = None) -> pd.DataFrame:
+        """Les points équilibrés (Mach × α, β = 0) à l'altitude de référence ; ``altitudes`` : comme ``derivees``."""
+        zs = tuple(float(z) for z in altitudes) if altitudes is not None and self.selon_z else None
+        cle = f"eq_{c.nom}_{zs}"
         if cle not in self._cache:
-            alphas = self.g.alpha[self.g.alpha >= 0.0]
-            self._cache[cle] = eqm.equilibrer(self.aero, c, np.asarray(self.g.mach), alphas, self.g.braquage,
-                                              self.v.butee_dm)
+            self._cache[cle] = self.equilibrer(c, np.asarray(self.g.mach), self.g.alphas_equilibre, altitudes=zs)
+        return cast(pd.DataFrame, self._cache[cle])
+
+    def palier(self, c: Any) -> pd.DataFrame:
+        """Le vol en palier sur la carte Mach × altitude."""
+        cle = f"palier_{c.nom}"
+        if cle not in self._cache:
+            self._cache[cle] = eqm.palier(self.equilibre(c, self.g.altitude_carte), c, self.q(carte=True), self.aero.s_ref, self.v.butees)
         return cast(pd.DataFrame, self._cache[cle])
 
     def q(self, carte: bool = False) -> pd.DataFrame:
@@ -369,7 +430,7 @@ class Atelier:
         if "pol_a" not in self._cache:
             tables = {}
             for c in self.confs:
-                t = self.aero.calculer(self.aero.plan(self.aero.config(c), mach=self.g.mach_polaires,
+                t = self.aero.calculer(self.aero.plan(self.base(c), mach=self.g.mach_polaires,
                                                       alpha=self.g.alpha))
                 t["x_cp"] = st.centre_de_poussee(t, c.xg, self.aero.l_ref)
                 tables[c.nom] = t
@@ -396,24 +457,32 @@ class Atelier:
         fp = {"mach": sp.FP_MACH}
         coeffs = self.coefficients
         zeros = _zeros()
-        tables = self.polaires_alpha()
-        self._courbes(s, "01_INCIDENCE", self._sources(tables), {**coeffs, **sp.AXES_AERO},
-                      {"alpha": sp.ALPHA}, fp, superpose="mach", crochets=[zeros, *self._encart(("Cm",))],
-                      notes=_notes(("CY", "Cl", "Cn"), "β = 0, braquages nuls"))
-        beta = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=g.alpha_derapage, beta=g.beta))
-                for c in self.confs}
-        self._courbes(s, "02_DERAPAGE", self._sources(beta), dict(coeffs), {"beta": sp.BETA},
-                      {"mach": sp.FP_MACH, "alpha": sp.FP_ALPHA}, superpose="mach", crochets=[zeros])
+        if self.t.active("alpha"):
+            self._courbes(s, "01_INCIDENCE", self._sources(self.polaires_alpha()), {**coeffs, **sp.AXES_AERO},
+                          {"alpha": sp.ALPHA}, fp, superpose="mach", crochets=[zeros, *self._encart(("Cm",))],
+                          notes=_notes(("CY", "Cl", "Cn"), "β = 0, braquages nuls"))
+        else:
+            self._sans_objet(s, "polaires et cartes en incidence")
+        if self.t.active("beta"):
+            beta = {c.nom: a.calculer(a.plan(self.base(c), mach=g.mach_polaires, alpha=g.alpha_derapage, beta=g.beta))
+                    for c in self.confs}
+            self._courbes(s, "02_DERAPAGE", self._sources(beta), dict(coeffs), {"beta": sp.BETA},
+                          {"mach": sp.FP_MACH, "alpha": sp.FP_ALPHA}, superpose="mach", crochets=[zeros])
+        else:
+            self._sans_objet(s, "polaires en dérapage")
         from cfd_plot import ZoomSpec
 
-        ca0 = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach)) for c in self.confs}
+        ca0 = {c.nom: a.calculer(a.plan(self.base(c), mach=g.mach)) for c in self.confs}
         mach_zoom = {**sp.MACH, "zoom": ZoomSpec(xlim=(0.7, 1.3), name="TRANSSONIQUE", label="Zoom transsonique")}
         self._courbes(s, "03_MACH", self._sources(ca0), {"CA0": sp.CA0, **{k: v for k, v in coeffs.items() if k != "CA"}},
                       {"mach": mach_zoom}, crochets=[self.domaines, zeros],
                       notes=_notes(("CA0", *coeffs), "α = β = 0, braquages nuls ; propulsion de chaque configuration"))
-        carte = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach, alpha=g.alpha)) for c in self.confs}
-        self._cartes(s, "04_CARTES", self._sources(carte), dict(coeffs), {"mach": sp.MACH, "alpha": sp.ALPHA},
-                     ("mach", "alpha"), delta=True)
+        if self.t.active("alpha"):
+            carte = {c.nom: a.calculer(a.plan(self.base(c), mach=g.mach, alpha=g.alpha)) for c in self.confs}
+            self._cartes(s, "04_CARTES", self._sources(carte), dict(coeffs), {"mach": sp.MACH, "alpha": sp.ALPHA},
+                         ("mach", "alpha"), delta=True)
+        self._effet_altitude(s)
+        self._effets_propulsion(s)
         b = self._bilan(s)
         for c in self.confs:
             t = ca0[c.nom]
@@ -422,40 +491,132 @@ class Atelier:
                     b.chiffre(f"CA0 {c.nom} M {en.nombre(m)}", f"{t.loc[np.isclose(t['mach'], m), 'CA'].iloc[0]:.3f}")
         return b
 
+    def _effet_altitude(self, section: str) -> None:
+        """Les coefficients en fonction de l'altitude : ``etude.effet_altitude`` (auto, oui, non)."""
+        choix = self.g.effet_altitude
+        if choix == "non":
+            return
+        if not self.selon_z:
+            self._bilan(section).chiffre("Effet d'altitude", "aucun coefficient ne dépend de l'altitude, à Mach donné")
+            if choix == "auto":
+                return
+        self._effet(section, "altitude", "05_ALTITUDE_EN_ABSCISSE", "06_ALTITUDE_POLAIRES", sp.ALTITUDE, sp.FP_ALTITUDE,
+                    self.g.altitude_carte, self.g.altitudes, tout=choix == "oui", seuil=1e-9)
+
+    def _effets_propulsion(self, section: str) -> None:
+        """Les coefficients en fonction de PP1, PP2, PP3 : ``etude.pp1``… ou, à défaut, les valeurs des configurations."""
+        declarees = dict(self.g.pp)
+        for k in ("pp1", "pp2", "pp3"):
+            nom = k.upper()
+            valeurs = declarees.get(k) or tuple(sorted({float(getattr(c, k)) for c in self.confs} - {0.0}))
+            if not any(valeurs):
+                continue  # tout à zéro : ce paramètre ne sert pas
+            if nom in self.aero.source.ignores:
+                self.avertir("modele", f"{nom} déclaré dans vehicule.yaml, mais ce modèle ne l'utilise pas : sans effet")
+                continue
+            if len(valeurs) < 2:
+                self._bilan(section).chiffre(f"Effet de {nom}", f"une seule valeur ({valeurs[0]:g}) : donner etude.{k} pour le tracer")
+                continue
+            self._effet(section, k, f"07_{nom}_EN_ABSCISSE", f"08_{nom}_POLAIRES", sp.PP[k], sp.FP_PP[k], valeurs, valeurs)
+
+    def _effet(self, section: str, variable: str, en_abscisse: str, en_polaires: str, x: dict[str, Any], fp: dict[str, Any],
+               fines: Sequence[float] | np.ndarray, courbes: Sequence[float], *, tout: bool = False, seuil: float = 1e-12) -> None:
+        """L'effet d'un paramètre, sur les seuls coefficients qu'il change (``tout`` : sur tous).
+
+        Deux familles : le paramètre en abscisse (valeurs ``fines``), une courbe par incidence ; les
+        polaires en incidence, une courbe par valeur de ``courbes``.
+        """
+        a, g = self.aero, self.g
+        en_incidence = self.t.active("alpha")
+        alphas = g.alpha_effets if en_incidence else (0.0,)
+        lu = {c.nom: a.calculer(a.plan({k: v for k, v in self.base(c).items() if k != variable},
+                                       mach=g.mach_polaires, alpha=alphas, **{variable: fines})) for c in self.confs}
+        y = self.t.garder({**self.coefficients, **sp.AXES_AERO})
+        changent = {k: s for k, s in y.items() if self._depend_de(lu, s["col_name"], variable, ("mach", "alpha"), seuil)}
+        nom = x["symbol"].strip("$")
+        self._bilan(section).chiffre(f"Coefficients qui dépendent de {nom}", ", ".join(changent) or "aucun")
+        y = y if tout else changent
+        if not y:
+            return
+        self._courbes(section, en_abscisse, self._sources(lu), y, {variable: x}, {"mach": sp.FP_MACH, "alpha": sp.FP_ALPHA},
+                      superpose="alpha")
+        if en_incidence:
+            polaires = {c.nom: a.calculer(a.plan({k: v for k, v in self.base(c).items() if k != variable}, mach=g.mach_polaires,
+                                                 alpha=g.alpha, **{variable: list(courbes)})) for c in self.confs}
+            self._courbes(section, en_polaires, self._sources(polaires), y, {"alpha": sp.ALPHA}, {"mach": sp.FP_MACH, variable: fp},
+                          superpose=variable, max_superpose=max(6, len(courbes)), crochets=[_zeros()])
+
     # -- C. gouvernes ------------------------------------------------------------------------
 
     def gouvernes(self) -> Bilan:
         s = "C_GOUVERNES"
         self._dossier(s)
+        b = self._bilan(s)
+        noms = {"dm": "braquage en tangage", "dn": "braquage en lacet", "dl": "braquage en roulis"}
+        inactives = [noms[g] for g in ("dm", "dn", "dl") if not self.t.active(g)]
+        if inactives:
+            self._sans_objet(s, ", ".join(inactives))
+        if self.t.active("dm"):
+            self._gouverne_tangage(s)
+        if self.t.active("dn"):
+            self._gouverne_laterale(s, "dn", "02_LACET", sp.DN)
+            # constat fonctionnel : le braquage en lacet agit-il sur le lacet ?
+            amplitude = self._amplitude(self._cache["dn"][self.confs[0].nom], "Cn", "dn")
+            b.chiffre("Effet de δn sur Cn (max sur les balayages)", "0 (aucun effet)" if amplitude == 0.0 else f"{amplitude:.2e}")
+            if amplitude < 1e-12:
+                self.avertir("gouvernes", "δn n'a aucun effet sur Cn dans ce modèle : à vérifier dans les tables")
+        if self.t.active("dl"):
+            if "DL" in self.aero.source.ignores:
+                b.chiffre("Braquage en roulis", "DL n'est pas pris en compte par ce modèle : pas de figure")
+            else:
+                self._gouverne_laterale(s, "dl", "05_ROULIS", sp.DL)
+                amplitude = self._amplitude(self._cache["dl"][self.confs[0].nom], "Cl", "dl")
+                if amplitude < 1e-12:
+                    self.avertir("gouvernes", "δl n'a aucun effet sur Cl dans ce modèle : à vérifier dans les tables")
+        return b
+
+    @staticmethod
+    def _amplitude(t: pd.DataFrame, colonne: str, gouverne: str) -> float:
+        autres = ["mach", "alpha", "beta"]
+        ecart = t.groupby(autres)[colonne].agg(lambda x: x.max() - x.min()).max()
+        return float(ecart) if np.isfinite(ecart) else 0.0
+
+    def _gouverne_laterale(self, s: str, gouverne: str, dossier: str, x: dict[str, Any]) -> None:
+        """Tous les coefficients en δn ou en δl, à α = ``alpha_lacet``, aux dérapages ``beta_braquage``."""
+        a, g, butee = self.aero, self.g, self.v.butees.get(gouverne)
+        betas = g.beta_braquage if self.t.active("beta") else (0.0,)
+        tables = {c.nom: a.calculer(a.plan(self.base(c), mach=g.mach_polaires, alpha=g.alpha_lacet, beta=betas,
+                                           **{gouverne: self._braquages(butee, gouverne)})) for c in self.confs}
+        self._cache[gouverne] = tables
+        self._courbes(s, dossier, self._sources(tables), dict(self.coefficients), {gouverne: x},
+                      {"mach": sp.FP_MACH, "beta": sp.FP_BETA}, superpose="beta",
+                      notes=_notes(tuple(self.coefficients), f"α = {en.nombre(g.alpha_lacet)}°"),
+                      crochets=[*([hb.Butees(butee, x_keys=(gouverne,))] if butee else []), _zeros()])
+
+    def _gouverne_tangage(self, s: str) -> None:
         a, g = self.aero, self.g
         butee = self.v.butee_dm
         crochets_dm = [hb.Butees(butee, x_keys=("dm",))] if butee else []
-        butee_dn = self.v.butees.get("dn")
-        braquages_dm, braquages_dn = self._braquages(butee), self._braquages(butee_dn)
+        braquages_dm = self._braquages(butee)
         dm = {}
         for c in self.confs:
-            t = a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=[0.0, 5.0, 10.0], dm=braquages_dm))
+            t = a.calculer(a.plan(self.base(c), mach=g.mach_polaires, alpha=g.alpha_braquage, dm=braquages_dm))
             t["dCm_dm"] = t["Cm"] - t.groupby(["mach", "alpha"])["Cm"].transform(
                 lambda serie, t=t: serie[t.loc[serie.index, "dm"] == 0.0].iloc[0])
             dm[c.nom] = t
         coeffs = self.coefficients
-        zeros = _zeros()
         self._courbes(s, "01_TANGAGE", self._sources(dm), {**coeffs, "dCm_dm": sp.DCM_DM},
                       {"dm": sp.DM}, {"mach": sp.FP_MACH, "alpha": sp.FP_ALPHA}, superpose="alpha",
-                      crochets=[*crochets_dm, zeros])
-        dn = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=5.0, beta=[0.0, 5.0], dn=braquages_dn))
-              for c in self.confs}
-        self._courbes(s, "02_LACET", self._sources(dn), dict(coeffs),
-                      {"dn": sp.DN}, {"mach": sp.FP_MACH, "beta": sp.PDV(r"$\beta$", "BETA", "°")},
-                      superpose="beta", notes=_notes(tuple(coeffs), "α = 5°"),
-                      crochets=[*([hb.Butees(butee_dn, x_keys=("dn",))] if butee_dn else []), zeros])
-        # polaires en incidence, une courbe par braquage en tangage (planche repliée par δm, une par Mach)
-        niveaux = ([float(v) for v in braquages_dm] if g.braquages_extremes
+                      crochets=[*crochets_dm, _zeros()])
+        # polaires en incidence, une courbe par braquage en tangage (planche repliée par δm, une par Mach) :
+        # les braquages de vehicule.yaml, sinon min, nul et max en --rapide, sinon les multiples de 5°
+        niveaux = (list(g.braquage_polaires) if g.braquage_polaires is not None
+                   else [float(v) for v in braquages_dm] if g.braquages_extremes
                    else self._niveaux_braquage(g.braquage, butee))
-        polaires = {c.nom: a.calculer(a.plan(a.config(c), mach=g.mach_polaires, alpha=g.alpha, dm=niveaux))
+        polaires = {c.nom: a.calculer(a.plan(self.base(c), mach=g.mach_polaires, alpha=g.alpha, dm=niveaux))
                     for c in self.confs}
         # seules les grandeurs que δm fait bouger : sinon les courbes se confondent et la planche trompe
-        candidates = {**coeffs, "finesse": sp.FINESSE}
+        candidates = self.t.garder({**coeffs, "finesse": sp.FINESSE})
         sans_effet = [cle for cle in candidates if not self._depend_de(polaires, cle, "dm", ("mach", "alpha"))]
         tracees = {cle: spec for cle, spec in candidates.items() if cle not in sans_effet}
         if tracees:
@@ -463,32 +624,23 @@ class Atelier:
                           {"mach": sp.FP_MACH, "dm": sp.FP_DM}, superpose="dm", max_superpose=len(niveaux),
                           crochets=[hb.Reperes((("Cm", ((0.0, ""),)), ("CN", ((0.0, ""),)))),
                                     *self._encart(("Cm",))])
+        if sans_effet:
+            self._bilan(s).chiffre("Sans effet de δm (polaires en α non tracées)", ", ".join(sans_effet))
         carte = {}
         for c in self.confs:
-            t = a.calculer(a.plan(a.config(c), mach=g.mach, dm=braquages_dm))
+            t = a.calculer(a.plan(self.base(c), mach=g.mach, dm=braquages_dm))
             t["dCm_dm"] = t["Cm"] - t.groupby("mach")["Cm"].transform(
                 lambda serie, t=t: serie[t.loc[serie.index, "dm"] == 0.0].iloc[0])
             carte[c.nom] = t
         self._cartes(s, "04_CARTES", self._sources(carte), {"dCm_dm": sp.DCM_DM}, {"mach": sp.MACH, "dm": sp.DM},
                      ("mach", "dm"))
-        # constat fonctionnel : le braquage en lacet agit-il sur le lacet ?
-        t = dn[self.confs[0].nom]
-        amplitude = float(t.groupby(["mach", "beta"])["Cn"].agg(lambda x: x.max() - x.min()).max())
-        b = self._bilan(s)
-        if sans_effet:
-            b.chiffre("Sans effet de δm (polaires en α non tracées)", ", ".join(sans_effet))
-        b.chiffre("Effet de δn sur Cn (max sur les balayages)", ("0 (aucun effet)" if amplitude == 0.0 else f"{amplitude:.2e}"))
-        if amplitude < 1e-12:
-            self.avertir("gouvernes", "δn n'a aucun effet sur Cn dans ce modèle (seulement sur Cm en incidence "
-                                      "combinée) : à vérifier dans les tables")
-        return b
 
-    def _braquages(self, butee: float | None) -> np.ndarray:
+    def _braquages(self, butee: float | None, gouverne: str = "dm") -> np.ndarray:
         """Les braquages balayés en section C : la grille d'étude, ou min, nul et max en ``--rapide``.
 
         Min et max sont la butée déclarée (bornée à la grille d'étude), à défaut les bords de la grille.
         """
-        grille = np.asarray(self.g.braquage, dtype=float)
+        grille = np.asarray(self.g.braquages(gouverne), dtype=float)
         if not self.g.braquages_extremes:
             return grille
         bas, haut = float(grille.min()), float(grille.max())
@@ -497,10 +649,10 @@ class Atelier:
         return np.unique([bas, 0.0, haut])
 
     @staticmethod
-    def _depend_de(tables: dict[str, Any], colonne: str, variable: str, autres: Sequence[str]) -> bool:
+    def _depend_de(tables: dict[str, Any], colonne: str, variable: str, autres: Sequence[str], seuil: float = 1e-12) -> bool:
         """``colonne`` varie-t-elle avec ``variable``, les ``autres`` fixées, dans l'une des tables ?
 
-        Seuil relatif 1e-12 de l'amplitude de la colonne : un zéro numérique n'est pas un effet.
+        ``seuil`` : relatif à l'amplitude de la colonne : un zéro numérique n'est pas un effet.
         """
         for t in tables.values():
             valeurs = t[colonne].to_numpy(dtype=float)
@@ -509,7 +661,7 @@ class Atelier:
                 continue
             echelle = max(float(np.abs(fini).max()), 1e-300)
             ecart = t.groupby(list(autres))[colonne].agg(lambda x: np.nanmax(x) - np.nanmin(x)).max()
-            if np.isfinite(ecart) and ecart > 1e-12 * echelle:
+            if np.isfinite(ecart) and ecart > seuil * echelle:
                 return True
         return False
 
@@ -540,8 +692,11 @@ class Atelier:
                       {"mach": sp.MACH}, crochets=[self.domaines, ref0, *self._encart(("Cma", "x_foyer", "marge"))])
         self._courbes(s, "02_ROUTE", sources,
                       {"CYb": sp.CYB, "Cnb": sp.CNB, "marge_route": sp.MARGE_ROUTE, "Clb": sp.CLB,
-                       "Cndn": sp.CNDN},
+                       "Cndn": sp.CNDN, **({} if "DL" in self.aero.source.ignores else {"Cldl": sp.CLDL})},
                       {"mach": sp.MACH}, crochets=[self.domaines, ref0])
+        if not self.t.tangage:
+            self._sans_objet(s, "foyer, marge statique et centre de poussée")
+            return self._bilan(s)
         tables = {k: t[t["alpha"] >= 1.0] for k, t in self.polaires_alpha().items()}
         self._courbes(s, "03_CENTRE_DE_POUSSEE", self._sources(tables), {"x_cp": sp.XCP}, {"alpha": sp.ALPHA},
                       {"mach": sp.FP_MACH}, superpose="mach",
@@ -554,7 +709,10 @@ class Atelier:
         b = self._bilan(s)
         for c in self.confs:
             d = der[c.nom]
-            dom = d[d["idomai"] > 0]
+            dom = d[d["dans_domaine"]]
+            if dom.empty:
+                self.avertir("stabilite", f"{c.nom} : hors du domaine du modèle à tous les Mach")
+                continue
             b.chiffre(f"Marge statique {c.nom} (cal)",
                                f"{dom['marge'].min():.2f} à {dom['marge'].max():.2f}")
             if (dom["marge"] <= 0).any():
@@ -566,35 +724,57 @@ class Atelier:
 
     # -- E. équilibrage ----------------------------------------------------------------------
 
+    @property
+    def _note_equilibre(self) -> str:
+        """« Cl = Cm = Cn = 0 au CDG » : les moments que cette trajectoire annule."""
+        return " = ".join(m for m, _ in self.t.axes_equilibre) + " = 0 au CDG"
+
+    def _butees_en(self, axe: str, suffixe: str = "_eq") -> list[Any]:
+        """Les butées déclarées, sur les figures des braquages (``axe = "y"``) ou en fonction d'eux (``"x"``)."""
+        return [hb.Butees(b, **{f"{axe}_keys": (f"{g}{suffixe}",)}) for g, b in self.v.butees.items()
+                if b is not None and self.t.active(g)]
+
+    def _braquages_eq(self) -> dict[str, Any]:
+        return {f"{g}_eq": sp.BRAQUAGES_EQ[f"{g}_eq"] for _, g in self.t.axes_equilibre}
+
     def equilibrage(self) -> Bilan:
         s = "E_EQUILIBRE"
         self._dossier(s)
+        if not self.t.tangage:
+            self._sans_objet(s, "pas de moment de tangage à annuler : section sautée")
+            return self._bilan(s)
         butee = self.v.butee_dm
         if butee is None:
             self.avertir("gouvernes", "butée en tangage absente : équilibre sans limite de braquage")
         machs = np.asarray(self.g.mach_polaires)
         eq = {c.nom: self.equilibre(c) for c in self.confs}
-        vs_alpha = {k: t[np.isin(t["mach"], machs)] for k, t in eq.items()}
+        for c in self.confs:
+            self._verifier_equilibre(s, c, eq[c.nom])
+        # mach_polaires peut ne pas être sur la grille de Mach : ses points sont équilibrés à part
+        vs_alpha = {c.nom: self._equilibre_aux(c, machs) for c in self.confs}
         fp = {"mach": sp.FP_MACH}
-        crochets_y = [hb.Butees(butee, y_keys=("dm_eq",))] if butee else []
-        self._courbes(s, "01_EN_INCIDENCE", self._sources(vs_alpha),
-                      {"dm_eq": sp.DM_EQ, "CN_eq": sp.CN_EQ, "Cz_eq": sp.CZ_EQ, "Cx_eq": sp.CX_EQ_Y,
-                       "finesse_eq": sp.FINESSE_EQ},
-                      {"alpha": sp.ALPHA_EQ_SWEEP}, fp, superpose="mach", crochets=crochets_y)
+        braquages = self._braquages_eq()
+        note = self._note_equilibre
+        y = {**braquages, "CN_eq": sp.CN_EQ, "Cz_eq": sp.CZ_EQ, "Cx_eq": sp.CX_EQ_Y, "finesse_eq": sp.FINESSE_EQ}
+        notes = _notes(tuple(y), note)
+        self._courbes(s, "01_EN_INCIDENCE", self._sources(vs_alpha), y, {"alpha": sp.ALPHA_EQ_SWEEP}, fp, superpose="mach",
+                      crochets=self._butees_en("y"), notes=notes)
         ok = {k: t[t["Equilibre"] == "OUI"] for k, t in vs_alpha.items()}
         crochets_x = [hb.Butees(butee, x_keys=("dm_eq",))] if butee else []
         self._courbes(s, "02_EN_BRAQUAGE", self._sources(ok),
-                      {"alpha_eq": sp.Y("alpha_eq", "Incidence d'équilibre", r"$\alpha_{eq}$", "°"),
-                       "Cx_eq": sp.CX_EQ_Y, "finesse_eq": sp.FINESSE_EQ, "CN_eq": sp.CN_EQ},
-                      {"dm_eq": sp.DM_EQ_X}, fp, superpose="mach", crochets=crochets_x)
-        nz = {c.nom: eqm.facteur_de_charge(ok[c.nom], c, self.q(), self.aero.s_ref) for c in self.confs}
+                      {"alpha_eq": sp.ALPHA_EQ, "Cx_eq": sp.CX_EQ_Y, "finesse_eq": sp.FINESSE_EQ, "CN_eq": sp.CN_EQ},
+                      {"dm_eq": sp.DM_EQ_X}, fp, superpose="mach", crochets=crochets_x, notes=_notes(("alpha_eq", *y), note))
+        nz = {}
+        for c in self.confs:
+            t = self._equilibre_aux(c, machs, self.g.altitudes)
+            nz[c.nom] = eqm.facteur_de_charge(t[t["Equilibre"] == "OUI"], c, self._q_aux(machs), self.aero.s_ref)
         fp_nz = {"mach": sp.FP_MACH, "altitude": sp.FP_ALTITUDE}
         reperes_nz = [hb.Reperes((("nz_eq", ((self.v.nz_max, "nz admissible"),)),))] if self.v.nz_max else []
         self._courbes(s, "03_FACTEUR_DE_CHARGE", self._sources(nz), {"nz_eq": sp.NZ_EQ}, {"dm_eq": sp.DM_EQ_X},
                       fp_nz, superpose="altitude", crochets=[*crochets_x, *reperes_nz])
         polaire = {k: t.sort_values("alpha") for k, t in ok.items()}
         self._courbes(s, "04_POLAIRE_EQUILIBREE", self._sources(polaire), {"Cz_eq": sp.CZ_EQ}, {"Cx_eq": sp.CX_EQ},
-                      fp, superpose="mach", crochets=[hb.IsoFinesse("Cx_eq")])
+                      fp, superpose="mach", crochets=[hb.IsoFinesse("Cx_eq")], notes=notes)
         # la carte s'arrête deux pas d'α au-dessus du dernier équilibre : au-delà, rien que des croisillons,
         # qui écrasaient la zone utile au bas de la figure
         a_ok = max((float(t.loc[t["Equilibre"] == "OUI", "alpha"].max()) for t in eq.values()
@@ -602,67 +782,126 @@ class Atelier:
         grille_a = np.sort(np.unique(np.concatenate([t["alpha"].to_numpy() for t in eq.values()])))
         a_fin = float(grille_a[min(int(np.searchsorted(grille_a, a_ok)) + 2, len(grille_a) - 1)])
         eq_carte = {k: t[t["alpha"] <= a_fin] for k, t in eq.items()}
-        braq = np.asarray(self.g.braquage, dtype=float)
-        crochets_carte = ([hb.IsoCarte(tuple(eq_carte.items()), "dm_eq", -butee, f"butée −{butee:g}°")]
-                          if butee else [])
-        self._cartes(s, "05_CARTES", self._sources(eq_carte), {"dm_eq": sp.DM_EQ},
+        grilles = " ; ".join(f"{en.CONDITIONS[g][0]} dans [{sp.etiquette(self.g.braquages(g).min())}° ; "
+                             f"{sp.etiquette(self.g.braquages(g).max())}°]" for _, g in self.t.axes_equilibre)
+        crochets_carte = [hb.IsoCarte(tuple(eq_carte.items()), f"{g}_eq", signe * b, f"butée {'+' if signe > 0 else '−'}{b:g}°",
+                                      y_keys=(f"{g}_eq",))
+                          for _, g in self.t.axes_equilibre for b in (self.v.butees.get(g),) if b for signe in (-1.0, 1.0)]
+        self._cartes(s, "05_CARTES", self._sources(eq_carte), braquages,
                      {"mach": sp.MACH, "alpha": sp.ALPHA_EQ_SWEEP}, ("mach", "alpha"), crochets=crochets_carte,
-                     non_equilibre=f"pas d'équilibre pour δm dans [{sp.etiquette(braq.min())}° ; "
-                                   f"{sp.etiquette(braq.max())}°]", lignes_tous=2)
-        gains = {c.nom: eqm.gains(eq[c.nom], c, self.q(), self.aero.s_ref) for c in self.confs}
+                     non_equilibre="pas d'équilibre", legende=grilles, lignes_tous=2)
+        gains = {c.nom: eqm.gains(self.equilibre(c, self.g.altitudes), c, self.q(), self.aero.s_ref) for c in self.confs}
         self._courbes(s, "06_GAINS", self._sources({k: t[t["altitude"] == t["altitude"].min()] for k, t in gains.items()}),
                       {"dalpha_ddm": sp.GAIN_ALPHA}, {"mach": sp.MACH}, crochets=[self.domaines])
         self._courbes(s, "06_GAINS", self._sources(gains), {"dnz_ddm": sp.GAIN_NZ}, {"mach": sp.MACH},
                       {"altitude": sp.FP_ALTITUDE}, superpose="altitude", crochets=[self.domaines])
+        self._equilibre_en_derapage(s)
         b = self._bilan(s)
         for c in self.confs:
-            t = eq[c.nom]
-            dans = t[t["dans_butee"] & (t["idomai"] > 0) & (t["alpha"] >= 0.0)]
             amax = []
-            for _, groupe in dans.groupby("mach"):
-                bord = eqm.a_la_butee(t[t["mach"] == groupe["mach"].iloc[0]], butee)
-                amax.append(max(float(groupe["alpha"].max()), bord["alpha"] if bord else -np.inf))
+            for _, t in eq[c.nom].groupby("mach"):
+                dans = t[t["dans_butee"] & t["dans_domaine"] & (t["alpha"] >= 0.0)]
+                if dans.empty:
+                    continue
+                bord = eqm.a_la_butee(t, self.v.butees)
+                amax.append(max(float(dans["alpha"].max()), bord["alpha"] if bord else -np.inf))
             b.chiffre(f"α équilibré max dans la butée {c.nom}",
                       f"{min(amax):.1f}° à {max(amax):.1f}° selon le Mach" if amax else "—")
         return b
+
+    def _equilibre_aux(self, c: Any, machs: np.ndarray, altitudes: Sequence[float] | None = None) -> pd.DataFrame:
+        """``equilibre`` aux Mach demandés : pris dans la table s'ils sont sur sa grille, équilibrés sinon."""
+        t = self.equilibre(c, altitudes)
+        if np.isin(machs, self.g.mach).all():
+            return t[np.isin(t["mach"], machs)]
+        cle = f"eq_{c.nom}_{tuple(machs)}_{altitudes if self.selon_z else None}"
+        if cle not in self._cache:
+            self._cache[cle] = self.equilibrer(c, machs, self.g.alphas_equilibre, altitudes=altitudes if self.selon_z else None)
+        return cast(pd.DataFrame, self._cache[cle])
+
+    def _q_aux(self, machs: np.ndarray) -> pd.DataFrame:
+        return eqm.pression_dynamique(self.aero, machs, np.asarray(self.g.altitudes))
+
+    def _verifier_equilibre(self, s: str, c: Any, eq: pd.DataFrame) -> None:
+        """Le constat chiffré : combien de points équilibrés, à quel résidu, et ce qui bloque les autres."""
+        b, moments = self._bilan(s), [m for m, _ in self.t.axes_equilibre]
+        ok = eq[eq["Equilibre"] == "OUI"]
+        texte = f"{len(ok)} points sur {len(eq)}"
+        if len(ok):
+            texte += " ; " + ", ".join(f"max |{m}| = {float(ok[m].abs().max()):.1e}" for m in moments)
+        b.chiffre(f"Équilibre {c.nom} : {' = '.join(moments)} = 0", f"{texte} (tolérance {self.g.tolerance_equilibre:g})")
+        if len(ok) < len(eq):
+            compte = eq.loc[eq["Equilibre"] != "OUI", "blocage"].value_counts()
+            b.chiffre(f"Sans équilibre {c.nom}, moment non annulé", ", ".join(f"{k} ({n} points)" for k, n in compte.items()))
+        der = self.derivees(c)
+        for moment, g in self.t.axes_equilibre:
+            efficacite = der[f"{moment}{g}"].to_numpy(dtype=float)  # Cldl, Cmdm, Cndn
+            bloques = eq[eq["blocage"].str.contains(moment)]
+            if len(bloques) and not np.any(np.abs(np.nan_to_num(efficacite)) > 1e-12):
+                self.avertir("equilibrage", f"{c.nom} : {moment} n'est pas nul (jusqu'à {float(bloques[moment].abs().max()):.2g}) en "
+                             f"{len(bloques)} points et {en.CONDITIONS[g][0]} est sans effet sur lui : pas d'équilibre possible. "
+                             "Choisir une trajectoire qui ne consomme pas ce moment, ou admettre ce résidu (etude.tolerance_equilibre)")
+        if self.figures:
+            colonnes = ["mach", "altitude", "alpha", "beta", "dl_eq", "dm_eq", "dn_eq", "Cl", "Cm", "Cn", "CA_eq", "CN_eq", "CY_eq",
+                        "Equilibre", "blocage", "dans_butee", "idomai"]
+            chemin = self.racine / s / f"points_equilibres_{c.nom}.csv"
+            eq[colonnes].to_csv(chemin, index=False)
+            b.fichiers.append(chemin)
+
+    def _equilibre_en_derapage(self, s: str) -> None:
+        """Les braquages qui annulent les moments quand β ≠ 0 : le lacet et le roulis entrent alors en jeu."""
+        if not self.t.lacet:
+            return
+        g, tables, bloque = self.g, {}, set()
+        for c in self.confs:
+            t = self.equilibrer(c, g.mach_polaires, g.alpha_derapage, betas=g.beta)
+            if ((t["Equilibre"] == "OUI") & (t["beta"] != 0.0)).any():
+                tables[c.nom] = t
+            else:
+                # les moments qui bloquent partout : les autres ne manquent que par endroits (incidence trop forte)
+                bloque |= set.intersection(*(set(b.split(", ")) for b in t.loc[t["beta"] != 0.0, "blocage"])) if (t["beta"] != 0.0).any() else set()
+        if bloque:
+            self._bilan(s).chiffre("Équilibre en dérapage (β ≠ 0)", f"aucun point : {', '.join(sorted(bloque))} non annulable(s) par les gouvernes")
+        y = {**self._braquages_eq(), "CY_eq": sp.CY_EQ, "CN_eq": sp.CN_EQ, "CA_eq": sp.CA_EQ}
+        self._courbes(s, "07_EN_DERAPAGE", self._sources(tables), y, {"beta": sp.BETA}, {"mach": sp.FP_MACH, "alpha": sp.FP_ALPHA},
+                      superpose="mach", crochets=self._butees_en("y"), notes=_notes(tuple(y), self._note_equilibre))
 
     # -- F. manœuvrabilité ---------------------------------------------------------------------
 
     def manoeuvrabilite(self) -> Bilan:
         s = "F_MANOEUVRABILITE"
         self._dossier(s)
-        q_carte = self.q(carte=True)
-        man = {c.nom: eqm.manoeuvrabilite(self.equilibre(c), c, q_carte, self.aero.s_ref, self.v.nz_max,
-                                       self.v.butee_dm)
-               for c in self.confs}
-        cartes = man
-        crochets = ([hb.IsoCarte(tuple(cartes.items()), "nz_eq_max", self.v.nz_max,
-                                 f"nz admissible {en.nombre(self.v.nz_max)} g", sur_ligne=False)]
-                    if self.v.nz_max else [])
-        self._cartes(s, "01_CARTES_NZ_MAX", self._sources(cartes), {"nz_eq_max": sp.NZ_EQ_MAX},
+        if not self.t.tangage:
+            self._sans_objet(s, "pas d'équilibre en tangage : section sautée")
+            return self._bilan(s)
+        v, s_ref = self.v, self.aero.s_ref
+
+        def nz_max(altitudes: Any, q: pd.DataFrame) -> dict[str, pd.DataFrame]:
+            return {c.nom: eqm.manoeuvrabilite(self.equilibre(c, altitudes), c, q, s_ref, v.nz_max, v.butees) for c in self.confs}
+
+        man = nz_max(self.g.altitude_carte, self.q(carte=True))
+        crochets = ([hb.IsoCarte(tuple(man.items()), "nz_eq_max", v.nz_max,
+                                 f"nz admissible {en.nombre(v.nz_max)} g", sur_ligne=False)]
+                    if v.nz_max else [])
+        self._cartes(s, "01_CARTES_NZ_MAX", self._sources(man), {"nz_eq_max": sp.NZ_EQ_MAX},
                      {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"), crochets=crochets,
                      manquant="hors domaine du modèle", non_equilibre="non équilibrable",
-                     legende=f"trait blanc : nz admissible {en.nombre(self.v.nz_max)} g" if self.v.nz_max else None)
-        sol = {k: t[t["altitude"] == t["altitude"].min()] for k, t in man.items()}
-        butee = self.v.butee_dm
-        self._courbes(s, "02_LIMITES", self._sources(sol),
-                      {"alpha_eq_max": sp.ALPHA_EQ_MAX,
-                       "dm_eq_max": sp.Y("dm_eq_max", "Braquage au nz max", r"$\delta_{m,eq}$ au $n_{z,max}$", "°")},
+                     legende=f"trait blanc : nz admissible {en.nombre(v.nz_max)} g" if v.nz_max else None)
+        par_alt = nz_max(self.g.altitudes, self.q())
+        sol = {k: t[t["altitude"] == t["altitude"].min()] for k, t in par_alt.items()}
+        braquages = {f"{g}_eq_max": {**sp.BRAQUAGES_EQ[f"{g}_eq"], "col_name": f"{g}_eq_max", "y_save_name": f"{g}_eq_max",
+                                     "symbol": rf"$\delta_{{{g[1]},eq}}$ au $n_{{z,max}}$"} for _, g in self.t.axes_equilibre}
+        self._courbes(s, "02_LIMITES", self._sources(sol), {"alpha_eq_max": sp.ALPHA_EQ_MAX, **braquages},
                       {"mach": sp.MACH}, notes=(("alpha_eq_max", "limité par la butée ou le domaine du modèle"),),
-                      crochets=[self.domaines, *([hb.Butees(butee, y_keys=("dm_eq_max",))] if butee else [])])
-        par_alt = {c.nom: eqm.manoeuvrabilite(self.equilibre(c), c, self.q(), self.aero.s_ref, self.v.nz_max,
-                                       self.v.butee_dm)
-                   for c in self.confs}
-        reperes = [hb.Reperes((("nz_eq_max", ((self.v.nz_max, "nz admissible"),)),))] if self.v.nz_max else []
+                      crochets=[self.domaines, *self._butees_en("y", "_eq_max")])
+        reperes = [hb.Reperes((("nz_eq_max", ((v.nz_max, "nz admissible"),)),))] if v.nz_max else []
         self._courbes(s, "03_NZ_MAX", self._sources(par_alt), {"nz_eq_max": sp.NZ_EQ_MAX}, {"mach": sp.MACH},
                       {"altitude": sp.FP_ALTITUDE}, superpose="altitude", crochets=[self.domaines, *reperes])
-        pal = {c.nom: eqm.palier(self.equilibre(c), c, q_carte, self.aero.s_ref) for c in self.confs}
-        self._cache["palier"] = pal
-        pal_cartes = pal
-        self._cartes(s, "04_PALIER", self._sources(pal_cartes), {"alpha_palier": sp.ALPHA_PALIER,
-                                                                  "dm_palier": sp.DM_PALIER},
+        self._cartes(s, "04_PALIER", self._sources({c.nom: self.palier(c) for c in self.confs}),
+                     {"alpha_palier": sp.ALPHA_PALIER, "dm_palier": sp.DM_PALIER},
                      {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"),
                      manquant="hors domaine du modèle", non_equilibre="palier inatteignable")
+        self._polaires_en_nz(s)
         b = self._bilan(s)
         for c in self.confs:
             t = man[c.nom].dropna(subset=["nz_eq_max"])
@@ -670,8 +909,29 @@ class Atelier:
                 continue
             r = t.iloc[int(np.argmax(t["nz_eq_max"].to_numpy(dtype=float)))]
             b.chiffre(f"nz équilibré max {c.nom}",
-                      f"{r['nz_eq_max']:.2f} g à M {en.nombre(r['mach'])}, Z = {en.nombre(r['altitude'])} m")
+                      f"{r['nz_eq_max']:.2f} g à M {en.nombre(r['mach'])}, Z = {en.nombre(r['altitude'])} m (limite : {r['limite']})")
         return b
+
+    def _polaires_en_nz(self, section: str) -> None:
+        """Toutes les grandeurs du point équilibré en fonction de ``nz_eq``, par Mach et altitude ; trait à 1 g.
+
+        Les courbes s'arrêtent à la butée : au-delà, ce facteur de charge n'est pas tenu. Les moments
+        annulés n'y sont pas : ils sont nuls par définition de l'équilibre.
+        """
+        machs, tables = np.asarray(self.g.mach_polaires), {}
+        for c in self.confs:
+            eq = self._equilibre_aux(c, machs, self.g.altitudes)
+            t = eqm.facteur_de_charge(eqm.atteignable(eq, self.v.butees), c, self._q_aux(machs), self.aero.s_ref)
+            if not t.empty:
+                tables[c.nom] = t
+        annules = [m for m, _ in self.t.axes_equilibre]
+        y = {"alpha_eq": sp.ALPHA_EQ, **self._braquages_eq(), "CA_eq": sp.CA_EQ, "CN_eq": sp.CN_EQ, "Cz_eq": sp.CZ_EQ,
+             "Cx_eq": sp.CX_EQ_Y, "finesse_eq": sp.FINESSE_EQ,
+             **{k: spec for k, spec in self.coefficients.items() if k not in ("CA", "CN", *annules)}}
+        self._courbes(section, "05_EN_FACTEUR_DE_CHARGE", self._sources(tables), y, {"nz_eq": sp.NZ_EQ_X},
+                      {"mach": sp.FP_MACH, "altitude": sp.FP_ALTITUDE}, superpose="altitude",
+                      notes=_notes(tuple(y), "au point équilibré" + (", dans la butée" if self.v.butee_dm else "")),
+                      crochets=[hb.Reperes(vlignes=(("nz_eq", ((1.0, "nz = 1"),)),)), *self._butees_en("y")])
 
     # -- G. dynamique ------------------------------------------------------------------------
 
@@ -680,31 +940,43 @@ class Atelier:
 
         s = "G_DYNAMIQUE"
         self._dossier(s)
+        y = {**({"tangage_wn": sp.WN_T, "tangage_zeta": sp.ZETA_T, "tangage_periode": sp.PERIODE_T} if self.t.tangage else {}),
+             **({"lacet_wn": sp.WN_L, "lacet_zeta": sp.ZETA_L} if self.t.lacet else {}),
+             **({"roulis_tau": sp.TAU_R} if self.t.active("dl") else {})}
+        absents = [n for n, la in (("oscillation d'incidence", self.t.tangage), ("oscillation de lacet", self.t.lacet),
+                                   ("roulis", self.t.active("dl"))) if not la]
+        if absents:
+            self._sans_objet(s, ", ".join(absents))
+        if not y:
+            return self._bilan(s)
+        oscillations = tuple(n for n, la in (("tangage", self.t.tangage), ("lacet", self.t.lacet)) if la)
         confs = [c for c in self.confs if c.inerties]
         for c in self.confs:
             if not c.inerties:
                 self.avertir("dynamique", f"{c.nom} : inerties absentes, pas de stabilité dynamique")
         if not confs:
             return self._bilan(s)
-        modes = {c.nom: dy.modes(self.derivees(c), self.q(), c, self.aero.s_ref) for c in confs}
-        self._cache["modes"] = modes
-        y = {"tangage_wn": sp.WN_T, "tangage_zeta": sp.ZETA_T, "tangage_periode": sp.PERIODE_T,
-             "lacet_wn": sp.WN_L, "lacet_zeta": sp.ZETA_L, "roulis_tau": sp.TAU_R}
+        modes = {c.nom: dy.modes(self.derivees(c, self.g.altitudes), self.q(), c, self.aero.s_ref) for c in confs}
         self._courbes(s, "01_MODES", self._sources(modes, confs), y, {"mach": sp.MACH}, {"altitude": sp.FP_ALTITUDE},
                       superpose="altitude", crochets=[self.domaines])
-        cartes = {c.nom: dy.modes(self.derivees(c), self.q(carte=True), c, self.aero.s_ref) for c in confs}
-        self._cartes(s, "02_CARTES", self._sources(cartes, confs), {"tangage_wn": sp.WN_T, "tangage_zeta": sp.ZETA_T},
-                     {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"))
-        self._sauver(s, lambda: lieu_des_poles(self, modes), "03_lieu_des_poles")
-        self.site.ajouter("poles", s, "03_POLES", self._sources({k: dy.poles(t) for k, t in modes.items()}, confs),
-                          {c: sp.Y(c, c, c) for c in dy.COLONNES_POLES}, {"mach": sp.MACH}, {"altitude": sp.FP_ALTITUDE})
         b = self._bilan(s)
+        if not oscillations:
+            return b
+        if self.t.tangage:
+            cartes = {c.nom: dy.modes(self.derivees(c, self.g.altitude_carte), self.q(carte=True), c, self.aero.s_ref) for c in confs}
+            self._cartes(s, "02_CARTES", self._sources(cartes, confs), {"tangage_wn": sp.WN_T, "tangage_zeta": sp.ZETA_T},
+                         {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"))
+        self._sauver(s, lambda: lieu_des_poles(self, modes, oscillations), "03_lieu_des_poles")
+        self.site.ajouter("poles", s, "03_POLES", self._sources({k: dy.poles(t) for k, t in modes.items()}, confs),
+                          {c: sp.Y(c, c, c) for c in dy.COLONNES_POLES if c.split("_")[0] in oscillations},
+                          {"mach": sp.MACH}, {"altitude": sp.FP_ALTITUDE})
         for c in confs:
             t = modes[c.nom]
-            b.chiffre(f"Oscillation d'incidence {c.nom}",
+            if self.t.tangage:
+                b.chiffre(f"Oscillation d'incidence {c.nom}",
                                f"{t['tangage_frequence'].min():.2f} à {t['tangage_frequence'].max():.2f} Hz, "
                                f"ζ {t['tangage_zeta'].min():.3f} à {t['tangage_zeta'].max():.3f}")
-            if (t["tangage_zeta"] < 0).any() or (t["lacet_zeta"] < 0).any():
+            if any((t[f"{o}_zeta"] < 0).any() for o in oscillations):
                 self.avertir("dynamique", f"{c.nom} : amortissement négatif (instabilité dynamique)")
         return b
 
@@ -731,7 +1003,10 @@ class Atelier:
             self._cartes(s, "02_EXCES_DE_POUSSEE", self._sources(ex, allumees), {"exces": sp.EXCES},
                          {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"),
                          crochets=[hb.IsoCarte(tuple(ex.items()), "exces", 0.0, "T = D")])
-        fmax = {c.nom: pf.finesse_max(self.equilibre(c), self.v.butee_dm) for c in self.confs}
+        if not self.t.tangage:
+            self._sans_objet(s, "finesse équilibrée, Breguet et planée")
+            return b
+        fmax = {c.nom: pf.finesse_max(self.equilibre(c), self.v.butees) for c in self.confs}
         self._courbes(s, "03_FINESSE_MAX", self._sources(fmax), {"finesse_max": sp.FMAX,
                                                                   "alpha_finesse_max": sp.ALPHA_FMAX},
                       {"mach": sp.MACH}, crochets=[self.domaines], notes=(("finesse_max", "équilibrée, dans la butée"),))
@@ -740,19 +1015,17 @@ class Atelier:
         if prop is not None and prop.isp and lourd is not leger:
             dv = pf.delta_v(prop.isp, lourd.masse, leger.masse)
             b.chiffre("Δv idéal (Tsiolkovski)", f"{dv:.0f} m/s")
-            pal = self._cache.get("palier", {}).get(lourd.nom)
-            if pal is not None:
-                br = pf.breguet(pal, prop.isp, lourd.masse, leger.masse)
-                self._cartes(s, "04_BREGUET", self._sources({lourd.nom: br}, [lourd]), {"portee_breguet_km": sp.BREGUET},
-                             {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"),
-                             manquant="hors domaine du modèle", non_equilibre="palier inatteignable")
-                if br["portee_breguet_km"].notna().any():
-                    r = br.iloc[int(np.nanargmax(br["portee_breguet_km"].to_numpy(dtype=float)))]
-                    b.chiffre("Portée de Breguet max", f"{r['portee_breguet_km']:.0f} km à "
-                              f"M {en.nombre(r['mach'])}, Z = {en.nombre(r['altitude'])} m")
+            br = pf.breguet(self.palier(lourd), prop.isp, lourd.masse, leger.masse)
+            self._cartes(s, "04_BREGUET", self._sources({lourd.nom: br}, [lourd]), {"portee_breguet_km": sp.BREGUET},
+                         {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"),
+                         manquant="hors domaine du modèle", non_equilibre="palier inatteignable")
+            if br["portee_breguet_km"].notna().any():
+                r = br.iloc[int(np.nanargmax(br["portee_breguet_km"].to_numpy(dtype=float)))]
+                b.chiffre("Portée de Breguet max", f"{r['portee_breguet_km']:.0f} km à "
+                          f"M {en.nombre(r['mach'])}, Z = {en.nombre(r['altitude'])} m")
         elif prop is None or not prop.isp:
             self.avertir("propulsion", "Isp absente : pas de Δv ni de Breguet")
-        plane = pf.planee(fmax[leger.nom], tuple(self.g.altitudes))
+        plane = pf.planee(pf.finesse_max(self.equilibre(leger, self.g.altitudes), self.v.butees), tuple(self.g.altitudes))
         self._courbes(s, "05_PLANEE", self._sources({leger.nom: plane}, [leger]), {"distance_planee_km": sp.PLANEE},
                       {"mach": sp.MACH}, {"altitude": sp.FP_ALTITUDE}, superpose="altitude", crochets=[self.domaines])
         return b
@@ -771,11 +1044,14 @@ class Atelier:
         except ImportError:
             self.avertir("dispersions", "cfd-dispersion absent : section sautée")
             return b
+        if not self.t.active("alpha"):
+            self._sans_objet(s, "polaires dispersées en incidence")
+            return b
         c = self.confs[0]
         a, g = self.aero, self.g
-        machs = [m for m in g.mach_polaires if m in (0.8, 1.5)] or list(g.mach_polaires[:2])
+        machs = list(g.mach_dispersions or [m for m in g.mach_polaires if m in (0.8, 1.5)] or g.mach_polaires[:2])
         alphas = g.alpha[np.isclose(np.mod(g.alpha, 1.0), 0.0)]
-        plan = a.plan(a.config(c), mach=machs, alpha=alphas)
+        plan = a.plan(self.base(c), mach=machs, alpha=alphas)
         reference = a.calculer(plan)
         disperse = a.calculer(plan, g.n_tirage, graine=g.graine)
         hook = hook_dispersion_tableau(disperse, serie=c.libelle, absent="ignorer")

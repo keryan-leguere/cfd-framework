@@ -282,8 +282,11 @@ def _construire(dossier: Path, nom: str, fflags: str, script: Path = PYTHON / "c
     assert any(ligne.startswith("options : ") and fflags.split()[0] in ligne for ligne in res.stdout.splitlines())
     # les options demandées arrivent bien au compilateur, sur chaque source
     commandes = journal.split("## Commandes réelles du compilateur Fortran")[1].split("## Module")[0]
-    for source in ("aero_interp.f", "aero_modele.f", "aero_tables.f"):
-        ligne = next(x for x in commandes.splitlines() if x.strip().startswith(source))
+    # meson donne une ligne par source ; distutils (Python < 3.12), une par famille de compilateur
+    debuts = (("Fortran f77 compiler", "Fortran fix compiler") if "Fortran f77 compiler" in commandes
+              else ("aero_interp.f", "aero_modele.f", "aero_tables.f"))
+    for debut in debuts:
+        ligne = next(x for x in commandes.splitlines() if x.strip().startswith(debut))
         assert all(o in ligne.split() for o in fflags.split()), ligne
 
 

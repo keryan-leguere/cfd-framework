@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<!-- Source de CARTE_IDENTITE_A3.pdf (recto : utiliser ; verso : comprendre). Pour la refaire après une modification :
+     google-chrome --headless --no-pdf-header-footer --print-to-pdf=CARTE_IDENTITE_A3.pdf carte_identite_a3.html
+     Les chiffres de l'exemple d'équilibre : vehicule.yaml livré, PLEIN, M = 1,5, Z = 0. -->
+<html lang="fr"><head><meta charset="utf-8"><title>CARACTERISTIQUE_MODELE : utiliser, comprendre (A3)</title>
+<style>
+@page { size: 420mm 297mm; margin: 0 }
+* { box-sizing: border-box; margin: 0; padding: 0 }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact }
+:root { --nuit: #0b2742; --bleu: #0b62a4; --or: #e69f00; --gris: #4a5460; --filet: #d5dbe2; --fond: #f3f6f9 }
+body { color: #18202a; font: 9.7pt/1.38 Lato, "Noto Sans", Arial, sans-serif }
+.page { width: 420mm; height: 297mm; position: relative; overflow: hidden; background: #fff; break-after: page }
+.page:last-of-type { break-after: auto }
+header { height: 21mm; background: linear-gradient(100deg, #0b2742, #124a78 65%, #0b62a4); border-bottom: 1.4mm solid var(--or); color: #fff; display: flex; align-items: center; padding: 0 11mm; gap: 8mm }
+header h1 { font-size: 19pt; font-weight: 700; letter-spacing: .1mm } header p { font-size: 11pt; color: #d5e3ef } header b.face { margin-left: auto; font-size: 11pt; color: #ffd27a; letter-spacing: .6mm; text-transform: uppercase; font-weight: 600 }
+main { position: absolute; left: 11mm; right: 11mm; top: 26mm; bottom: 8mm; display: grid; gap: 4.2mm 6mm }
+#recto main { grid-template-columns: 123mm 133mm 1fr; grid-template-rows: 1fr auto }
+#verso main { grid-template-columns: 108mm 1fr; grid-template-rows: 1fr }
+.col { display: flex; flex-direction: column; justify-content: space-between; gap: 3.4mm; min-height: 0 }
+h2 { font-size: 13.6pt; color: var(--nuit); line-height: 1.15; padding-bottom: 1mm; border-bottom: .5mm solid var(--bleu); margin-bottom: 1.7mm }
+h3 { font-size: 10.7pt; color: var(--bleu); margin: 0 0 .7mm }
+p + p { margin-top: 1mm }
+code, pre, .f { font-family: "Fira Code", "DejaVu Sans Mono", monospace; font-variant-ligatures: none }
+code { font-size: .87em; color: #0b2742 }
+pre { font-size: 8.3pt; line-height: 1.46; background: var(--nuit); color: #e6edf4; border-radius: 1.4mm; padding: 2.4mm 3mm; white-space: pre }
+pre i { font-style: normal; color: #93abc2 } pre b { font-weight: 500; color: #ffd27a }
+table { border-collapse: collapse; width: 100%; font-size: 9.3pt } td, th { padding: .9mm 1.6mm .9mm 0; vertical-align: top; border-top: .15mm solid var(--filet); text-align: left } tr:first-child > td, tr:first-child > th { border-top: 0 }
+th { color: var(--gris); font-weight: 600; font-size: 8.7pt } td.n { white-space: nowrap } td.k { font-weight: 700; white-space: nowrap }
+.note { font-size: 8.8pt; color: var(--gris) }
+.matrice td, .matrice th { text-align: center; padding: .8mm .4mm } .matrice td:first-child, .matrice th:first-child { text-align: left; white-space: nowrap }
+.oui { color: var(--bleu); font-weight: 700 } .non { color: #aab3bd }
+.sorties { grid-column: 1 / -1 }
+.bandes { display: grid; grid-template-columns: repeat(9, 1fr); gap: 2.4mm } .bandes div { background: var(--fond); border-top: .8mm solid var(--bleu); padding: 1.5mm 1.9mm 1.7mm; font-size: 8.8pt; line-height: 1.3 } .bandes b { display: block; font-size: 10pt; color: var(--nuit); margin-bottom: .5mm; line-height: 1.15 } .bandes b span { color: var(--or); margin-right: .9mm }
+/* verso */
+#eq { display: flex; flex-direction: column; gap: 3mm; justify-content: space-between }
+.def { display: grid; grid-template-columns: 1.15fr 1fr; gap: 6mm; background: var(--fond); border-left: 1.4mm solid var(--or); padding: 2.6mm 4mm }
+.eqs { font-size: 14pt; text-align: center; color: var(--nuit); font-weight: 700; margin: 1.2mm 0; white-space: nowrap } .eqs i { font-style: italic }
+.etapes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4.6mm } .etapes > div { position: relative; border: .3mm solid #b9c5d1; border-radius: 1.4mm; padding: 2.2mm 2.6mm; font-size: 9.3pt }
+.etapes > div + div::before { content: ""; position: absolute; left: -3.9mm; top: 46%; border: 1.7mm solid transparent; border-left-color: var(--or); border-right: 0 }
+.etapes div > b:first-child { display: block; font-size: 10.6pt; color: var(--nuit); margin-bottom: .6mm } .etapes b:first-child span { display: inline-block; width: 4.6mm; height: 4.6mm; line-height: 4.6mm; border-radius: 50%; background: var(--bleu); color: #fff; text-align: center; font-size: 8pt; margin-right: 1.2mm }
+.ex { display: grid; grid-template-columns: 1fr 1fr 70mm; gap: 6mm }
+svg { display: block; width: 100%; height: auto; overflow: visible } svg text { font: 9.4px Lato, Arial, sans-serif; fill: #37414c } svg .t { font-weight: 700; fill: #0b2742; font-size: 10.2px }
+.trois { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5mm }
+.flux { display: flex; flex-direction: column; gap: 0 } .flux div { border: .3mm solid #b9c5d1; border-radius: 1.2mm; padding: 1.3mm 2.4mm; font-size: 9.2pt; background: #fff } .flux div.m { background: var(--nuit); color: #fff; border-color: var(--nuit) } .flux div.m code { color: #ffd27a } .flux i { font-style: normal; text-align: center; color: var(--gris); font-size: 8.6pt; padding: .45mm 0 }
+</style></head><body>
+
+<!-- ============================================================== RECTO -->
+<section class="page" id="recto">
+<header><h1>CARACTERISTIQUE_MODELE</h1><p>La carte d'identité aérodynamique d'une fusée : est-elle stable, s'équilibre-t-elle, manœuvre-t-elle ?</p><b class="face">Utiliser</b></header>
+<main>
+ <div class="col">
+  <section><h2>Lancer</h2>
+<pre><i># 1. le modèle est-il bien branché ?</i>
+python caracteriser.py --controler
+<i># 2. tout calculer et écrire le site (une à deux minutes)</i>
+python caracteriser.py --site-seul
+<i># 3. le site et toutes les figures (cinq minutes environ)</i>
+python caracteriser.py</pre>
+   <p class="note" style="margin-top:1mm">Avant : compiler le module (<code>bash PYTHON/construire.sh</code>) et installer <code>cfd-plot</code>. <code>cfd-trajcast</code> (silhouette) et <code>cfd-dispersion</code> (section I) sont facultatifs.</p></section>
+  <section><h2>Options</h2><table>
+   <tr><td class="k f">--rapide</td><td>Grilles clairsemées ; braquages min, nul et max. Les listes courtes données à la main sont gardées.</td></tr>
+   <tr><td class="k f">--sections D E F</td><td>Seulement ces sections.</td></tr>
+   <tr><td class="k f">--vehicule F.yaml</td><td>Une autre fusée, ou une autre étude.</td></tr>
+   <tr><td class="k f">--modele SOURCE</td><td>Un dossier MODELE_AERO, ou <code>fichier.py:fonction</code>.</td></tr>
+   <tr><td class="k f">--sortie D</td><td>Où écrire (défaut : <code>SORTIE/</code>).</td></tr>
+   <tr><td class="k f">--servir</td><td>Sert le site en local : il peut alors appeler le modèle, et garde les notes dans <code>ANNOTATIONS.json</code>.</td></tr>
+   <tr><td class="k f">--servir-seul</td><td>Pareil, sans rien recalculer.</td></tr>
+   <tr><td class="k f">--formats svg</td><td>Formats des figures (défaut : svg et png).</td></tr>
+   <tr><td class="k f">--jobs N</td><td>Processus de tracé (défaut : tous les cœurs).</td></tr>
+   <tr><td class="k f">--tolerance T</td><td>Écart admis par le contrôle du modèle.</td></tr>
+   <tr><td class="k f">--passer-outre</td><td>Continue malgré une faute de convention.</td></tr></table></section>
+  <section><h2>Le site et le rapport PDF</h2>
+   <p><code>SORTIE/CARTE_IDENTITE.html</code> s'ouvre d'un double-clic, sans réseau. Curseurs au point de vol, courbes superposées, écart entre configurations, cartes avec coupes, export CSV et SVG.</p>
+   <p><b>Rapport</b> : sous chaque vue, commentaire, épingles et « Ajouter au rapport ». Puis page <b>Rapport PDF</b> : garde, sommaire, une vue par page, et « Imprimer / enregistrer en PDF ».</p></section>
+ </div>
+
+ <div class="col">
+  <section><h2>Décrire la fusée : <span class="f" style="font-size:11pt">vehicule.yaml</span></h2>
+<pre><b>trajectoire:</b> 6DOF              <i># quelles figures, quels moments annuler</i>
+
+<b>configurations:</b>                <i># une courbe par configuration</i>
+  PLEIN:
+    masse: 62.0                <i># kg</i>
+    xg_mm: -3650.0             <i># CDG depuis le nez, FRD : négatif</i>
+    ixx: 0.32                  <i># kg·m² ; pour la section G</i>
+    iyy: 124.0
+    izz: 124.0
+    ipropu: 1                  <i># propulsion allumée</i>
+    pp1: 0.0                   <i># PP1 à PP3, transmis au modèle</i>
+
+<b>gouvernes:</b> {dm: 15, dn: 15, dl: 15}     <i># butées, °</i>
+<b>structure:</b> {nz_max: 3.0}               <i># g admissible</i>
+<b>propulsion:</b> {poussee: 3000, duree: 5, isp: 200}
+<b>maquette:</b>  {fichier: fusee.stl, unite: mm, axe_nez: "-X"}
+
+<b>etude:</b>                         <i># plage régulière, ou vos valeurs</i>
+  mach:  {de: 0.3, a: 2.0, pas: 0.05}
+  alpha: [-10, -5, -2, 0, 2, 5, 10]</pre>
+   <p class="note" style="margin-top:1mm">Chaque section est facultative. S'il en manque une, le script le dit, saute les figures qui en dépendent et va au bout. Les avertissements sont repris dans <code>RESUME.txt</code>.</p></section>
+  <section><h2>Les grilles de <span class="f" style="font-size:11pt">etude</span></h2><table>
+   <tr><th>Clé</th><th>Ce qu'elle règle</th></tr>
+   <tr><td class="f n">mach · alpha · beta</td><td>abscisses des courbes et des cartes</td></tr>
+   <tr><td class="f n">braquage</td><td>δm ; et δn, δl sauf <code>braquage_dn</code>, <code>braquage_dl</code>. <b>Borne la recherche d'équilibre</b></td></tr>
+   <tr><td class="f n">mach_polaires · altitudes</td><td>un dossier ou une courbe par valeur</td></tr>
+   <tr><td class="f n">alpha_derapage</td><td>incidences des polaires en β</td></tr>
+   <tr><td class="f n">alpha_braquage</td><td>incidences des courbes en δm</td></tr>
+   <tr><td class="f n">alpha_lacet · beta_braquage</td><td>incidence et dérapages des courbes en δn et δl</td></tr>
+   <tr><td class="f n">braquage_polaires</td><td>une courbe par δm sur les polaires en α</td></tr>
+   <tr><td class="f n">alpha_equilibre</td><td>incidences équilibrées (défaut : celles de <code>alpha</code>, ≥ 0)</td></tr>
+   <tr><td class="f n">alpha_effets</td><td>incidences des courbes en fonction de l'altitude et des PP</td></tr>
+   <tr><td class="f n">altitude_carte</td><td>altitudes des cartes Mach × Z</td></tr>
+   <tr><td class="f n">n_tirage · graine</td><td>dispersions ; leurs Mach : <code>mach_dispersions</code></td></tr>
+   <tr><td class="f n">tolerance_equilibre</td><td>moments admis au point équilibré (1e-6)</td></tr>
+   <tr><td class="f n">altitude_reference</td><td>altitude des figures qui ne la balaient pas (0 m)</td></tr></table></section>
+ </div>
+
+ <div class="col">
+  <section><h2>Choisir la trajectoire</h2><table class="matrice">
+   <tr><th>Type (cfd-doe)</th><th>CA</th><th>CN</th><th>CY</th><th>Cm</th><th>Cn</th><th>Cl</th><th>moments annulés</th></tr>
+   <tr><td class="f">1DOF</td><td class="oui">●</td><td class="non">–</td><td class="non">–</td><td class="non">–</td><td class="non">–</td><td class="non">–</td><td class="non">aucun</td></tr>
+   <tr><td class="f">2DOF</td><td class="oui">●</td><td class="oui">●</td><td class="non">–</td><td class="non">–</td><td class="non">–</td><td class="non">–</td><td class="non">aucun</td></tr>
+   <tr><td class="f">3DOF_MASSE_PONCTUELLE</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="non">–</td><td class="non">–</td><td class="non">–</td><td class="non">aucun</td></tr>
+   <tr><td class="f">3DOF_TANGAGE</td><td class="oui">●</td><td class="oui">●</td><td class="non">–</td><td class="oui">●</td><td class="non">–</td><td class="non">–</td><td>Cm</td></tr>
+   <tr><td class="f">4DOF</td><td class="oui">●</td><td class="oui">●</td><td class="non">–</td><td class="oui">●</td><td class="non">–</td><td class="oui">●</td><td>Cl, Cm</td></tr>
+   <tr><td class="f">5DOF</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="non">–</td><td>Cm, Cn</td></tr>
+   <tr><td class="f">6DOF</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td class="oui">●</td><td>Cl, Cm, Cn</td></tr></table>
+   <p class="note" style="margin-top:1mm">Un coefficient non consommé n'est pas tracé, ni les figures de la variable qui le pilote (CN : α, CY : β, Cm : δm, Cn : δn, Cl : δl). Sans Cm : ni équilibrage, ni manœuvre. À la main : <code>trajectoire: {efforts: [A, N, Y, m]}</code>.</p></section>
+  <section><h2>Je veux…</h2><table>
+   <tr><td><b>tracer aux incidences de mon calcul</b></td><td><code>alpha: [-10, -5, 0, 5, 10]</code>, et garder fin <code>alpha_equilibre: {de: 0, a: 20, pas: 0.5}</code></td></tr>
+   <tr><td><b>choisir les braquages des polaires</b></td><td><code>braquage_polaires: [-15, -5, 0, 5, 15]</code></td></tr>
+   <tr><td><b>voir l'effet de l'altitude</b> sur les coefficients</td><td>Fait d'office si le modèle en dépend. <code>effet_altitude: oui</code> le force, <code>non</code> le retire</td></tr>
+   <tr><td><b>voir l'effet de PP1</b> (PP2, PP3)</td><td><code>pp1: [0, 0.5, 1]</code> dans <code>etude</code> ; à défaut, les valeurs des configurations</td></tr>
+   <tr><td><b>que <code>iDomai = 0</code> soit valide</b></td><td>Le nommer : <code>domaines: {0: subsonique, 1: …}</code>. « Hors domaine » est alors à dire : <code>hors_domaine: -1</code></td></tr>
+   <tr><td><b>brancher mon modèle</b></td><td><code>modele: {source: f.py:calcul_aero, lref: 0.2, sref: 0.0314}</code> ; colonnes dans <code>INTERFACE.md</code></td></tr>
+   <tr><td><b>une valeur de Mach de plus</b></td><td>Site servi (<code>--servir</code>), « Calculer d'autres points »</td></tr></table></section>
+  <section><h2>Lire les figures</h2><table>
+   <tr><td class="k">Ronds blancs</td><td>points calculés, sur les courbes d'au plus 15 points</td></tr>
+   <tr><td class="k">Trait au bord hachuré</td><td>butée de gouverne</td></tr>
+   <tr><td class="k">Croisillons</td><td>pas d'équilibre, ou palier inatteignable</td></tr>
+   <tr><td class="k">Pointillés</td><td>hors du domaine du modèle</td></tr>
+   <tr><td class="k">Trait blanc</td><td>facteur de charge admissible (cartes de nz max)</td></tr></table></section>
+ </div>
+
+ <section class="sorties"><h2>Ce qui est produit, dans <span class="f" style="font-size:11pt">SORTIE/</span></h2><div class="bandes">
+  <div><b><span>A</span>Identité</b>Silhouette cotée, masses, chiffres clés ; domaines le long du Mach.</div>
+  <div><b><span>B</span>Coefficients</b>Les 13, en α, β, Mach ; cartes M × α ; effets de l'altitude et des PP.</div>
+  <div><b><span>C</span>Gouvernes</b>Coefficients en δm, δn, δl ; polaires par braquage ; ΔCm(M, δm).</div>
+  <div><b><span>D</span>Stabilité</b>Foyer, marges statique et de route, centre de poussée.</div>
+  <div><b><span>E</span>Équilibrage</b>Braquages d'équilibre, polaire équilibrée, gains, équilibre en dérapage.</div>
+  <div><b><span>F</span>Manœuvre</b>nz max sur M × Z, limites, vol en palier, polaires en nz.</div>
+  <div><b><span>G</span>Dynamique</b>Oscillations d'incidence et de lacet, roulis, pôles.</div>
+  <div><b><span>H</span>Performances</b>Traînée et poussée, finesse max, Breguet, planée, Δv.</div>
+  <div><b><span>I</span>Dispersions</b>Polaires avec le faisceau des tirages et la bande ± σ.</div>
+ </div></section>
+</main></section>
+
+<!-- ============================================================== VERSO -->
+<section class="page" id="verso">
+<header><h1>CARACTERISTIQUE_MODELE</h1><p>Le modèle est une boîte noire : tout ce qui suit est calculé de ses seules réponses</p><b class="face">Comprendre</b></header>
+<main>
+ <div class="col">
+  <section><h2>La chaîne de calcul</h2><div class="flux">
+   <div><b>vehicule.yaml</b> : masses, CDG, butées, trajectoire, grilles</div><i>plans de points : Mach × altitude × α × β × braquages</i>
+   <div class="m"><code>calcul_aero(df) → df</code> &nbsp;19 colonnes → 26 colonnes</div><i>coefficients, moments au CDG, <code>iDomai</code></i>
+   <div><b>contrat.py</b> : les conventions sont-elles tenues ? Sinon, arrêt</div><i>↓</i>
+   <div><b>stabilite</b> · <b>equilibre</b> · <b>dynamique</b> · <b>performances</b></div><i>les mêmes tables pour les figures et le site</i>
+   <div><b>figures.py</b> (cfd-plot) &nbsp;et&nbsp; <b>site.py</b> (HTML)</div></div></section>
+  <section><h2>Conventions</h2><table>
+   <tr><td class="k">Repère</td><td>origine au <b>nez</b>, axes corps FRD : x vers l'avant (donc x &lt; 0 sur le corps), y à droite, z en bas</td></tr>
+   <tr><td class="k">Moments</td><td>Cl, Cm, Cn <b>au CDG</b> de la configuration, divisés par q·S·L</td></tr>
+   <tr><td class="k">Signes</td><td>CA = −CX, CN = −CZ ; Cm &gt; 0 cabre ; δm &lt; 0 équilibre une incidence positive quand Cmδm &lt; 0</td></tr>
+   <tr><td class="k">Unités</td><td>angles en °, amortissements par radian de pL/2V, qL/2V, rL/2V ; CDG en mm dans le YAML, en m pour le modèle</td></tr>
+   <tr><td class="k">Atmosphère</td><td>standard, <code>Altitude_m</code> = altitude pression</td></tr></table></section>
+  <section><h2>Stabilité et modes</h2><table>
+   <tr><td class="k">Dérivées</td><td>différences centrées de ± 0,5° autour de α = β = 0, braquages nuls</td></tr>
+   <tr><td class="k">Foyer</td><td>x<sub>F</sub> = x<sub>G</sub> + L·Cmα / CNα</td></tr>
+   <tr><td class="k">Marge statique</td><td>(x<sub>G</sub> − x<sub>F</sub>) / L = −Cmα / CNα ; <b>positive : stable</b></td></tr>
+   <tr><td class="k">Marge de route</td><td>−Cnβ / CYβ, même lecture</td></tr>
+   <tr><td class="k">Modes</td><td>matrice 2 × 2 en (α, q), puis (β, r) : ω<sub>n</sub>² = det A, ζ = −tr A / 2ω<sub>n</sub></td></tr>
+   <tr><td class="k">Roulis</td><td>τ = −2V·Ixx / (q·S·L²·Clp)</td></tr></table></section>
+  <section><h2>Un message, une cause</h2><table>
+   <tr><td><b>forme standard non respectée</b></td><td>Axe, unité ou point de réduction. Le contrôle nomme la relation fausse ; voir <code>INTERFACE.md</code>.</td></tr>
+   <tr><td><b>identiquement nul, sans figure</b></td><td>Le modèle rend 0 partout pour cette grandeur.</td></tr>
+   <tr><td><b>δl est sans effet sur Cl</b>, « pas d'équilibre possible »</td><td>Le moment existe, sa gouverne n'agit pas. Prendre une trajectoire qui ne consomme pas ce moment, ou admettre le résidu.</td></tr>
+   <tr><td><b>dépendent de l'altitude</b></td><td>Équilibre et stabilité sont refaits à chaque altitude. Rien à faire, c'est plus long.</td></tr></table></section>
+ </div>
+
+ <div id="eq">
+  <section><h2>L'équilibrage</h2>
+   <div class="def"><div><h3>La question</h3>
+    <p>À chaque point de vol (configuration, Mach, altitude, α, β), sans rotation : <b>quels braquages annulent les moments au CDG ?</b></p>
+    <p class="eqs"><i>C</i><sub>l</sub>(δl, δm, δn) = 0 &emsp; <i>C</i><sub>m</sub>(δl, δm, δn) = 0 &emsp; <i>C</i><sub>n</sub>(δl, δm, δn) = 0</p></div>
+    <div><h3>Les trois à la fois, pas leur somme</h3>
+    <p>Cl = +0,1 et Cn = −0,1 ont une somme nulle, et la fusée tourne. Chaque moment doit donc être nul <b>pour lui-même</b>. Cela donne trois équations pour trois gouvernes : δl, δm, δn.</p>
+    <p>Seuls comptent les moments que la trajectoire consomme : en 3DOF_TANGAGE, il reste Cm = 0 par δm, et δl = δn = 0.</p></div></div></section>
+
+  <section><h3>La résolution (<code>carac/equilibre.py</code>)</h3><div class="etapes">
+   <div><b><span>1</span>Partir de 0</b>Braquages nuls. Un moment déjà sous la tolérance ne demande rien : sa gouverne reste à 0.</div>
+   <div><b><span>2</span>Encadrer</b>Gouverne par gouverne, balayer sa grille et repérer où son moment change de signe. Plusieurs racines : garder <b>la plus proche du braquage nul</b>.</div>
+   <div><b><span>3</span>Resserrer</b>Réduire l'encadrement (regula falsi, variante Illinois). Un saut sans passage par zéro n'est pas une racine : essayer la suivante.</div>
+   <div><b><span>4</span>Coupler</b>δn agit aussi sur Cl, δl sur Cn : Newton sur les trois ensemble, matrice des efficacités ∂C/∂δ mesurée au point.</div>
+   <div><b><span>5</span>Vérifier</b>Rappeler le modèle à ces braquages. Équilibré <b>si et seulement si</b> |Cl|, |Cm| et |Cn| relus sont ≤ 10<sup>−6</sup>.</div></div>
+   <p class="note" style="margin-top:1.2mm">Si l'étape 5 échoue, les étapes 2 à 4 recommencent, quatre fois au plus, tant que le résidu baisse. Ensuite : « pas d'équilibre », avec le nom du moment resté non nul. Les grandeurs équilibrées (CN_eq, Cx_eq…) sont les <b>sorties du modèle</b> au point équilibré, pas des interpolations.</p></section>
+
+  <section class="ex"><div><svg id="g1" viewBox="0 0 400 250"></svg></div><div><svg id="g2" viewBox="0 0 400 250"></svg></div>
+   <div><h3>L'exemple, en chiffres</h3><table>
+    <tr><td colspan="2" class="note">Modèle livré, PLEIN, M = 1,5, Z = 0, β = 0</td></tr>
+    <tr><td>Cm à α = 5°, braquages nuls</td><td class="n">−0,148</td></tr>
+    <tr><td>Changement de signe</td><td class="n">entre −13° et −12°</td></tr>
+    <tr><td><b>Braquage d'équilibre</b></td><td class="n"><b>δm = −12,004°</b></td></tr>
+    <tr><td>Cm relu à ce braquage</td><td class="n">&lt; 10<sup>−16</sup></td></tr>
+    <tr><td>CN équilibré</td><td class="n">0,263</td></tr>
+    <tr><td>q·S / (m·g)</td><td class="n">8,25 g</td></tr>
+    <tr><td><b>Facteur de charge</b></td><td class="n"><b>nz = 2,17 g</b></td></tr>
+    <tr><td>Butée −15° atteinte à</td><td class="n">α = 6,24°</td></tr>
+    <tr><td>nz max équilibré</td><td class="n">2,72 g</td></tr></table></div></section>
+
+  <section><h2>Ce qu'on en tire</h2><div class="trois">
+   <div><h3>Manœuvrabilité</h3><p><b>nz = q·S·CN_eq / (m·g)</b> : la force normale équilibrée, rapportée au poids.</p>
+    <p><b>nz max</b> : le plus grand nz des incidences équilibrées, dans les butées et dans le domaine du modèle. Il est toujours accompagné de ce qui l'arrête : butée, domaine, CN max, fin de la grille d'incidence, ou absence d'équilibre au-delà.</p></div>
+   <div><h3>À la butée exacte</h3><p>La butée tombe entre deux incidences de la grille. Le point limite est interpolé là où max |δ| / butée = 1, toutes gouvernes confondues. Sinon nz max avancerait par marches, et les iso-lignes seraient en escalier.</p>
+    <p>Avec le palier, c'est la seule interpolation de l'équilibrage : garder <code>alpha_equilibre</code> fin.</p></div>
+   <div><h3>Palier et altitude</h3><p><b>Vol en palier</b> : nz = 1, donc CN_eq = m·g / (q·S). On prend la plus petite incidence qui le donne, dans les butées. Sinon, le palier est inatteignable.</p>
+    <p><b>Altitude</b> : si les coefficients n'en dépendent pas (mesuré), un équilibre par Mach suffit et Z n'agit que par q. Sinon, il est refait à chaque altitude.</p></div></div></section>
+
+  <section style="background:var(--fond);padding:2mm 4mm;border-left:1.4mm solid var(--bleu)"><p><b>À vérifier après un calcul</b>, dans les chiffres clés et dans <code>E_EQUILIBRE/points_equilibres_&lt;CONF&gt;.csv</code> : le nombre de points équilibrés, le plus grand |Cl|, |Cm|, |Cn| relu, et le moment qui bloque les autres points. Pour refaire la preuve à la main : reprendre <code>dl_eq</code>, <code>dm_eq</code>, <code>dn_eq</code> d'une ligne du CSV, appeler le modèle, lire Cl, Cm et Cn.</p></section>
+ </div>
+</main></section>
+
+<script>
+/* Deux graphiques, données du modèle livré (PLEIN, M = 1,5). */
+(function () {
+  function trace(id, o) {
+    var X = function (v) { return 46 + (v - o.x[0]) / (o.x[1] - o.x[0]) * 344; }, Y = function (v) { return 212 - (v - o.y[0]) / (o.y[1] - o.y[0]) * 186; }, h = [];
+    var fr = function (v) { return String(v).replace('.', ',').replace('-', '−'); };
+    (o.zones || []).forEach(function (z) { h.push('<rect x="' + X(z[0]) + '" y="' + Y(z[3]) + '" width="' + (X(z[1]) - X(z[0])) + '" height="' + (Y(z[2]) - Y(z[3])) + '" fill="#f9e9e1"/>'); });
+    o.gx.forEach(function (v) { h.push('<line x1="' + X(v) + '" x2="' + X(v) + '" y1="26" y2="212" stroke="#e3e8ee"/><text x="' + X(v) + '" y="225" text-anchor="middle">' + fr(v) + '</text>'); });
+    o.gy.forEach(function (v) { h.push('<line x1="46" x2="390" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="' + (v === 0 ? '#5d6773' : '#e3e8ee') + '"/><text x="41" y="' + (Y(v) + 3) + '" text-anchor="end">' + fr(v) + '</text>'); });
+    h.push('<polyline fill="none" stroke="#0b62a4" stroke-width="2" points="' + o.pts.map(function (p) { return X(p[0]) + ',' + Y(p[1]); }).join(' ') + '"/>');
+    o.pts.forEach(function (p) { h.push('<circle cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '" r="2.6" fill="#fff" stroke="#0b62a4" stroke-width="1.3"/>'); });
+    h.push(o.plus(X, Y), '<rect x="46" y="26" width="344" height="186" fill="none" stroke="#7d8894"/><text class="t" x="46" y="14">' + o.titre + '</text><text x="218" y="242" text-anchor="middle">' + o.xt + '</text>');
+    document.getElementById(id).innerHTML = h.join('');
+  }
+  var cm = []; for (var i = -20; i <= 20; i += 2) cm.push([i, [0.09873, 0.07405, 0.04937, 0.02467, -0.00005, -0.02477, -0.04947, -0.07417, -0.09887, -0.12357, -0.14827, -0.17297, -0.19767, -0.22237, -0.24707, -0.27177, -0.29649, -0.32121, -0.34591, -0.37059, -0.39527][(i + 20) / 2]]);
+  trace('g1', { titre: 'Trouver δm : Cm au CDG le long de la grille de braquage, α = 5°', xt: 'braquage en tangage δm (°)', x: [-20, 20], y: [-0.4, 0.12], gx: [-20, -15, -10, -5, 0, 5, 10, 15, 20], gy: [-0.4, -0.3, -0.2, -0.1, 0, 0.1], pts: cm,
+    zones: [[-20, -15, -0.4, 0.12], [15, 20, -0.4, 0.12]],
+    plus: function (X, Y) { var a = X(-12.004), b = Y(0); return '<line x1="' + a + '" x2="' + a + '" y1="' + b + '" y2="212" stroke="#c45a00" stroke-dasharray="4 3"/><circle cx="' + a + '" cy="' + b + '" r="5" fill="#e69f00" stroke="#fff" stroke-width="1.4"/><text class="t" x="' + (a + 8) + '" y="' + (b - 8) + '">Cm = 0 : δm = −12,004°</text><text x="' + X(-17.5) + '" y="206" text-anchor="middle">butée</text><text x="' + X(17.5) + '" y="40" text-anchor="middle">butée</text>'; } });
+  var dm = [0, -1.23847, -2.46829, -3.68953, -4.9023, -6.10668, -7.30275, -8.4906, -9.67032, -10.8413, -12.00405, -13.22228, -14.43146, -15.63329, -16.82721, -18.01277, -19.19006].map(function (v, k) { return [k / 2, v]; });
+  trace('g2', { titre: 'Recommencer à chaque incidence : δm_eq(α), jusqu’à la butée', xt: 'incidence d’équilibre α (°)', x: [0, 9], y: [-20, 0], gx: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], gy: [-20, -15, -10, -5, 0], pts: dm, zones: [[0, 9, -20, -15]],
+    plus: function (X, Y) { var a = X(6.2365), b = Y(-15); return '<line x1="46" x2="390" y1="' + b + '" y2="' + b + '" stroke="#c45a00" stroke-dasharray="5 3"/><circle cx="' + a + '" cy="' + b + '" r="5" fill="#e69f00" stroke="#fff" stroke-width="1.4"/><text class="t" x="' + (a + 5) + '" y="' + (b - 9) + '">α max = 6,24°</text><text x="52" y="' + (b + 13) + '">au-delà de la butée (−15°)</text><text x="' + X(7.8) + '" y="207" text-anchor="end">au-delà de 8°, plus d’équilibre</text>'; } });
+})();
+</script>
+</body></html>

@@ -14,8 +14,9 @@ inlinés, les données intégrées en JSON : le fichier se copie seul et s'ouvre
      "chiffres":       [{"section": clé, "libelle": …, "valeur": …}, …],
      "avertissements": [[section, message], …],
      "configurations": [{"nom": "PLEIN", "libelle": …, "xg": −3.65}, …],
-     "domaines":       {"mach": […], "idomai": […], "noms": {"1": "subsonique", …}} | None,
+     "domaines":       {"mach": […], "idomai": […], "noms": {"1": "subsonique", …}, "hors": [0]} | None,
      "silhouette":     {"image": "data:image/png;base64,…", "x0", "x1", "z0", "z1"} | None,
+     "isometrie":      "data:image/png;base64,…" | None          (page de garde du rapport)
      "sections":       [{"cle": …, "titre": …, "legende": …}, …],
      "familles":       [famille, …],
      "point":          {"tables": […], "grandeurs": […], …} | None}

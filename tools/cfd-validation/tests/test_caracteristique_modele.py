@@ -30,7 +30,7 @@ DOSSIER = MODELE_AERO_DIR / "CARACTERISTIQUE_MODELE"
 if str(DOSSIER) not in sys.path:
     sys.path.insert(0, str(DOSSIER))
 
-from carac import contrat, dynamique, equilibre, specs, stabilite  # noqa: E402
+from carac import contrat, dynamique, equilibre, silhouette, specs, stabilite, trajectoire  # noqa: E402
 from carac.aero import NOMS, Aero  # noqa: E402
 from carac.figures import _virgule  # noqa: E402
 from carac.modele import (  # noqa: E402
@@ -40,6 +40,7 @@ from carac.modele import (  # noqa: E402
     ErreurModele,
     Source,
     charger_source,
+    lire_domaines,
 )
 from carac.vehicule import ErreurVehicule, lire_vehicule  # noqa: E402
 
@@ -58,12 +59,49 @@ avec_modele = pytest.mark.skipif(not _modele_construit(), reason="module f2py de
 # -- équilibre -------------------------------------------------------------------------
 
 
-def test_racine_du_braquage_d_equilibre() -> None:
-    b = np.arange(-20.0, 21.0, 1.0)
-    assert equilibre.racines_braquage(2.0 - 0.5 * b, b) == pytest.approx(4.0)
-    assert math.isnan(equilibre.racines_braquage(1.0 + 0.0 * b, b))
-    # deux racines (−6 et +3) : la plus proche du neutre
-    assert equilibre.racines_braquage((b + 6.0) * (b - 3.0), b) == pytest.approx(3.0)
+GRILLE = np.arange(-20.0, 21.0, 2.0)
+
+
+def test_racine_la_plus_proche_du_braquage_nul() -> None:
+    def une(f: Any) -> tuple[float, float]:
+        d, r = equilibre.resoudre_braquages(lambda i, d: f(d), 1, [GRILLE])
+        return float(d[0, 0]), float(r[0, 0])
+
+    assert une(lambda d: 2.0 - 0.5 * d) == pytest.approx((4.0, 0.0))
+    assert une(lambda d: (d + 6.0) * (d - 3.0))[0] == pytest.approx(3.0)  # deux racines, −6 et +3
+    assert une(lambda d: np.tanh(d - 4.321) * (1.0 + d**2))[0] == pytest.approx(4.321)  # non linéaire dans l'intervalle
+    # un changement de signe par saut (à 3) n'est pas une racine : c'est 11 qu'il faut
+    assert une(lambda d: np.where(d < 3.0, -1.0, np.where(d < 10.0, 1.0, 11.0 - d)))[0] == pytest.approx(11.0)
+    # une valeur non calculable sur la grille (hors domaine) n'empêche pas de trouver à côté
+    assert une(lambda d: np.where(np.abs(d) > 12.0, np.nan, 2.0 - 0.5 * d))[0] == pytest.approx(4.0)
+    d, r = une(lambda d: 1.0 + 0.0 * d)
+    assert (d, r) == (0.0, 1.0)  # gouverne sans effet : on ne braque pas pour rien
+
+
+def test_trois_moments_annules_ensemble_gouvernes_couplees() -> None:
+    """Chaque gouverne agit sur les trois moments, non linéairement : on doit retomber sur la solution posée."""
+    rng = np.random.default_rng(3)
+    n = 300
+    solution = rng.uniform(-12.0, 12.0, (n, 3))
+    efficacites = np.array([[0.05, 0.004, 0.006], [0.01, -0.5, 0.02], [0.008, 0.015, -0.4]])
+
+    def moments(i: np.ndarray, d: np.ndarray) -> np.ndarray:
+        e = d - solution[i]
+        return e @ efficacites.T + 1e-3 * np.stack([0.1 * e[:, 0] * e[:, 1], e[:, 1] ** 2, e[:, 2] * e[:, 0]], axis=1)
+
+    d, r = equilibre.resoudre_braquages(moments, n, [GRILLE] * 3)
+    assert np.abs(r).max() <= 1e-6
+    np.testing.assert_allclose(d, solution, atol=1e-5)
+
+
+def test_moments_nuls_un_par_un_et_non_leur_somme() -> None:
+    """Cl = +0,1 et Cn = −0,1 (somme nulle) n'est pas un équilibre : le roulis n'a ici aucune gouverne."""
+    def moments(i: np.ndarray, d: np.ndarray) -> np.ndarray:
+        return np.stack([0.1 + 0.0 * d[:, 0], 1.0 - 0.5 * d[:, 1], -0.1 + 0.0 * d[:, 2]], axis=1)
+
+    d, r = equilibre.resoudre_braquages(moments, 1, [GRILLE] * 3)
+    assert abs(r.sum()) < 1e-9 and np.abs(r).max() == pytest.approx(0.1)
+    assert d[0].tolist() == pytest.approx([0.0, 2.0, 0.0])  # le tangage, lui, est annulé
 
 
 def _table_equilibre(butee_franchie_a: float = 2.5) -> pd.DataFrame:
@@ -71,7 +109,7 @@ def _table_equilibre(butee_franchie_a: float = 2.5) -> pd.DataFrame:
     dm = -10.0 / butee_franchie_a * alpha
     return pd.DataFrame({"mach": 0.8, "alpha": alpha, "dm_eq": dm, "CN_eq": 0.1 * alpha, "Cz_eq": 0.1 * alpha,
                          "Cx_eq": 0.2 + 0.01 * alpha, "finesse_eq": 0.1 * alpha / (0.2 + 0.01 * alpha),
-                         "idomai": 1})
+                         "altitude": 0.0, "dans_domaine": True, "dans_butee": np.abs(dm) <= 10.0, "Equilibre": "OUI"})
 
 
 def test_point_a_la_butee_interpole_et_finesse_recalculee() -> None:
@@ -82,6 +120,17 @@ def test_point_a_la_butee_interpole_et_finesse_recalculee() -> None:
     assert p["CN_eq"] == pytest.approx(0.25)
     # un rapport ne s'interpole pas : la finesse vient de Cz et Cx interpolés
     assert p["finesse_eq"] == pytest.approx(0.25 / 0.225)
+
+
+def test_atteignable_finit_a_la_butee_des_deux_cotes() -> None:
+    """Les polaires en nz_eq : rien au-delà de la butée, et un point exactement dessus, de chaque côté."""
+    a = np.array([-4.0, -2.0, 0.0, 2.0, 4.0])
+    eq = pd.DataFrame({"mach": 1.0, "alpha": a, "dm_eq": -3.0 * a, "CN_eq": 0.1 * a, "altitude": 0.0, "dans_domaine": True,
+                       "dans_butee": np.abs(3.0 * a) <= 9.0})
+    t = equilibre.atteignable(eq, 9.0)
+    assert t["alpha"].tolist() == pytest.approx([-3.0, -2.0, 0.0, 2.0, 3.0])
+    assert t["dm_eq"].tolist() == pytest.approx([9.0, 6.0, 0.0, -6.0, -9.0])
+    assert t["CN_eq"].iloc[-1] == pytest.approx(0.3)
 
 
 def test_point_a_la_butee_absent_si_non_encadree() -> None:
@@ -391,7 +440,7 @@ def _main() -> Any:
 
 @avec_modele
 def test_script_rapide_vehicule_livre(tmp_path: Path) -> None:
-    code = _main()(["--rapide", "--sections", "D", "E", "--sortie", str(tmp_path), "--sans-rapport",
+    code = _main()(["--rapide", "--sections", "D", "E", "--sortie", str(tmp_path),
                     "--jobs", "1", "--formats", "png"])
     assert code == 0
     resume = (tmp_path / "RESUME.txt").read_text(encoding="utf-8")
@@ -407,7 +456,7 @@ def test_script_va_au_bout_sans_donnees_hors_aero(tmp_path: Path) -> None:
                  encoding="utf-8")
     sortie = tmp_path / "SORTIE"
     code = _main()(["--rapide", "--vehicule", str(f), "--sections", "D", "G", "H", "--sortie", str(sortie),
-                    "--sans-rapport", "--jobs", "1", "--formats", "png"])
+                    "--jobs", "1", "--formats", "png"])
     assert code == 0
     resume = (sortie / "RESUME.txt").read_text(encoding="utf-8")
     assert "inerties absentes" in resume
@@ -431,7 +480,8 @@ def test_modele_livre_conforme_et_cdg_en_metres() -> None:
     v = lire_vehicule(DOSSIER / "vehicule.yaml")
     aero = Aero(charger_source(MODELE_AERO_DIR))
     assert aero.x_ref == -3.7
-    assert aero.config(v.configurations["PLEIN"]) == {"xcdg": -3.65, "ycdg": 0.0, "zcdg": 0.0, "ipropu": 1}
+    assert aero.config(v.configurations["PLEIN"]) == {"xcdg": -3.65, "ycdg": 0.0, "zcdg": 0.0, "ipropu": 1,
+                                                        "pp1": 0.0, "pp2": 0.0, "pp3": 0.0}
     assert not contrat.fautes(contrat.verifier(aero, [0.5, 1.1, 1.8], aero.config(v.configurations["PLEIN"])))
 
 
@@ -456,6 +506,9 @@ def test_site_ecrit_et_explore_les_memes_tables(tmp_path: Path) -> None:
     page = (tmp_path / "CARTE_IDENTITE.html").read_text(encoding="utf-8")
     d = json.loads(re.search(r'id="donnees">(.*?)</script>', page, re.S).group(1))  # type: ignore[union-attr]
     genres = {f["id"]: f["genre"] for f in d["familles"]}
+    nz = next(f for f in d["familles"] if f["id"] == "F_MANOEUVRABILITE/05_EN_FACTEUR_DE_CHARGE")
+    assert nz["reperes_x"] == [[1.0, "nz = 1"]] and nz["x"]["col"] == "nz_eq"
+    assert {"alpha_eq", "dm_eq", "CA_eq", "CN_eq", "Cz_eq", "Cx_eq", "finesse_eq", "Cmq"} <= {g["cle"] for g in nz["grandeurs"]}
     assert genres["B_POLAIRES/01_INCIDENCE"] == "courbes" and genres["F_MANOEUVRABILITE/01_CARTES_NZ_MAX"] == "carte"
     assert genres["G_DYNAMIQUE/03_POLES"] == "poles" and genres["D_STABILITE/04_DIAGRAMME"] == "diagramme"
     assert all(g["col"] in s["col"] for f in d["familles"] for s in f["sources"] for g in f["grandeurs"])
@@ -492,7 +545,7 @@ def _table_modele(**valeurs: Any) -> pd.DataFrame:
     """Une table comme en rend ``Aero.calculer`` : les 19 entrées, ``idomai``, un coefficient."""
     aero = Aero(_externe())
     t = aero.plan({"xcdg": -1.8, "ipropu": 1}, mach=[0.5, 0.95], alpha=[0.0, 5.0])
-    return t.assign(idomai=1, CN=t["alpha"] * 0.1, **valeurs)
+    return t.assign(idomai=1, dans_domaine=True, CN=t["alpha"] * 0.1, **valeurs)
 
 
 def test_registre_recette_et_figures_de_chaque_condition(tmp_path: Path) -> None:
@@ -625,3 +678,168 @@ def test_serveur_calcule_comme_aero_et_garde_les_notes(tmp_path: Path) -> None:
 def test_servir_seul_sans_site_refuse(tmp_path: Path) -> None:
     yaml = DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml"
     assert _main()(["--vehicule", str(yaml), "--servir-seul", "--sortie", str(tmp_path / "rien")]) == 1
+
+
+# -- trajectoire, domaines, grilles choisies, altitude, PP -------------------------------------
+
+
+def test_types_de_trajectoire() -> None:
+    attendu = {"1DOF": (), "2DOF": (), "3DOF_MASSE_PONCTUELLE": (), "3DOF_TANGAGE": (("Cm", "dm"),),
+               "4DOF": (("Cl", "dl"), ("Cm", "dm")), "5DOF": (("Cm", "dm"), ("Cn", "dn")),
+               "6DOF": (("Cl", "dl"), ("Cm", "dm"), ("Cn", "dn"))}
+    assert {n: t.axes_equilibre for n, t in trajectoire.TRAJECTOIRES.items()} == attendu
+    t = trajectoire.lire_trajectoire("3dof_tangage")
+    assert t.montre("Cmq") and not t.montre("CY") and not t.montre("Cnr") and t.montre("coefficient_maison")
+    assert trajectoire.lire_trajectoire({"efforts": ["A", "N", "Y", "m"]}).axes_equilibre == (("Cm", "dm"),)
+    with pytest.raises(trajectoire.ErreurTrajectoire, match="3DOF_TANGAGE"):
+        trajectoire.lire_trajectoire("7DOF")
+
+
+def test_types_de_trajectoire_identiques_a_cfd_doe() -> None:
+    doe = pytest.importorskip("cfd_doe.data.trajectoires")
+    noms = {n for n in dir(doe) if n.isupper()}
+    table = next(v for v in (getattr(doe, n) for n in noms) if isinstance(v, dict) and "3DOF_TANGAGE" in v)
+    assert set(table) == set(trajectoire.TRAJECTOIRES)
+
+
+def test_domaine_zero_nomme_est_un_domaine() -> None:
+    assert lire_domaines({"domaines": {1: "sub"}}) == {"domaines": {1: "sub"}, "hors_domaine": (0,)}
+    assert lire_domaines({"domaines": {0: "sub", "1": "super"}}) == {"domaines": {0: "sub", 1: "super"}, "hors_domaine": ()}
+    assert lire_domaines({"domaines": {0: "Hors tables", 1: "sub"}})["hors_domaine"] == (0,)
+    assert lire_domaines({"domaines": {0: "sub"}, "hors_domaine": [-1]})["hors_domaine"] == (-1,)
+    # le YAML l'emporte sur les noms du modèle, numéro par numéro
+    assert lire_domaines({"domaines": {0: "lent"}}, {1: "rapide"}) == {"domaines": {1: "rapide", 0: "lent"}, "hors_domaine": ()}
+
+
+#: Le modèle externe de l'exemple, complété : roulis (δl, β), couplage δl → Cn, effet d'altitude et de PP1
+#: sur CA et Cm, et iDomai 0 = subsonique.
+MODELE_COMPLET = '''
+import importlib.util
+import numpy as np
+
+spec = importlib.util.spec_from_file_location("mon_modele_base", {chemin!r})
+base = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(base)
+origine = base.code_maison
+
+
+def calcul_aero(df):
+    def code(mach, alpha, beta, dm, dn, propulsion):
+        cx, cy, cz, cl, cm, cn = origine(mach, alpha, beta, dm, dn, propulsion)
+        dl = np.radians(df["DL"])
+        cm = cm - 1.0e-5 * df["Altitude_m"] * alpha
+        return cx - 1.0e-5 * df["Altitude_m"] - 0.1 * df["PP1"], cy, cz, 2.0 * dl - 0.3 * beta, cm, cn + 0.4 * dl
+    base.code_maison = code
+    sortie = base.calcul_aero(df)
+    return sortie.assign(iDomai=sortie["iDomai"] - 1)
+'''
+
+
+def _etude_complete(tmp_path: Path, **etude: Any) -> Path:
+    import yaml
+
+    (tmp_path / "complet.py").write_text(MODELE_COMPLET.format(chemin=str(DOSSIER / "EXEMPLE_EXTERNE" / "mon_modele.py")), encoding="utf-8")
+    d = yaml.safe_load((DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml").read_text(encoding="utf-8"))
+    d["modele"].update(source="complet.py:calcul_aero", domaines={0: "subsonique", 1: "supersonique"}, hors_domaine=-1)
+    d["trajectoire"] = etude.pop("trajectoire", "6DOF")
+    d["configurations"]["PLEIN"]["PP1"] = 1.0
+    d["etude"].update(mach=[0.6, 0.9, 1.2, 2.0], mach_polaires=[0.6, 2.0], alpha=[-5, 0, 2, 5, 8], beta=[-4, 0, 4],
+                      altitude_carte=[0, 5000, 10000], **etude)
+    f = tmp_path / "v.yaml"
+    f.write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    return f
+
+
+def _atelier(f: Path, tmp_path: Path) -> Any:
+    from carac.figures import Atelier
+
+    v = lire_vehicule(f)
+    aero = Aero(charger_source(None, v.modele, f.parent), (float(v.grilles.mach[0]), float(v.grilles.mach[-1])))
+    return Atelier(v, aero, None, tmp_path / "S", figures=False, avertir=v.avertissements.ajouter)
+
+
+def test_equilibre_complet_verifie_par_le_modele(tmp_path: Path) -> None:
+    """Le point rendu, rejoué hors de toute la chaîne, donne Cl = Cm = Cn = 0, dérapage, altitude et PP compris."""
+    at = _atelier(_etude_complete(tmp_path), tmp_path)
+    c = at.confs[0]
+    assert set(at.selon_z) == {"CA", "Cm"}
+    eq = at.equilibrer(c, [0.6, 2.0], [0.0, 2.0], betas=[0.0, 4.0], altitudes=(0.0, 10000.0))
+    assert (eq["Equilibre"] == "OUI").all() and len(eq) == 16
+    rejoue = charger_source(None, at.v.modele, tmp_path).fonction(pd.DataFrame({
+        **{n: 0.0 for n in ENTREES}, "Mach": eq["mach"], "Altitude_m": eq["altitude"], "alpha_deg": eq["alpha"], "beta_deg": eq["beta"],
+        "DL": eq["dl_eq"], "DM": eq["dm_eq"], "DN": eq["dn_eq"], "xcdg": -1.8, "iPropu": 1, "PP1": 1.0}))
+    assert np.abs(rejoue[["Cl", "Cm", "Cn"]].to_numpy()).max() < 1e-9
+    derape = eq[eq["beta"] != 0.0]
+    assert (derape["dl_eq"].abs() > 0.1).all() and (derape["dn_eq"].abs() > 0.1).all()
+    # l'altitude change Cm, donc le braquage d'équilibre : il est refait, pas recopié
+    a = eq[(eq["mach"] == 2.0) & (eq["alpha"] == 2.0) & (eq["beta"] == 0.0)].set_index("altitude")["dm_eq"]
+    assert a[0.0] != pytest.approx(a[10000.0], abs=1e-3)
+
+
+def test_tout_le_modele_complet_en_6dof_et_en_tangage(tmp_path: Path) -> None:
+    """Domaine 0 valide partout, effets d'altitude et de PP1 tracés, figures de la trajectoire seulement."""
+    sections = ("polaires", "gouvernes", "stabilite", "equilibrage", "manoeuvrabilite", "dynamique", "performances", "identite")
+    ids = {}
+    for nom in ("6DOF", "3DOF_TANGAGE", "1DOF"):
+        at = _atelier(_etude_complete(tmp_path, trajectoire=nom, pp1=[0.0, 0.5, 1.0]), tmp_path)
+        assert at.domaines.hors == (-1,) and at.domaines.idomai == (0, 0, 1, 1)
+        for s in sections:
+            getattr(at, s)()
+        from carac.site import tables_point
+
+        assert tables_point(at) is not None
+        ids[nom] = {f["id"]: [q["cle"] for q in f["grandeurs"]] for f in at.site.familles}
+    six, plan, un = ids["6DOF"], ids["3DOF_TANGAGE"], ids["1DOF"]
+    assert set(six["B_POLAIRES/05_ALTITUDE_EN_ABSCISSE"]) == {"CA", "Cm", "Cz", "Cx", "finesse"}  # seulement ce qui en dépend
+    assert set(six["B_POLAIRES/07_PP1_EN_ABSCISSE"]) == {"CA", "Cz", "Cx", "finesse"}
+    assert {"C_GOUVERNES/05_ROULIS", "E_EQUILIBRE/07_EN_DERAPAGE", "B_POLAIRES/02_DERAPAGE"} <= set(six)
+    assert six["E_EQUILIBRE/01_EN_INCIDENCE"][:3] == ["dl_eq", "dm_eq", "dn_eq"]
+    assert not {"C_GOUVERNES/05_ROULIS", "C_GOUVERNES/02_LACET", "B_POLAIRES/02_DERAPAGE", "D_STABILITE/02_ROUTE"} & set(plan)
+    assert plan["E_EQUILIBRE/01_EN_INCIDENCE"][0] == "dm_eq" and "dn_eq" not in plan["E_EQUILIBRE/01_EN_INCIDENCE"]
+    assert not any(q in ("CY", "Cl", "Cn", "Cnr") for g in plan.values() for q in g)
+    assert not any(i.startswith(("C_", "D_", "E_", "F_", "G_")) for i in un) and any(i.startswith("B_") for i in un)
+
+
+def test_palier_et_nz_max_quand_le_modele_depend_de_l_altitude(tmp_path: Path) -> None:
+    at = _atelier(_etude_complete(tmp_path), tmp_path)
+    c = at.confs[0]
+    q = at.q(carte=True)
+    eq = at.equilibre(c, at.g.altitude_carte)
+    man = equilibre.manoeuvrabilite(eq, c, q, at.aero.s_ref, None, at.v.butees)
+    assert len(man) == len(q) and not man.duplicated(["mach", "altitude"]).any()
+    ok = at.palier(c).query("Equilibre == 'OUI'")
+    assert len(ok)
+    # au point de palier, la force normale équilibrée porte le poids
+    r = ok.iloc[0]
+    lu = at.equilibrer(c, [r["mach"]], [r["alpha_palier"]], altitudes=(r["altitude"],)).iloc[0]
+    assert lu["CN_eq"] * r["pdyn"] * at.aero.s_ref == pytest.approx(c.masse * 9.80665, rel=2e-3)
+    assert lu["dm_eq"] == pytest.approx(r["dm_palier"], abs=0.02)
+
+
+def test_grilles_choisies_gardees_par_rapide(tmp_path: Path) -> None:
+    f = _etude_complete(tmp_path, braquage_polaires=[-15, 0, 7.5], alpha_braquage=[1.0, 3.0])
+    g = lire_vehicule(f).grilles
+    assert g.alpha.tolist() == [-5, 0, 2, 5, 8] and g.braquage_polaires == (-15.0, 0.0, 7.5) and g.alpha_braquage == (1.0, 3.0)
+    assert g.reduites().alpha.tolist() == [-5, 0, 2, 5, 8]
+    assert g.alphas_equilibre.tolist() == [0, 2, 5, 8]
+
+
+def test_marqueurs_de_cfd_plot_quand_il_y_a_peu_de_points() -> None:
+    from carac.figures import Atelier
+
+    def marque(n: int) -> bool:
+        df = pd.DataFrame({"alpha": np.tile(np.arange(float(n)), 2), "mach": np.repeat([0.5, 0.8], n)})
+        s = Atelier._marquer({"A": {"df": df, "marker": ""}}, {"alpha": specs.ALPHA}, {"mach": specs.FP_MACH})
+        return "marker" not in s["A"]
+
+    assert marque(5) and marque(15) and not marque(16)
+
+
+def test_isometrie_nez_a_gauche_et_montant() -> None:
+    """Axes corps unitaires : même raccourci √(2/3), nez à gauche et plus haut que le culot."""
+    axes = np.stack([np.zeros((3, 3)), np.eye(3), np.eye(3)], axis=1)  # facettes dégénérées 0 → axe
+    tri, _ = silhouette.isometrie(axes)
+    longueurs = np.linalg.norm(tri[:, 1] - tri[:, 0], axis=1)
+    np.testing.assert_allclose(longueurs, math.sqrt(2.0 / 3.0))
+    nez = next(t[1] for t in tri if t[1][0] < -0.1 and t[1][1] > 0.1)
+    assert nez[0] < 0.0 < nez[1]

@@ -74,7 +74,10 @@ def poles(modes: pd.DataFrame) -> pd.DataFrame:
 
 def modes(der: pd.DataFrame, q: pd.DataFrame, config: Any, s_ref: float) -> pd.DataFrame:
     """Les trois modes à chaque (Mach, altitude) : ``der`` = dérivées (par degré / par radian réduit)."""
-    d = der.drop(columns=[c for c in ("altitude",) if c in der]).merge(q, on="mach")
+    if der["altitude"].nunique() > 1:  # dérivées qui dépendent de l'altitude : chacune avec la sienne
+        d = der.merge(q, on=["mach", "altitude"])
+    else:
+        d = der.drop(columns="altitude").merge(q, on="mach")
     m, ixx, iyy, izz = (getattr(config, k) for k in ("masse", "ixx", "iyy", "izz"))
     qs, v, lref = d["pdyn"] * s_ref, d["vitesse"], d["lref"]
     deg = np.degrees(1.0)  # dérivée par degré → par radian
@@ -93,7 +96,7 @@ def modes(der: pd.DataFrame, q: pd.DataFrame, config: Any, s_ref: float) -> pd.D
     lacet = mode_deux_etats(yb.to_numpy(), (yr - 1.0).to_numpy(), (nb + nbd * yb).to_numpy(),
                             (nr + nbd * (yr - 1.0)).to_numpy())
     lp = qs * lref**2 * d["Clp"] / (2.0 * v * ixx)
-    out = d[["mach", "altitude", "pdyn", "vitesse", "idomai"]].copy()
+    out = d[["mach", "altitude", "pdyn", "vitesse", "idomai", "dans_domaine"]].copy()
     for prefixe, mode in (("tangage", court), ("lacet", lacet)):
         for cle in ("wn", "zeta", "frequence", "t_doublement", "t_demi"):
             out[f"{prefixe}_{cle}"] = mode[cle]

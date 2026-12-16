@@ -148,7 +148,7 @@
       for (var i = 1; i <= m.length; i++) {
         if (i < m.length && t[i] === t[i0]) continue;
         z.push({ x0: i0 ? (m[i0 - 1] + m[i0]) / 2 : m[0], x1: i < m.length ? (m[i - 1] + m[i]) / 2 : m[m.length - 1],
-                 texte: D.domaines.noms[t[i0]] || '', classe: 'domaine-' + t[i0] });
+                 texte: D.domaines.noms[t[i0]] || '', classe: classeDomaine(t[i0]) });
         i0 = i;
       }
     }
@@ -205,6 +205,12 @@
     }
     var xs = [];
     series.forEach(function (s) { xs = xs.concat(s.x); });
+    /* un repère vertical (nz = 1) reste dans le cadre, même hors de portée des courbes */
+    var reperesX = F.reperes_x || [], bords = xs.length ? CFDI.etendue(xs, 0) : null;
+    if (bords && reperesX.some(function (r) { return r[0] < bords[0] || r[0] > bords[1]; })) {
+      xs = xs.concat(reperesX.map(function (r) { return r[0]; }));
+      if (!opt.zx) opt.zx = CFDI.etendue(xs, 0.03);
+    }
     var ext = CFDI.etendue(xs, F.iso_finesse ? 0.03 : 0), ecart = !!opt.ecart || !!opt.nominal;
     if (F.iso_finesse && !opt.zx) opt.zx = ext;
     return {
@@ -215,7 +221,7 @@
         [{ y0: F.butees_y[G.cle], y1: 1e6, texte: 'au-delà de la butée', classe: 'butee' }, { y0: -1e6, y1: -F.butees_y[G.cle], texte: 'au-delà de la butée', classe: 'butee' }] : []),
       hlignes: ecart ? [] : (G.reperes || []).filter(function (r) { return r[0] !== 0; }).map(function (r) { return { v: r[0], texte: r[1] }; }),
       obliques: F.iso_finesse && !ecart ? [1, 2, 3, 4, 6, 8, 10].map(function (f) { return { pente: f, texte: 'f = ' + f }; }) : [],
-      vlignes: [], epingles: opt.epingles || []
+      vlignes: reperesX.map(function (r) { return { v: r[0], texte: r[1] }; }), epingles: opt.epingles || []
     };
   }
 
@@ -526,8 +532,7 @@
     function lire(q, conf) {
       var t = T[q.table], s = t && t.sources.filter(function (x) { return x.conf === conf || x.conf === '*'; })[0];
       if (!s || !s.col[q.col]) return null;
-      var r = t.axes.length === 1 ? CFDI.lire(s.col[t.axes[0]], s.col[q.col], v[t.axes[0]])
-        : CFDI.bilineaire(CFDI.grille(s, t.axes[0], t.axes[1], q.col), v[t.axes[0]], v[t.axes[1]]);
+      var r = CFDI.lireTable(s, t.axes, q.col, v);
       if (q.produit && CFDI.fini(r)) { var f = lire(q.produit, conf); return CFDI.fini(f) ? r * f * q.produit.echelle[conf] : null; }
       return r;
     }
@@ -727,9 +732,18 @@
     return o.join('');
   }
 
+  /** Teinte d'un domaine du modèle : gris s'il est hors domaine, sinon son rang parmi les domaines valides. */
+  function classeDomaine(n) {
+    var hors = D.domaines.hors || [0];
+    if (hors.indexOf(n) >= 0) return 'domaine-hors';
+    var valides = CFDI.unique(D.domaines.idomai.concat(Object.keys(D.domaines.noms).map(Number))).filter(function (i) { return hors.indexOf(i) < 0; });
+    return 'domaine-' + (1 + valides.indexOf(n) % 4);
+  }
+
   function metaRapport() {
     return { titre: D.titre, sous_titre: D.sous_titre || '', date: D.date || '', modele: String(D.sous_titre || '').replace(/^modèle /, ''),
-             generateur: 'cfd-validation · caracteriser.py · données du ' + (D.date || ''), sections: D.sections || [] };
+             generateur: 'cfd-validation · caracteriser.py · données du ' + (D.date || ''), sections: D.sections || [],
+             isometrie: D.isometrie || '' };
   }
 
   /** Une vue du rapport, rendue comme à l'écran à la largeur d'une page, sans commandes, avec son commentaire. */
@@ -771,7 +785,7 @@
     function champ(k, libelle, defaut) {
       return '<label><span>' + libelle + '</span><input type="text" data-garde="' + k + '" value="' + E(G[k]) + '" placeholder="' + E(defaut || '') + '"></label>';
     }
-    o.push('<h3>Page de garde</h3><div class="formulaire garde-formulaire">' + champ('titre', 'Titre', M.titre) + champ('sous_titre', 'Sous-titre', M.sous_titre) +
+    o.push('<h3>Page de garde</h3><div class="formulaire garde-formulaire">' + champ('titre', 'Titre', M.titre) + champ('sous_titre', 'Sous-titre', '') +
            champ('auteur', 'Auteur', '') + champ('reference', 'Référence', '') + champ('date', 'Date', M.date) + '</div>' +
            '<label class="resume"><span>Résumé</span><textarea data-garde="resume" rows="4" placeholder="Ce que le lecteur doit retenir (une ligne vide sépare deux paragraphes).">' +
            E(G.resume) + '</textarea></label>');

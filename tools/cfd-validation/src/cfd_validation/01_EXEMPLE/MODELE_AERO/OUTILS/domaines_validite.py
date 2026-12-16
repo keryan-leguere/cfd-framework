@@ -372,8 +372,11 @@ def _limites(d: Domaine) -> tuple[float, float]:
 
 def _mise_en_page(fig: Any, **kw: Any) -> None:
     """``tight_layout`` seulement sans moteur de mise en page (cfd_plot en pose un)."""
-    moteur = getattr(fig, "get_layout_engine", lambda: None)()
-    if moteur is None:
+    if hasattr(fig, "get_layout_engine"):
+        libre = fig.get_layout_engine() is None
+    else:  # Matplotlib < 3.6
+        libre = not fig.get_constrained_layout()
+    if libre:
         fig.tight_layout(**kw)
 
 

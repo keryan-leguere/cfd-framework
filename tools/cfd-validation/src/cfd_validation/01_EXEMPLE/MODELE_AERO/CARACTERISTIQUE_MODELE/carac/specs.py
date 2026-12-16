@@ -84,9 +84,12 @@ BETA = X("beta", "Dérapage", r"$\beta$", "°", "BETA", "BETA")
 MACH = X("mach", "Nombre de Mach", r"$M$", "-", "MACH", "M")
 ALTITUDE = X("altitude", "Altitude", r"$Z$", "m", "ALTITUDE", "Z")
 DM = X("dm", "Braquage en tangage", r"$\delta_m$", "°", "DM", "DM")
+DL = X("dl", "Braquage en roulis", r"$\delta_l$", "°", "DL", "DL")
+PP = {f"pp{k}": X(f"pp{k}", f"Paramètre propulsif {k}", f"PP{k}", "-", f"PP{k}", f"PP{k}") for k in (1, 2, 3)}
 DN = X("dn", "Braquage en lacet", r"$\delta_n$", "°", "DN", "DN")
 ALPHA_EQ_SWEEP = X("alpha", "Incidence d'équilibre", r"$\alpha_{eq}$", "°", "ALPHA_EQ", "ALPHA_EQ")
 DM_EQ_X = X("dm_eq", "Braquage en tangage à l'équilibre", r"$\delta_{m,eq}$", "°", "DM_EQ", "DM_EQ")
+NZ_EQ_X = X("nz_eq", "Facteur de charge équilibré", r"$n_{z,eq}$", "g", "NZ_EQ", "NZ_EQ")
 CX_EQ = X("Cx_eq", "Coefficient de traînée équilibré", r"$C_{x,eq}$", "-", "POLAIRE_EQ", "CX_EQ")
 
 # -- points de vol ------------------------------------------------------------
@@ -94,6 +97,8 @@ FP_MACH = PDV("M", "M", "-")
 FP_ALTITUDE = PDV("Z", "Z", "m")
 FP_ALPHA = PDV(r"$\alpha$", "ALPHA", "°")
 FP_DM = PDV(r"$\delta_m$", "DM", "°")
+FP_BETA = PDV(r"$\beta$", "BETA", "°")
+FP_PP = {f"pp{k}": PDV(f"PP{k}", f"PP{k}", "-") for k in (1, 2, 3)}
 
 # -- grandeurs ----------------------------------------------------------------
 CA = Y("CA", "Coefficient de force axiale", r"$C_A$", carte=CHAMP)
@@ -128,6 +133,7 @@ GROUPES = {**dict.fromkeys(("CA", "CA0", "CN", "CY", "Cl", "Cm", "Cn"), "Coeffic
            **dict.fromkeys(("Clp", "CYr", "Cmq", "CNq", "Cnr"), "Amortissements"),
            **dict.fromkeys(("Cmap", "Cnbp"), "Amortissements temporels"),
            **dict.fromkeys(("Cz", "Cx", "finesse"), "Axes aérodynamiques"),
+           **dict.fromkeys(("alpha_eq", "dl_eq", "dm_eq", "dn_eq", "CY_eq", "CA_eq", "CN_eq", "Cz_eq", "Cx_eq", "finesse_eq"), "Équilibre"),
            "dCm_dm": "Effet du braquage"}
 #: Le groupe des coefficients que ``modele.coefficients_en_plus`` ajoute.
 GROUPE_EN_PLUS = "Coefficients déclarés en plus"
@@ -160,6 +166,7 @@ CNB = Y("Cnb", "Gradient de moment de lacet au CDG", r"$C_{n_\beta}$", "1/°")
 CLB = Y("Clb", "Effet dièdre", r"$C_{l_\beta}$", "1/°")
 CMDM = Y("Cmdm", "Efficacité en tangage", r"$C_{m_{\delta m}}$", "1/°")
 CNDN = Y("Cndn", "Efficacité en lacet", r"$C_{n_{\delta n}}$", "1/°")
+CLDL = Y("Cldl", "Efficacité en roulis", r"$C_{l_{\delta l}}$", "1/°")
 CNDM = Y("CNdm", "Force normale du braquage en tangage", r"$C_{N_{\delta m}}$", "1/°")
 X_FOYER = Y("x_foyer", "Position du foyer", r"$x_F$", "m")
 MARGE = Y("marge", "Marge statique", r"$(x_G - x_F)/L_{ref}$", "cal")
@@ -167,7 +174,13 @@ MARGE_ROUTE = Y("marge_route", "Marge de stabilité de route", r"$(x_G - x_{F\be
 CMQ = Y("Cmq_tot", "Amortissement total en tangage", r"$C_{m_q} + C_{m_{\dot\alpha}}$", "1/rad")
 
 # équilibre
-DM_EQ = Y("dm_eq", "Braquage d'équilibre", r"$\delta_{m,eq}$", "°", carte=SIGNE)
+DM_EQ = Y("dm_eq", "Braquage en tangage à l'équilibre", r"$\delta_{m,eq}$", "°", carte=SIGNE)
+DN_EQ = Y("dn_eq", "Braquage en lacet à l'équilibre", r"$\delta_{n,eq}$", "°", carte=SIGNE)
+DL_EQ = Y("dl_eq", "Braquage en roulis à l'équilibre", r"$\delta_{l,eq}$", "°", carte=SIGNE)
+BRAQUAGES_EQ = {"dl_eq": DL_EQ, "dm_eq": DM_EQ, "dn_eq": DN_EQ}
+CY_EQ = Y("CY_eq", "Force latérale équilibrée", r"$C_{Y,eq}$")
+ALPHA_EQ = Y("alpha_eq", "Incidence d'équilibre", r"$\alpha_{eq}$", "°")
+CA_EQ = Y("CA_eq", "Force axiale équilibrée", r"$C_{A,eq}$")
 CN_EQ = Y("CN_eq", "Force normale équilibrée", r"$C_{N,eq}$")
 CZ_EQ = Y("Cz_eq", "Portance équilibrée", r"$C_{z,eq}$")
 CX_EQ_Y = Y("Cx_eq", "Traînée équilibrée", r"$C_{x,eq}$")

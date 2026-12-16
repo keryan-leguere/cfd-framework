@@ -52,6 +52,26 @@ test('lire : linéaire, exact aux nœuds, jamais hors plage ni sur un trou', fun
   assert.strictEqual(CFDI.lire([0, 1, 3], [0, 10, null], 2), null);
   assert.strictEqual(CFDI.lire([0, 1], [0, 1], 1.5), null);
 });
+test('lireTable à 3 axes : linéaire en altitude, bornée aux extrêmes, trou conservé', function () {
+  var c = { x: [], y: [], h: [], z: [] };
+  [0, 10, 30].forEach(function (h) { [0, 1].forEach(function (x) { [0, 2].forEach(function (y) { c.x.push(x); c.y.push(y); c.h.push(h); c.z.push(x + 2 * y + 3 * h); }); }); });
+  var s = { conf: 'A', col: c }, lire = function (x, y, h) { return CFDI.lireTable(s, ['x', 'y', 'h'], 'z', { x: x, y: y, h: h }); };
+  proche(lire(0.5, 1, 20), 0.5 + 2 + 60);
+  proche(lire(1, 2, 10), 5 + 30);
+  proche(lire(1, 2, 99), 5 + 90);
+  c.z[8] = null;
+  assert.strictEqual(lire(0.5, 1, 20), null);
+  proche(lire(0.5, 1, 10), 2.5 + 30);
+});
+test('marqueurs : au plus 15 points, jamais sur une série muette', function () {
+  function ronds(n, muette) {
+    var x = []; for (var i = 0; i < n; i++) x.push(i);
+    return (CFDI.graphique({ x: {}, y: {}, series: [{ nom: 's', couleur: '#000', x: x, y: x, muette: muette }] }).svg.match(/class="marqueur"/g) || []).length;
+  }
+  assert.strictEqual(ronds(15), 15);
+  assert.strictEqual(ronds(16), 0);
+  assert.strictEqual(ronds(5, true), 0);
+});
 test('bilinéaire : exact sur un plan, nul hors grille, trou jamais comblé', function () {
   var G = CFDI.grille(source(plan), 'x', 'y', 'z', {}, 'etat');
   proche(CFDI.bilineaire(G, 3.1, 2.2), plan(3.1, 2.2));

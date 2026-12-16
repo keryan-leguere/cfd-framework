@@ -5,7 +5,7 @@ garde son pool de processus (``n_jobs``) — un lambda l'en priverait.
 
 - ``Domaines`` : les régimes du modèle (``idomai``) en bandes derrière une courbe en Mach ;
 - ``Butees`` : les butées de gouverne, et la zone au-delà hachurée ;
-- ``Reperes`` : droites de référence (zéro, valeurs admissibles) ;
+- ``Reperes`` : droites de référence (zéro, valeurs admissibles, nz = 1 en abscisse) ;
 - ``Encart`` : la silhouette de la fusée, en haut à droite, avec CDG et foyer ;
 - ``IsoCarte`` : une iso-ligne remarquable sur une carte (nz admissible…).
 """
@@ -34,26 +34,42 @@ def _filtrer(df: Any, context: Any, colonnes_ignorees: tuple[str, ...] = ()) -> 
 class Domaines:
     """Bandes ``plot_domains`` sur toute figure dont l'abscisse est ``colonne`` (le Mach).
 
-    ``machs``/``idomai`` : le balayage de référence (le domaine au point neutre) ;
-    ``noms`` : ``idomai → nom`` du modèle ; 0 (hors domaine) en gris hachuré.
+    ``machs``/``idomai`` : le balayage de référence (``Aero.domaine_mach``) ;
+    ``noms`` : ``idomai → nom`` du modèle ; ceux de ``hors`` (hors domaine) en gris hachuré.
     """
 
     machs: tuple[float, ...]
     idomai: tuple[int, ...]
     noms: tuple[tuple[int, str], ...]
     colonne: str = "mach"
+    hors: tuple[int, ...] = (0,)
+
+    def teintes(self) -> dict[int, str]:
+        """``{idomai: couleur}`` des domaines valides, dans l'ordre des numéros : celles des bandes et de la planche A.
+
+        Par rang et non par numéro : la première couleur de la palette est le noir, et un domaine 0
+        valide serait gris comme une zone hors domaine.
+        """
+        from cfd_plot import palette_colors
+        from cfd_plot.palettes import DEFAULT_PALETTE
+
+        valides = sorted({n for n, _ in self.noms} - set(self.hors))
+        couleurs = palette_colors(DEFAULT_PALETTE, n=8)[1:]
+        return {n: couleurs[k % len(couleurs)] for k, n in enumerate(valides)}
 
     def __call__(self, fig: Any, ax: Any, context: Any) -> None:
         if context.sweep_key != self.colonne or context.carto_sweep_key is not None:
             return
         from cfd_plot import Domain, plot_domains
 
+        teintes = self.teintes()
+
         domaines: dict[int, Any] = {}
         for valeur, nom in self.noms:
-            if valeur == 0:
-                domaines[0] = Domain(name=nom, color=GRIS_HORS, hatch="////", alpha=0.18)
+            if valeur in self.hors:
+                domaines[valeur] = Domain(name=nom, color=GRIS_HORS, hatch="////", alpha=0.18)
             else:
-                domaines[valeur] = nom
+                domaines[valeur] = Domain(name=nom, color=teintes[valeur])
         ax.set_xlim(*ax.get_xlim())
         plot_domains(ax, np.asarray(self.machs), np.asarray(self.idomai), domains=domaines,
                      extend="axes", label_kwargs={"fontsize": 7.5})
@@ -144,9 +160,10 @@ def _pas_rond(x: float) -> float:
 
 @dataclass(frozen=True)
 class Reperes:
-    """Droites horizontales (``hlignes``) par grandeur : ``{y_key: ((valeur, libellé), …)}``."""
+    """Droites de référence : ``hlignes`` par grandeur, ``vlignes`` par abscisse, ``((clé, ((valeur, libellé), …)), …)``."""
 
-    hlignes: tuple[tuple[str, tuple[tuple[float, str], ...]], ...]
+    hlignes: tuple[tuple[str, tuple[tuple[float, str], ...]], ...] = ()
+    vlignes: tuple[tuple[str, tuple[tuple[float, str], ...]], ...] = ()
 
     def __call__(self, fig: Any, ax: Any, context: Any) -> None:
         if context.carto_sweep_key is not None:
@@ -163,6 +180,20 @@ class Reperes:
                 if not bas <= valeur <= haut:
                     marge = 0.05 * (haut - bas)
                     ax.set_ylim(min(bas, valeur - marge), max(haut, valeur + marge))
+        for cle, lignes in self.vlignes:
+            if cle != context.sweep_key:
+                continue
+            for valeur, libelle in lignes:
+                gauche, droite = ax.get_xlim()
+                if not gauche <= valeur <= droite:  # hors de portée : le repère reste visible, et le dit
+                    marge = 0.05 * (droite - gauche)
+                    gauche, droite = min(gauche, valeur - marge), max(droite, valeur + marge)
+                ax.axvline(valeur, color="0.3", lw=0.9, ls=(0, (4, 2)), zorder=1.2)
+                ax.set_xlim(gauche, droite)
+                if libelle:
+                    ax.annotate(libelle, (valeur, 0.03), xycoords=ax.get_xaxis_transform(), xytext=(-3, 0),
+                                textcoords="offset points", rotation=90, ha="right", va="bottom", fontsize=7,
+                                color="0.3", zorder=1.6)
 
 
 @dataclass(frozen=True)

@@ -39,6 +39,7 @@ modele:
   version: "3.2"
   xref: -3.7                          # m depuis le nez : point de référence des moments (affiché)
   domaines: {1: subsonique, 2: transsonique, 3: supersonique}    # noms des iDomai
+  hors_domaine: 0        # numéro(s) « hors domaine » : 0 par défaut, sauf s'il est nommé ci-dessus
 ```
 
 **3. Contrôler, puis lancer** :
@@ -88,7 +89,7 @@ Dix-neuf colonnes, toujours toutes là, sans valeur manquante.
 | `alpha_point`, `beta_point` | dérivées de l'incidence et du dérapage | °/s |
 | `xcdg`, `ycdg`, `zcdg` | CDG depuis le nez, axes FRD | m |
 | `iPropu` | propulsion : 0 éteinte, 1 allumée | – |
-| `PP1`, `PP2`, `PP3` | paramètres propulsifs libres (toujours 0 ici) | – |
+| `PP1`, `PP2`, `PP3` | paramètres propulsifs libres : `pp1` à `pp3` de la configuration, ou balayés par `etude.pp1`… | – |
 
 Un paramètre que votre modèle n'a pas s'ignore, tout simplement.
 
@@ -100,7 +101,7 @@ Un paramètre que votre modèle n'a pas s'ignore, tout simplement.
 | `Cl`, `Cm`, `Cn` | moments **statiques** au CDG, rapportés à `lref` | requises |
 | `Clp`, `CYr`, `Cmq`, `CNq`, `Cnr` | les 5 amortissements, par vitesse réduite (`P·L/2V`, `Q·L/2V`, `R·L/2V`, en rad) : roulis par P ; force latérale et lacet par R ; force normale et tangage par Q | requises |
 | `Cmap`, `Cnbp` | amortissement temporel, par `alpha_point·L/2V` et `beta_point·L/2V` en rad | requises |
-| `iDomai` | domaine de vol, entier ; **0 : hors domaine** | requise |
+| `iDomai` | domaine de vol, entier ; **0 : hors domaine**, sauf si `domaines` le nomme (`hors_domaine` dit alors lequel l'est) | requise |
 | `CA_tot` … `Cn_tot` | coefficients totaux : statique + amortissement | contrôle |
 | `Fx` … `Mz` | efforts au CDG, axes FRD (N, N·m), avec les totaux | contrôle |
 
@@ -124,7 +125,7 @@ Ils deviennent alors requis, et la section B, la section C et le site les montre
 treize autres. Un nom déjà dans la forme standard est refusé.
 
 **Une ligne rendue par ligne reçue, dans le même ordre.** Un point hors domaine se rend aussi,
-avec `iDomai = 0` (ses coefficients peuvent valoir NaN) : il devient une zone hachurée. Forme et
+avec un `iDomai` hors domaine, 0 par défaut (ses coefficients peuvent valoir NaN) : il devient une zone hachurée. Forme et
 ordre sont vérifiés à chaque appel.
 
 **Dispersions** (section I) : si la fonction accepte `n_tirage` (et `graine`), elle est appelée avec.

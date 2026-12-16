@@ -1032,7 +1032,10 @@ def set_subtitle(ax, text: str, **kwargs) -> mpl.text.Text:
     # Text.get_pad/set_pad (calling them raises AttributeError). Going through
     # ax.set_title() is the public way to change it, but it resets the title's
     # font properties, so save and restore them around the call.
-    pad = float(mpl.rcParams["axes.titlepad"])
+    # plot_domains may have put rows of region names above the axes: clear them.
+    pad = float(mpl.rcParams["axes.titlepad"]) + float(
+        getattr(ax, "_cfd_plot_title_extra_pad", None) or 0.0
+    )
     title_fp = ax.title.get_fontproperties().copy()
     title_color = ax.title.get_color()
     ax.set_title(ax.get_title(), pad=pad + fontsize + 2)

@@ -50,6 +50,8 @@ class Silhouette:
     diametre: float
     envergure: float
     fichier: str
+    #: les mêmes facettes (n, 3, 3) en axes corps FRD (m, depuis le nez), pour la vue isométrique
+    facettes: np.ndarray
 
     @property
     def longueur(self) -> float:
@@ -62,6 +64,31 @@ def ordre_peintre(tri: np.ndarray) -> np.ndarray:
     La plus lointaine (y moyen le plus grand) d'abord, la plus proche en dernier, par-dessus.
     """
     return np.argsort(-tri[:, :, 1].mean(axis=1), kind="stable")
+
+
+#: Vue isométrique : direction objet → œil, en FRD. De l'arrière, côté gauche, au-dessus : nez à gauche, montant.
+VERS_OEIL = np.array([-1.0, -1.0, -1.0]) / np.sqrt(3.0)
+
+
+def isometrie(facettes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Projection isométrique de facettes FRD ``(n, 3, 3)`` : triangles ``(n, 3, 2)`` à l'échelle, et teintes.
+
+    Isométrie vraie : les trois axes corps sont raccourcis du même facteur √(2/3) et se
+    projettent à 120° l'un de l'autre. Les facettes sortent de la plus lointaine à la plus proche.
+    """
+    haut = np.array([0.0, 0.0, -1.0])
+    haut = haut - (haut @ VERS_OEIL) * VERS_OEIL
+    haut /= np.linalg.norm(haut)
+    droite = np.cross(haut, VERS_OEIL)
+    normales = np.cross(facettes[:, 1] - facettes[:, 0], facettes[:, 2] - facettes[:, 0])
+    normales /= np.maximum(np.linalg.norm(normales, axis=1), 1e-300)[:, None]
+    # le sens des facettes d'un STL n'est pas sûr : les tourner vers l'œil, puis éclairer d'en haut à gauche
+    normales *= np.where(normales @ VERS_OEIL < 0.0, -1.0, 1.0)[:, None]
+    lumiere = 0.45 * VERS_OEIL + 0.75 * haut - 0.45 * droite
+    lumiere /= np.linalg.norm(lumiere)
+    teintes = 0.38 + 0.62 * np.clip(normales @ lumiere, 0.0, 1.0)
+    ordre = np.argsort((facettes @ VERS_OEIL).mean(axis=1), kind="stable")
+    return np.stack([facettes @ droite, facettes @ haut], axis=-1)[ordre], teintes[ordre]
 
 
 def charger(decl: Any, avertir: Any) -> Silhouette | None:
@@ -119,7 +146,7 @@ def charger(decl: Any, avertir: Any) -> Silhouette | None:
         triangles=projetes, teintes=teintes,
         x_min=float(s[:, 0].min()), x_max=float(s[:, 0].max()),
         z_min=float(-s[:, 2].max()), z_max=float(-s[:, 2].min()),
-        diametre=diametre, envergure=float(2.0 * rayon.max()), fichier=decl.fichier.name,
+        diametre=diametre, envergure=float(2.0 * rayon.max()), fichier=decl.fichier.name, facettes=tri,
     )
 
 

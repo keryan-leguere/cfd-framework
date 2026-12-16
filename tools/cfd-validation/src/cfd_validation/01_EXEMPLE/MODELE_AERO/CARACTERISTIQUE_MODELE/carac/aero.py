@@ -12,7 +12,7 @@ traînée ``Cx``, ``finesse``.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -51,6 +51,7 @@ class Aero:
         if None in self.bornes["mach"]:
             self.bornes["mach"] = mach or (0.3, 2.0)
         self.domaines = dict(source.domaines)
+        self.hors_domaine = tuple(source.hors_domaine)
         #: les coefficients que le site et les figures montrent : la forme standard, puis ceux déclarés en plus
         self.coefficients = (*COEFFICIENTS, *source.en_plus)
         self.avertir = avertir or (lambda section, message: None)
@@ -70,9 +71,10 @@ class Aero:
         return point
 
     def config(self, c: Any) -> dict[str, Any]:
-        """CDG et propulsion d'une configuration de masse. ``vehicule.yaml`` et ``calcul_aero`` ont le même
+        """CDG, propulsion et PP1 à PP3 d'une configuration de masse. ``vehicule.yaml`` et ``calcul_aero`` ont le même
         repère (nez, FRD) : seule l'unité change, mm → m."""
-        return {"xcdg": c.xg_mm / 1000.0, "ycdg": c.yg_mm / 1000.0, "zcdg": c.zg_mm / 1000.0, "ipropu": c.ipropu}
+        return {"xcdg": c.xg_mm / 1000.0, "ycdg": c.yg_mm / 1000.0, "zcdg": c.zg_mm / 1000.0, "ipropu": c.ipropu,
+                "pp1": c.pp1, "pp2": c.pp2, "pp3": c.pp3}
 
     @staticmethod
     def produit(**axes: Any) -> pd.DataFrame:
@@ -127,6 +129,7 @@ class Aero:
         # l'index et les colonnes de l'appelant (étiquettes de plan comprises) sont rendus tels quels
         sortie = donnees.assign(**{("idomai" if c == "iDomai" else c): brut[c]
                                    for c in (*SORTIES_REQUISES, *self.source.en_plus, *SORTIES_CONTROLE) if c in brut})
+        sortie["dans_domaine"] = self.dans_domaine(sortie["idomai"].to_numpy())
         rho, son = atmosphere(sortie["altitude"].to_numpy(dtype=float))
         sortie["vitesse"] = sortie["mach"] * son
         sortie["pdyn"] = 0.5 * rho * sortie["vitesse"] ** 2
@@ -138,23 +141,37 @@ class Aero:
             sortie.index = entrees.index
         return sortie
 
-    def domaine_mach(self, mach: np.ndarray) -> np.ndarray:
-        """``idomai`` le long d'un balayage de Mach, au point neutre (ce que montrent les bandes)."""
-        s = self.calculer(self.plan({}, mach=mach))
-        numeros = s["idomai"].to_numpy()
-        for n in sorted({int(i) for i in numeros if i}):  # un domaine que le modèle ne nomme pas
+    def dans_domaine(self, idomai: np.ndarray) -> np.ndarray:
+        """Le seul endroit qui juge un ``iDomai`` : ni déclaré hors domaine, ni négatif sans nom."""
+        idomai = np.asarray(idomai)
+        return ~np.isin(idomai, self.hors_domaine) & ((idomai >= 0) | np.isin(idomai, list(self.domaines)))
+
+    def domaine_mach(self, mach: np.ndarray, bases: Sequence[dict[str, Any]] = ({},)) -> np.ndarray:
+        """``idomai`` le long d'un balayage de Mach, α = β = 0, braquages nuls (ce que montrent les bandes).
+
+        ``bases`` : les configurations. À chaque Mach, celui de la première qui est dans le domaine : une
+        bande « hors domaine » veut dire hors domaine pour toutes.
+        """
+        numeros = np.zeros(len(mach), dtype=int)
+        trouve = np.zeros(len(mach), dtype=bool)
+        for k, base in enumerate(bases or ({},)):
+            lu = self.calculer(self.plan(base, mach=mach))["idomai"].to_numpy()
+            prendre = ~trouve & (self.dans_domaine(lu) | (k == 0))
+            numeros[prendre] = lu[prendre]
+            trouve |= self.dans_domaine(lu)
+        for n in sorted({int(i) for i in numeros[trouve]}):  # un domaine que le modèle ne nomme pas
             self.domaines.setdefault(n, f"domaine {n}")
         return numeros
 
-    def plages_mach(self) -> dict[int, tuple[float, float]]:
-        """``{idomai: (premier Mach, premier Mach au-delà)}`` au point neutre, lu sur un balayage au centième.
+    def plages_mach(self, bases: Sequence[dict[str, Any]] = ({},)) -> dict[int, tuple[float, float]]:
+        """``{idomai: (premier Mach, premier Mach au-delà)}``, lu sur un balayage au centième (``domaine_mach``).
 
         Les limites des domaines sont dans le modèle : on les observe, on ne les recopie pas.
         """
         bas, haut = self.bornes["mach"]
         assert bas is not None and haut is not None
         mach = np.round(np.linspace(bas, haut, round(100 * (haut - bas)) + 1), 2)
-        idomai = self.domaine_mach(mach)
+        idomai = self.domaine_mach(mach, bases)
         plages = {}
         for numero in self.domaines:
             rangs = np.flatnonzero(idomai == numero)
@@ -162,18 +179,26 @@ class Aero:
                 plages[numero] = (float(mach[rangs[0]]), float(mach[min(rangs[-1] + 1, mach.size - 1)]))
         return plages
 
-    def depend_de_l_altitude(self, machs: np.ndarray, altitudes: tuple[float, ...]) -> float:
-        """Écart max des coefficients entre les altitudes extrêmes : 0 si le modèle n'en dépend pas.
+    def depend_de_l_altitude(self, machs: np.ndarray, altitudes: Sequence[float],
+                             bases: Sequence[dict[str, Any]] = ({},)) -> tuple[str, ...]:
+        """Les coefficients qui changent avec l'altitude, Mach fixé ; vide si le modèle n'en dépend pas.
 
-        Les cartes Mach × altitude calculent l'équilibre une fois par Mach et passent
-        à l'altitude par la pression dynamique : c'est exact si et seulement si ce nombre est nul.
+        Cherché pour chaque configuration (``bases`` : un effet de jet n'existe que propulsion allumée)
+        et à toutes les ``altitudes``. Vide : l'équilibre est calculé une fois par Mach et l'altitude
+        n'entre que par la pression dynamique. Sinon il est refait à chaque altitude.
+        Seuil : 1e-9 de l'amplitude du coefficient, au-dessus de l'arrondi.
         """
-        lignes = [self.plan({}, mach=machs, alpha=[0.0, 8.0], dm=[0.0, 10.0]).assign(altitude=h)
-                  for h in (min(altitudes), max(altitudes))]
-        bas, haut = (self.calculer(d) for d in lignes)
-        colonnes = ["CA", "CN", "CY", "Cl", "Cm", "Cn"]
-        ecarts = np.abs(bas[colonnes].to_numpy() - haut[colonnes].to_numpy())
-        return float(np.nanmax(ecarts)) if np.isfinite(ecarts).any() else 0.0
+        touches: dict[str, None] = {}
+        zs = sorted({float(z) for z in altitudes})
+        for base in bases if len(zs) > 1 else ():
+            d = self.plan(base, altitude=zs, mach=machs, alpha=[0.0, 8.0], beta=[0.0, 4.0], dm=[0.0, 10.0])
+            s = self.calculer(d)
+            for c in self.coefficients:
+                v = s[c].to_numpy(dtype=float).reshape(len(zs), -1)
+                fini = np.isfinite(v).all(axis=0)
+                if fini.any() and np.ptp(v[:, fini], axis=0).max() > 1e-9 * max(float(np.abs(v[:, fini]).max()), 1e-12):
+                    touches[c] = None
+        return tuple(touches)
 
 
 def controler_forme(brut: Any, entrees: pd.DataFrame, en_plus: tuple[str, ...] = ()) -> pd.DataFrame:

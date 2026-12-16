@@ -100,7 +100,8 @@ def blocs_identite(at: Any) -> list[tuple[str, list[tuple[str, str]]]]:
         geo[:0] = [("Longueur hors tout (CAO)", f"{en.nombre(at.sil.longueur)} m"),
                    ("Diamètre du corps (CAO)", f"{en.nombre(at.sil.diametre)} m"),
                    ("Envergure (CAO)", f"{en.nombre(at.sil.envergure)} m")]
-    plages = aero.plages_mach()
+    plages = aero.plages_mach(at.bases)
+    geo.append(("Trajectoire", f"{at.t.nom} : {at.t.coefficients}"))
     geo += [(f"Domaine {n}", _texte_domaine(aero, n, plages)) for n in sorted(aero.domaines)]
 
     masses = []
@@ -109,7 +110,8 @@ def blocs_identite(at: Any) -> list[tuple[str, list[tuple[str, str]]]]:
         masses.append(("    CDG", f"x = {en.nombre(c.xg)} m"))
         if c.inerties:
             masses.append(("    Ixx · Iyy · Izz", f"{en.nombre(c.ixx)} · {en.nombre(c.iyy)} · {en.nombre(c.izz)} kg·m²"))
-        masses.append(("    Propulsion", "allumée" if c.ipropu else "éteinte"))
+        pp = [f"PP{k} = {en.nombre(getattr(c, f'pp{k}'))}" for k in (1, 2, 3) if getattr(c, f"pp{k}")]
+        masses.append(("    Propulsion", " · ".join(["allumée" if c.ipropu else "éteinte", *pp])))
     plans = {"dm": "tangage", "dn": "lacet", "dl": "roulis"}
     butees = [f"{plans.get(k, k)} ±{en.nombre(b)}°" for k, b in v.butees.items() if b is not None]
     masses.append(("Butées des gouvernes", ", ".join(butees) or "non déclarées"))
@@ -163,7 +165,7 @@ def carte_identite(at: Any) -> Any:
         _cotation(ax, at.sil)
     else:
         ax.set_axis_off()
-        ax.text(0.5, 0.5, "CAO non déclarée (vehicule.yaml, section maquette)", ha="center", va="center",
+        ax.text(0.5, 0.5, "Pas de silhouette : CAO absente ou non lue (vehicule.yaml, section maquette)", ha="center", va="center",
                 transform=ax.transAxes, color="0.5", fontsize=10)
 
     for colonne, (titre, lignes) in enumerate(blocs_identite(at)):
@@ -196,7 +198,6 @@ def _cotation(ax: Any, sil: Any) -> None:
 
 
 def domaine_modele(at: Any) -> Any:
-    import cfd_plot as cp
     import matplotlib.pyplot as plt
     from matplotlib.patches import Patch
 
@@ -208,17 +209,16 @@ def domaine_modele(at: Any) -> Any:
     grille = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.9], hspace=0.32, left=0.08, right=0.97, top=0.86,
                               bottom=0.04)
     ax = fig.add_subplot(grille[0])
-    from cfd_plot.palettes import DEFAULT_PALETTE
 
     # les couleurs des bandes de domaine (plot_domains) : la valeur n prend la n-ième couleur
-    couleurs = cp.palette_colors(DEFAULT_PALETTE, n=max(aero.domaines) + 1)
-    teinte = {0: "#D5D8DC", **{n: couleurs[n] for n in aero.domaines}}
+    teinte = at.domaines.teintes()
+    gris = "#D5D8DC"
     bords = np.concatenate([[machs[0]], (machs[1:] + machs[:-1]) / 2, [machs[-1]]])
     for j, c in enumerate(at.confs):
-        idomai = at.aero.calculer(aero.plan(aero.config(c), mach=machs))["idomai"].to_numpy()
-        for k, i in enumerate(idomai):
-            ax.broken_barh([(bords[k], bords[k + 1] - bords[k])], (j - 0.32, 0.64), facecolors=teinte[int(i)],
-                           edgecolors="none", alpha=0.85 if i else 1.0, hatch="////" if not i else None)
+        lu = at.aero.calculer(aero.plan(at.base(c), mach=machs))
+        for k, (i, dans) in enumerate(zip(lu["idomai"], lu["dans_domaine"])):
+            ax.broken_barh([(bords[k], bords[k + 1] - bords[k])], (j - 0.32, 0.64), facecolors=teinte.get(int(i), "0.6") if dans else gris,
+                           edgecolors="none", alpha=0.85 if dans else 1.0, hatch=None if dans else "////")
     ax.set_yticks(range(len(at.confs)), [c.libelle for c in at.confs])
     ax.set_ylim(-0.6, len(at.confs) - 0.4)
     ax.invert_yaxis()
@@ -227,7 +227,9 @@ def domaine_modele(at: Any) -> Any:
     for m in at.g.mach_polaires:
         ax.axvline(m, color="0.25", lw=0.5, ls=(0, (2, 2)), zorder=3)
     poignees = [Patch(facecolor=teinte[n], label=aero.domaines[n]) for n in sorted(aero.domaines)]
-    poignees.append(Patch(facecolor=teinte[0], hatch="////", label="hors domaine (idomai = 0)"))
+    if aero.hors_domaine:
+        poignees.append(Patch(facecolor=gris, hatch="////",
+                              label=f"hors domaine (idomai = {', '.join(map(str, aero.hors_domaine))})"))
     ax.legend(handles=poignees, loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=len(poignees), fontsize=7.5,
               frameon=False)
     ax.minorticks_on()
@@ -313,7 +315,7 @@ def diagramme_stabilite(at: Any) -> Any:
         ax.fill_betweenx(machs, x_f, c.xg, where=c.xg > x_f, color=couleur, alpha=0.08, lw=0, zorder=1)
         # la marge, cotée au Mach le plus bas du domaine
         d = der[c.nom]
-        dom = d[d["idomai"] > 0]
+        dom = d[d["dans_domaine"]]
         if not dom.empty:
             # une configuration par hauteur : les flèches ne se recouvrent pas
             m = float(dom["mach"].iloc[min(len(dom) - 1, (len(dom) * (1 + 3 * i)) // (3 * len(at.confs) + 1))])
@@ -345,7 +347,7 @@ def diagramme_stabilite(at: Any) -> Any:
 # -- lieu des pôles ------------------------------------------------------------------------
 
 
-def lieu_des_poles(at: Any, modes: dict[str, Any]) -> Any:
+def lieu_des_poles(at: Any, modes: dict[str, Any], oscillations: tuple[str, ...] = ("tangage", "lacet")) -> Any:
     import cfd_plot as cp
     import matplotlib.pyplot as plt
     from matplotlib.colors import Normalize
@@ -359,7 +361,7 @@ def lieu_des_poles(at: Any, modes: dict[str, Any]) -> Any:
                              gridspec_kw={"top": 0.84, "bottom": 0.2, "left": 0.08, "right": 0.88, "wspace": 0.28})
     _sans_moteur(fig)
     axes = axes[0]
-    tous = np.concatenate([np.concatenate([t[f"{m}_pole{k}"].to_numpy() for m in ("tangage", "lacet") for k in (1, 2)])
+    tous = np.concatenate([np.concatenate([t[f"{m}_pole{k}"].to_numpy() for m in oscillations for k in (1, 2)])
                            for t in modes.values()])
     tous = tous[np.isfinite(tous)]
     re_min, im_max = float(min(tous.real.min(), 0.0)), float(np.abs(tous.imag).max())
@@ -370,6 +372,8 @@ def lieu_des_poles(at: Any, modes: dict[str, Any]) -> Any:
     for ax, nom in zip(axes, noms):
         t = modes[nom]
         for mode, marqueur in (("tangage", "o"), ("lacet", "^")):
+            if mode not in oscillations:
+                continue
             for alt in extremes:
                 s = t[t["altitude"] == alt].sort_values("mach")
                 plein = alt == extremes[0]

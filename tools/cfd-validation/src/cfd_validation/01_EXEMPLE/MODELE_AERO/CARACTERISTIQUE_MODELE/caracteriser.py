@@ -22,23 +22,24 @@ Les données hors aéro (masses, CDG, inerties, butées, propulsion, CAO) sont d
 ``vehicule.yaml``. Ce qui y manque est annoncé en avertissement, et le script va au bout
 sans les figures qui en dépendent.
 
-Sections (dossiers de SORTIE/, pages du rapport) :
+Sections (dossiers de SORTIE/) ; celles que le type de trajectoire ne demande pas sont réduites ou sautées :
 
     A  identité          carte d'identité, domaine du modèle
     B  coefficients      les 13 coefficients (6 statiques, Clp CYr Cmq CNq Cnr, Cmα̇ Cnβ̇) et Cz, Cx, finesse :
-                         en α, en β, en Mach (CA0 et zoom transsonique) ; cartes M × α
-    C  gouvernes         tous les coefficients en δm et en δn ; polaires en α par δm ; carte ΔCm(M, δm)
+                         en α, en β, en Mach (CA0 et zoom transsonique) ; cartes M × α ; effets de l'altitude, PP1 à PP3
+    C  gouvernes         tous les coefficients en δm, δn et δl ; polaires en α par δm ; carte ΔCm(M, δm)
     D  stabilité         CNα, Cmα, foyer, marges, centre de poussée (silhouette en encart), diagramme
-    E  équilibrage       δm_eq, α_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq, nz_eq, polaire équilibrée, gains
-    F  manœuvrabilité    cartes nz_eq max (M × Z), limites, vol en palier
+    E  équilibrage       braquages annulant Cl, Cm et Cn : δm_eq, δn_eq, δl_eq, α_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq, nz_eq, polaire équilibrée, gains
+    F  manœuvrabilité    cartes nz_eq max (M × Z), limites, vol en palier, polaires en nz_eq
     G  dynamique         oscillations d'incidence et de lacet, roulis, lieu des pôles
     H  performances      traînée, excès de poussée, finesse max, Breguet, planée
-    I  dispersions       polaires dispersées (i_disp = 1)
+    I  dispersions       polaires dispersées
 
 Sorties : ``SORTIE/CARTE_IDENTITE.html`` (le site : tout explorer dans un navigateur, un seul
 fichier, sans réseau ; servi par ``--servir``, il appelle aussi le modèle et garde commentaires,
-épingles et rapport dans ``SORTIE/ANNOTATIONS.json``), ``SORTIE/<section>/…`` (SVG + PNG), ``SORTIE/CARTE_IDENTITE.pdf`` (toutes les
-figures, sommaire cliquable), ``SORTIE/RESUME.txt`` (chiffres clés, avertissements).
+épingles et rapport dans ``SORTIE/ANNOTATIONS.json``), ``SORTIE/<section>/…`` (SVG + PNG),
+``SORTIE/RESUME.txt`` (chiffres clés, avertissements). Le rapport PDF se compose dans le site :
+« Ajouter au rapport » en bas d'une vue, puis « Rapport PDF ».
 """
 
 from __future__ import annotations
@@ -91,11 +92,10 @@ def analyseur() -> argparse.ArgumentParser:
                    help="sections à produire, parmi A … I (défaut : toutes)")
     p.add_argument("--rapide", action="store_true", help="grilles clairsemées, gouvernes aux braquages min, nul et max : un essai en une minute")
     p.add_argument("--jobs", type=int, default=-1, help="processus de tracé (−1 : tous les cœurs)")
-    p.add_argument("--formats", nargs="+", default=["svg", "png"], help="formats des figures (PNG toujours)")
+    p.add_argument("--formats", nargs="+", default=["svg", "png"], help="formats des figures (svg, png, pdf…)")
     p.add_argument("--sans-cao", action="store_true", help="ignore la maquette (pas de silhouette)")
-    p.add_argument("--sans-rapport", action="store_true", help="pas de PDF")
     p.add_argument("--site-seul", action="store_true",
-                   help="calcule tout, mais n'écrit que le site (CARTE_IDENTITE.html) et RESUME.txt : ni figures ni PDF")
+                   help="calcule tout, mais n'écrit que le site (CARTE_IDENTITE.html) et RESUME.txt : pas de figures")
     p.add_argument("--sans-site", action="store_true", help="pas de site")
     p.add_argument("--servir", action="store_true",
                    help="à la fin, sert SORTIE/ sur http://127.0.0.1 : le site appelle alors le modèle (une valeur de Mach "
@@ -121,14 +121,17 @@ def main(argv: list[str] | None = None) -> int:
         v.avertissements.ajouter("maquette", "--sans-cao : pas de silhouette")
 
     def avertir(section: str, message: str) -> None:
+        if (section, message) in [tuple(m) for m in v.avertissements]:
+            return
         v.avertissements.ajouter(section, message)
-        console.print(f"  [yellow]⚠ {section} : {message}[/]")
+        console.print(f"  [yellow]⚠ {section} : {escape(message)}[/]")
 
     console.print(Panel.fit(f"Carte d'identité aérodynamique — [cyan]{v.nom}[/]\n"
                             f"[dim]{args.vehicule}  →  {args.sortie}"
                             f"{'  (mode rapide)' if args.rapide else ''}[/]", border_style="blue"))
     for section, message in v.avertissements:
-        console.print(f"  [yellow]⚠ {section} : {message}[/]")
+        console.print(f"  [yellow]⚠ {section} : {escape(message)}[/]")
+    console.print(f"Trajectoire [cyan]{escape(v.trajectoire.nom)}[/] ({escape(v.trajectoire.description)}) : {v.trajectoire.coefficients}")
 
     try:
         source = charger_source(args.modele, v.modele, args.vehicule.resolve().parent)
@@ -157,11 +160,6 @@ def main(argv: list[str] | None = None) -> int:
                           "Voir INTERFACE.md ; --passer-outre pour continuer quand même.")
             return 2
         avertir("modele", "forme standard non respectée (--passer-outre) : résultats à ne pas croire")
-    ecart = aero.depend_de_l_altitude(v.grilles.mach, v.grilles.altitudes)
-    if ecart > 0.0:
-        avertir("modele", f"les coefficients dépendent de l'altitude (écart {ecart:.2e}) : les cartes M × Z "
-                          "calculent l'équilibre au sol et ne passent à l'altitude que par q")
-
     silhouette = sh.charger(v.cao, avertir)
     if silhouette is not None:
         console.print(f"CAO [cyan]{silhouette.fichier}[/] : {silhouette.longueur:.3f} m, "
@@ -170,10 +168,13 @@ def main(argv: list[str] | None = None) -> int:
     args.sortie.mkdir(parents=True, exist_ok=True)
     atelier = Atelier(v, aero, silhouette, args.sortie, formats=tuple(args.formats), n_jobs=args.jobs,
                       avertir=avertir, figures=not args.site_seul)
+    if atelier.selon_z:
+        console.print(f"  {', '.join(atelier.selon_z)} : dépendent de l'altitude à Mach donné. Équilibre, stabilité et modes "
+                      "refaits à chaque altitude (plus long)")
     titres = {d[0]: (d[0], d[1], d[2]) for d in SECTIONS}
     lettre_vers = {d[0][0]: d[0] for d in SECTIONS}
     tableau = Table(title="Figures", title_justify="left", show_edge=False, header_style="blue")
-    for col in ("Section", "Fichiers", "Pages", "Durée"):
+    for col in ("Section", "Fichiers", "Durée"):
         tableau.add_column(col, justify="right" if col != "Section" else "left")
     for lettre in ORDRE:
         if lettre not in args.sections:
@@ -182,11 +183,11 @@ def main(argv: list[str] | None = None) -> int:
         t0 = time.time()
         with console.status(f"{lettre}. {titres[dossier][1]} …"), warnings.catch_warnings():
             warnings.filterwarnings("ignore", message=".*tight_layout.*")
+            warnings.filterwarnings("ignore", message="No contour levels were found.*")  # une carte uniforme
             bilan = getattr(atelier, METHODES[lettre])()
         duree = time.time() - t0
         console.print(f"[green]✓[/] {lettre}. {titres[dossier][1]} : {len(bilan.fichiers)} fichier(s) en {duree:.0f} s")
-        tableau.add_row(f"{lettre}. {titres[dossier][1]}", str(len(bilan.fichiers)), str(len(bilan.pages)),
-                        f"{duree:.0f} s")
+        tableau.add_row(f"{lettre}. {titres[dossier][1]}", str(len(bilan.fichiers)), f"{duree:.0f} s")
     console.print(tableau)
 
     chiffres = [(k, val) for d in SECTIONS for k, val in atelier.bilans.get(d[0], _Vide()).chiffres]
@@ -201,8 +202,6 @@ def main(argv: list[str] | None = None) -> int:
     if not args.sans_site:
         site = ecrire_site(atelier, args.sortie / "CARTE_IDENTITE.html", SECTIONS)
         console.print(f"[green]✓[/] site {site} ({site.stat().st_size / 1e6:.1f} Mo, à ouvrir dans un navigateur)")
-    if not (args.sans_rapport or args.site_seul):
-        rapport(atelier, args.sortie / "CARTE_IDENTITE.pdf", titres)
     n = sum(1 for _ in v.avertissements)
     console.print(f"\n{sum(len(b.fichiers) for b in atelier.bilans.values())} fichiers, {aero.appels} appels du "
                   f"modèle, {time.time() - debut:.0f} s · "
@@ -271,6 +270,7 @@ class _Vide:
 def ecrire_resume(chemin: Path, v: object, aero: Aero, chiffres: list[tuple[str, str]]) -> None:
     lignes = [f"Carte d'identité aérodynamique — {v.nom}",  # type: ignore[attr-defined]
               f"Modèle {aero.source.titre}, Lref = {aero.l_ref:g} m, Sref = {aero.s_ref:.5f} m²",
+              f"Trajectoire {v.trajectoire.nom} : {v.trajectoire.coefficients}",  # type: ignore[attr-defined]
               "", "CHIFFRES CLÉS"]
     largeur = max((len(k) for k, _ in chiffres), default=10)
     lignes += [f"  {k:<{largeur}}  {val}" for k, val in chiffres]
@@ -278,45 +278,6 @@ def ecrire_resume(chemin: Path, v: object, aero: Aero, chiffres: list[tuple[str,
     avertissements = list(v.avertissements)  # type: ignore[attr-defined]
     lignes += [f"  [{s}] {m}" for s, m in avertissements] or ["  aucun"]
     chemin.write_text("\n".join(lignes) + "\n", encoding="utf-8")
-
-
-def rapport(atelier: Atelier, chemin: Path, titres: dict[str, tuple[str, str, str]]) -> None:
-    import tempfile
-
-    from cfd_plot.pdf.assemble import ReportSection, pdf_report
-
-    with tempfile.TemporaryDirectory() as tmp, console.status("Rapport PDF …"):
-        sections = []
-        for dossier, titre, legende in SECTIONS:
-            bilan = atelier.bilans.get(dossier)
-            if bilan and bilan.pages:
-                pages = [str(_reduire(p, Path(tmp) / dossier / f"{i:03d}.png")) for i, p in enumerate(bilan.pages)]
-                sections.append(ReportSection(titre, pages, caption=legende))
-        if not sections:
-            return
-        pdf_report(sections, chemin, title=f"Carte d'identité aérodynamique — {atelier.v.nom}",
-                   subtitle=f"Modèle {atelier.aero.source.titre}",
-                   divider_depth=1)
-    console.print(f"[green]✓[/] rapport {chemin} ({sum(len(s.items) for s in sections)} figures)")
-
-
-#: Largeur des images du rapport (px) : ~160 dpi sur une page A4 paysage, assez pour lire et
-#: zoomer ; les PNG à 300 dpi des figures restent intacts dans SORTIE/
-LARGEUR_RAPPORT = 1800
-
-
-def _reduire(source: Path, cible: Path) -> Path:
-    """Une copie de ``source`` au plus ``LARGEUR_RAPPORT`` px de large, pour le PDF ; la figure reste intacte."""
-    from PIL import Image
-
-    with Image.open(source) as image:
-        if image.width <= LARGEUR_RAPPORT:
-            return source
-        hauteur = round(image.height * LARGEUR_RAPPORT / image.width)
-        cible.parent.mkdir(parents=True, exist_ok=True)
-        lanczos = getattr(Image, "Resampling", Image).LANCZOS  # Image.Resampling : Pillow ≥ 9.1
-        image.convert("RGB").resize((LARGEUR_RAPPORT, hauteur), lanczos).save(cible, optimize=True)
-    return cible
 
 
 if __name__ == "__main__":

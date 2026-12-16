@@ -33,15 +33,19 @@ G0 = 9.80665
 TITRES = {
     "01_INCIDENCE": "Polaires en incidence", "02_DERAPAGE": "Polaires en dérapage", "03_MACH": "Coefficients en fonction du Mach",
     "04_CARTES": "Cartes Mach × incidence",
+    "05_ALTITUDE_EN_ABSCISSE": "Effet d'altitude", "06_ALTITUDE_POLAIRES": "Polaires par altitude",
+    **{f"07_PP{k}_EN_ABSCISSE": f"Effet de PP{k}" for k in (1, 2, 3)},
+    **{f"08_PP{k}_POLAIRES": f"Polaires par PP{k}" for k in (1, 2, 3)},
+    "05_ROULIS": "Braquage en roulis", "07_EN_DERAPAGE": "Équilibre en dérapage",
     "C_GOUVERNES/01_TANGAGE": "Braquage en tangage", "02_LACET": "Braquage en lacet",
     "03_POLAIRES_TANGAGE": "Polaires par braquage", "C_GOUVERNES/04_CARTES": "Carte Mach × braquage",
     "D_STABILITE/01_TANGAGE": "Stabilité en tangage", "02_ROUTE": "Stabilité de route",
     "03_CENTRE_DE_POUSSEE": "Centre de poussée", "04_DIAGRAMME": "Foyers et CDG le long du corps",
     "01_EN_INCIDENCE": "Équilibre, par incidence", "02_EN_BRAQUAGE": "Équilibre, par braquage",
     "03_FACTEUR_DE_CHARGE": "Facteur de charge", "04_POLAIRE_EQUILIBREE": "Polaire équilibrée",
-    "05_CARTES": "Carte du braquage d'équilibre", "06_GAINS": "Gain d'incidence", "06_GAINS_2": "Gain de facteur de charge",
+    "05_CARTES": "Cartes des braquages d'équilibre", "06_GAINS": "Gain d'incidence", "06_GAINS_2": "Gain de facteur de charge",
     "01_CARTES_NZ_MAX": "Carte du nz max", "02_LIMITES": "Limites au nz max", "03_NZ_MAX": "nz max par altitude",
-    "04_PALIER": "Vol en palier", "01_MODES": "Modes par altitude", "02_CARTES": "Cartes des modes",
+    "04_PALIER": "Vol en palier", "05_EN_FACTEUR_DE_CHARGE": "Polaires en facteur de charge", "01_MODES": "Modes par altitude", "02_CARTES": "Cartes des modes",
     "03_POLES": "Lieu des pôles", "01_TRAINEE": "Traînée et poussée", "02_EXCES_DE_POUSSEE": "Excès de poussée",
     "03_FINESSE_MAX": "Finesse maximale", "04_BREGUET": "Portée de Breguet", "05_PLANEE": "Distance de planée",
     "01_POLAIRES": "Polaires dispersées",
@@ -130,6 +134,10 @@ class Registre:
                 famille["domaines"] = True
             elif isinstance(h, hb.IsoFinesse):
                 famille["iso_finesse"] = True
+            elif isinstance(h, hb.Reperes):
+                reperes_x = [list(r) for k, rs in h.vlignes if k == cle_x for r in rs]
+                if reperes_x:
+                    famille["reperes_x"] = reperes_x
             elif isinstance(h, hb.Butees):
                 if cle_x in h.x_keys:
                     famille["butee_x"] = h.butee
@@ -185,10 +193,8 @@ class Registre:
 # -- silhouette -------------------------------------------------------------------
 
 
-def image_silhouette(sil: Any, largeur_px: int = 1600) -> dict[str, Any] | None:
-    """La CAO de profil, nez à gauche, en PNG transparent cadré exactement sur l'engin."""
-    if sil is None:
-        return None
+def _png(triangles: np.ndarray, teintes: np.ndarray, xlim: tuple[float, float], ylim: tuple[float, float], largeur_px: int) -> str:
+    """Des facettes peintes dans l'ordre, en PNG transparent cadré exactement sur ``xlim`` × ``ylim`` (URL data:)."""
     import matplotlib as mpl
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.collections import PolyCollection
@@ -196,20 +202,38 @@ def image_silhouette(sil: Any, largeur_px: int = 1600) -> dict[str, Any] | None:
 
     from .silhouette import GRIS_CORPS
 
-    hauteur = max(sil.z_max - sil.z_min, 1e-6)
+    rapport = max(abs(ylim[1] - ylim[0]), 1e-6) / abs(xlim[1] - xlim[0])
     with mpl.rc_context({"figure.constrained_layout.use": False, "figure.autolayout": False}):
-        fig = Figure(figsize=(largeur_px / 200, largeur_px / 200 * hauteur / sil.longueur), dpi=200)
+        fig = Figure(figsize=(largeur_px / 200, largeur_px / 200 * rapport), dpi=200)
     FigureCanvasAgg(fig)
     ax = fig.add_axes((0.0, 0.0, 1.0, 1.0))
-    couleurs = np.clip(GRIS_CORPS[None, :] * sil.teintes[:, None], 0, 1)
-    ax.add_collection(PolyCollection(list(sil.triangles), facecolors=couleurs, edgecolors=couleurs, linewidths=0.15))
-    ax.set_xlim(sil.x_max, sil.x_min)
-    ax.set_ylim(sil.z_min, sil.z_max)
+    couleurs = np.clip(GRIS_CORPS[None, :] * teintes[:, None], 0, 1)
+    ax.add_collection(PolyCollection(list(triangles), facecolors=couleurs, edgecolors=couleurs, linewidths=0.15))
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
     ax.set_axis_off()
     tampon = io.BytesIO()
     fig.savefig(tampon, format="png", dpi=200, transparent=True, metadata={"Software": None})
-    return {"image": "data:image/png;base64," + base64.b64encode(tampon.getvalue()).decode("ascii"),
+    return "data:image/png;base64," + base64.b64encode(tampon.getvalue()).decode("ascii")
+
+
+def image_silhouette(sil: Any, largeur_px: int = 1600) -> dict[str, Any] | None:
+    """La CAO de profil, nez à gauche, et sa place en mètres depuis le nez."""
+    if sil is None:
+        return None
+    return {"image": _png(sil.triangles, sil.teintes, (sil.x_max, sil.x_min), (sil.z_min, sil.z_max), largeur_px),
             "x0": sil.x_min, "x1": sil.x_max, "z0": sil.z_min, "z1": sil.z_max}
+
+
+def image_isometrique(sil: Any, largeur_px: int = 1800) -> str | None:
+    """La CAO en vue isométrique (``silhouette.isometrie``), pour la page de garde du rapport."""
+    if sil is None:
+        return None
+    from .silhouette import isometrie
+
+    triangles, teintes = isometrie(sil.facettes)
+    bas, haut = triangles.min(axis=(0, 1)), triangles.max(axis=(0, 1))
+    return _png(triangles, teintes, (bas[0], haut[0]), (bas[1], haut[1]), largeur_px)
 
 
 # -- point de vol --------------------------------------------------------------------
@@ -223,19 +247,22 @@ def tables_point(at: Any) -> dict[str, Any] | None:
     """Les tables et les grandeurs de la page « Point de vol » : (Mach), (Mach, α) ou (Mach, altitude)."""
     if not at.confs:
         return None
-    a, g, v = at.aero, at.g, at.v
+    a, g, v, t = at.aero, at.g, at.v, at.t
     q = at.q(carte=True)
+    # coefficients qui dépendent de l'altitude : une table par altitude d'étude, interpolée au curseur
+    zs = tuple(g.altitudes) if at.selon_z else (at.z,)
     der, pol, eq, man, pal, modes, tra = ({} for _ in range(7))
     for c in at.confs:
-        der[c.nom] = at.derivees(c)
-        p = a.calculer(a.plan(a.config(c), mach=g.mach, alpha=g.alpha))
+        der[c.nom] = at.derivees(c, zs)
+        p = a.calculer(a.plan({k: x for k, x in at.base(c).items() if k != "altitude"}, mach=g.mach, alpha=g.alpha, altitude=zs))
         p["x_cp"] = st.centre_de_poussee(p, c.xg, at.aero.l_ref)
         pol[c.nom] = p
-        eq[c.nom] = at.equilibre(c)
-        man[c.nom] = eqm.manoeuvrabilite(eq[c.nom], c, q, a.s_ref, v.nz_max, v.butee_dm)
-        pal[c.nom] = eqm.palier(eq[c.nom], c, q, a.s_ref)
+        if t.tangage:
+            eq[c.nom] = at.equilibre(c, zs)
+            man[c.nom] = eqm.manoeuvrabilite(at.equilibre(c, g.altitude_carte), c, q, a.s_ref, v.nz_max, v.butees)
+            pal[c.nom] = at.palier(c)
         if c.inerties:
-            modes[c.nom] = dy.modes(der[c.nom], q, c, a.s_ref)
+            modes[c.nom] = dy.modes(at.derivees(c, g.altitude_carte), q, c, a.s_ref)
         poussee = v.propulsion.poussee if v.propulsion is not None and c.ipropu else None
         tra[c.nom] = pf.trainee(a, c, np.asarray(g.mach), g.altitude_carte, poussee)
     par_poids = {c.nom: a.s_ref / (c.masse * G0) for c in at.confs}
@@ -247,13 +274,13 @@ def tables_point(at: Any) -> dict[str, Any] | None:
     grandeurs = [
         _q("q", i("pdyn", "Pression dynamique", r"$q_\infty$", "Pa"), vol), _q("q", i("vitesse", "Vitesse", "$V$", "m/s"), vol),
         *(_q("pol", s, amort if sp.GROUPES.get(k, "").startswith("Amortissements") else aero, alpha_pol, k)
-          for k, s in {**at.coefficients, **sp.AXES_AERO}.items()),
+          for k, s in t.garder({**at.coefficients, **sp.AXES_AERO}).items()),
         _q("pol", sp.XCP, aero, "D_STABILITE/03_CENTRE_DE_POUSSEE"),
         _q("der", sp.CNA, stab, d, "CNa"), _q("der", sp.CMA, stab, d, "Cma"), _q("der", sp.X_FOYER, stab, d, "x_foyer"),
         _q("der", sp.MARGE, stab, d, "marge", positif=True),
         _q("der", sp.MARGE_ROUTE, stab, "D_STABILITE/02_ROUTE", "marge_route", positif=True),
         _q("der", sp.CMQ, stab, d, "Cmq"), _q("der", sp.CMDM, stab, d, "Cmdm"),
-        _q("eq", sp.DM_EQ, equil, e, "dm_eq"), _q("eq", sp.CN_EQ, equil, e, "CN_eq"), _q("eq", sp.CX_EQ_Y, equil, e, "Cx_eq"),
+        *(_q("eq", sp.BRAQUAGES_EQ[f"{axe}_eq"], equil, e, f"{axe}_eq") for _, axe in t.axes_equilibre), _q("eq", sp.CN_EQ, equil, e, "CN_eq"), _q("eq", sp.CX_EQ_Y, equil, e, "Cx_eq"),
         _q("eq", sp.FINESSE_EQ, equil, e, "finesse_eq"),
         _q("eq", {**sp.NZ_EQ, "col_name": "CN_eq"}, equil, "E_EQUILIBRE/03_FACTEUR_DE_CHARGE",
            produit={"table": "q", "col": "pdyn", "echelle": par_poids}),
@@ -265,23 +292,29 @@ def tables_point(at: Any) -> dict[str, Any] | None:
             "lacet_zeta": sp.ZETA_L, "roulis_tau": sp.TAU_R}.items()),
         _q("tra", sp.TRAINEE, perf, "H_PERFORMANCES/01_TRAINEE"), _q("tra", sp.EXCES, perf, "H_PERFORMANCES/02_EXCES_DE_POUSSEE"),
     ]
+    z = ("altitude",) if len(zs) > 1 else ()
     sources: dict[str, tuple[tuple[str, ...], dict[str, pd.DataFrame]]] = {
-        "q": (("mach", "altitude"), {"*": q}), "pol": (("mach", "alpha"), pol), "der": (("mach",), der),
-        "eq": (("mach", "alpha"), eq), "man": (("mach", "altitude"), man), "pal": (("mach", "altitude"), pal),
+        "q": (("mach", "altitude"), {"*": q}), "pol": (("mach", "alpha", *z), pol), "der": (("mach", *z), der),
+        "eq": (("mach", "alpha", *z), eq), "man": (("mach", "altitude"), man), "pal": (("mach", "altitude"), pal),
         "modes": (("mach", "altitude"), modes), "tra": (("mach", "altitude"), tra)}
     # une grandeur sans donnée (pas de propulsion, pas d'inerties) n'a pas de ligne
-    grandeurs = [x for x in grandeurs if any(x["col"] in t for t in sources[x["table"]][1].values())]
+    grandeurs = [x for x in grandeurs if any(x["col"] in lot for lot in sources[x["table"]][1].values())]
+    # ni celles que la trajectoire ne consomme pas
+    modes_de = {"tangage": t.tangage, "lacet": t.lacet, "roulis": t.active("dl")}
+    grandeurs = [x for x in grandeurs if (modes_de[x["col"].split("_")[0]] if x["table"] == "modes"
+                                          else t.montre(x["col"]) if x["table"] in ("der", "pol") else True)]
     tables = []
     for nom, (axes, lots) in sources.items():
         utiles = {*axes, *(x["col"] for x in grandeurs if x["table"] == nom), *(("x_foyer",) if nom == "der" else ())}
         tables.append({"nom": nom, "axes": list(axes),
-                       "sources": [{"conf": c, "col": {k: t[k] for k in t.columns if k in utiles}} for c, t in lots.items()]})
+                       "sources": [{"conf": c, "col": {k: lot[k] for k in lot.columns if k in utiles}} for c, lot in lots.items()]})
+    reperes = ({"foyer": {"table": "der", "col": "x_foyer"}, "poussee": {"table": "pol", "col": "x_cp"}} if t.tangage else {})
     return {
         "tables": tables, "grandeurs": grandeurs,
         "curseurs": [{"col": "mach", "symbole": "Mach", "unite": "-", "valeurs": g.mach, "defaut": 0.8},
                      {"col": "altitude", "symbole": "Altitude", "unite": "m", "valeurs": g.altitude_carte, "defaut": 0.0},
                      {"col": "alpha", "symbole": "Incidence", "unite": "°", "valeurs": g.alpha, "defaut": 5.0}],
-        "foyer": {"table": "der", "col": "x_foyer"}, "poussee": {"table": "pol", "col": "x_cp"},
+        **reperes,
         "note": "Le centre de poussée n'est pas défini en dessous de 1° d'incidence.",
     }
 
@@ -304,8 +337,9 @@ def ecrire_site(at: Any, chemin: Path, sections: Sequence[tuple[str, str, str]],
         "chiffres": [{"section": s, "libelle": k, "valeur": x} for s, b in at.bilans.items() for k, x in b.chiffres],
         "avertissements": [list(m) for m in at.v.avertissements],
         "configurations": [{"nom": c.nom, "libelle": c.libelle, "xg": c.xg} for c in at.confs],
-        "domaines": {"mach": dom.machs, "idomai": dom.idomai, "noms": dict(dom.noms)},
+        "domaines": {"mach": dom.machs, "idomai": dom.idomai, "noms": dict(dom.noms), "hors": dom.hors},
         "silhouette": image_silhouette(at.sil),
+        "isometrie": image_isometrique(at.sil),
         "sections": [{"cle": s, "titre": t, "legende": x} for s, t, x in sections],
         "familles": at.site.exporter(chemin.parent),
         "point": tables_point(at),

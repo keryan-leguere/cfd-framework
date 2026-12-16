@@ -24,7 +24,28 @@ nom: "Fusée académique FA-1"
 #   nom: "Mon modèle"                      # le reste est facultatif
 #   version: "3.2"
 #   xref: -3.7                             # m depuis le nez : point de référence des moments des tables
-#   domaines: {1: subsonique, 2: transsonique, 3: supersonique}
+#   domaines: {1: subsonique, 2: transsonique, 3: supersonique}   # iDomai → nom
+#
+# « Hors domaine » est le numéro 0, SAUF si on lui donne un nom dans « domaines » : c'est alors un
+# domaine comme un autre. Un autre numéro, ou plusieurs, ou aucun : les dire.
+#   domaines: {0: subsonique, 1: transsonique, 2: supersonique}   # ici 0 est valide
+#   hors_domaine: -1                       # ou une liste [9, 99] ; [] : jamais hors domaine
+
+# Type de trajectoire (ceux de cfd-doe) : les efforts que le simulateur consomme. Les figures des
+# variables et coefficients qu'il n'utilise pas ne sont pas faites, et l'équilibrage annule exactement
+# les moments qu'il consomme, chacun par sa gouverne.
+#
+#   type                     efforts                  moments annulés     sections réduites ou sautées
+#   1DOF                     CA                       aucun               incidence, gouvernes, équilibre…
+#   2DOF                     CA CN                    aucun               dérapage, gouvernes, équilibre…
+#   3DOF_MASSE_PONCTUELLE    CA CN CY                 aucun               gouvernes, équilibre, dynamique
+#   3DOF_TANGAGE             CA CN Cm                 Cm (δm)             dérapage, δn, δl, route, lacet
+#   4DOF                     CA CN Cm Cl              Cl (δl), Cm (δm)    dérapage, δn, route, lacet
+#   5DOF                     CA CN CY Cm Cn           Cm (δm), Cn (δn)    δl, roulis
+#   6DOF                     CA CN CY Cm Cn Cl        Cl, Cm, Cn          aucune
+#
+# Ou à la main : trajectoire: {nom: "Tangage et dérapage", efforts: [A, N, Y, m]}
+trajectoire: 6DOF
 
 # États de masse. Un par configuration ; chacun devient une courbe (ou une vignette de carte).
 configurations:
@@ -38,6 +59,7 @@ configurations:
     iyy: 124.0
     izz: 124.0
     ipropu: 1              # propulsion allumée dans cet état
+    # pp1: 0.0             # paramètres propulsifs PP1 à PP3 de cet état, transmis tels quels au modèle
   VIDE:
     libelle: "Fin de combustion (vide)"
     masse: 54.35
@@ -75,14 +97,43 @@ maquette:
   axe_haut: "+Z"
   longueur_imposee: 4.9          # m : la maquette fait 38,1 mm ; mise à l'échelle de la fusée
 
-# Grilles de l'étude : ce que le script balaie.
+# Ce que le script balaie. CHAQUE GRILLE s'écrit des deux façons, au choix :
+#
+#   alpha: {de: -20.0, a: 20.0, pas: 0.5}          # une plage régulière
+#   alpha: [-10, -5, -2, 0, 2, 5, 10]              # vos valeurs, celles du calcul par exemple
+#
+# Au plus 15 points par courbe : ils sont marqués d'un rond, sur les figures comme dans le site.
 etude:
+  # -- abscisses des figures --
   mach: {de: 0.3, a: 2.0, pas: 0.05}          # courbes en fonction du Mach, cartes
-  mach_polaires: [0.5, 0.8, 0.95, 1.1, 1.5, 2.0]   # un dossier de figures par Mach
-  altitudes: [0.0, 3000.0, 6000.0, 10000.0]  # m : courbes par altitude
-  altitude_carte: {de: 0.0, a: 15000.0, pas: 500.0}
-  alpha: {de: -20.0, a: 20.0, pas: 0.5}
-  beta: {de: -10.0, a: 10.0, pas: 0.5}
-  braquage: {de: -20.0, a: 20.0, pas: 1.0}    # δm et δn : la recherche de l'équilibre
+  altitude_carte: {de: 0.0, a: 15000.0, pas: 500.0}   # m : cartes Mach × altitude, effet d'altitude
+  alpha: {de: -20.0, a: 20.0, pas: 0.5}       # polaires en incidence
+  beta: {de: -10.0, a: 10.0, pas: 0.5}        # polaires en dérapage
+  braquage: {de: -20.0, a: 20.0, pas: 1.0}    # δm ; et δn, δl sauf braquage_dn, braquage_dl. Borne aussi l'équilibre
+  # braquage_dn: [-15, -5, 0, 5, 15]
+  # braquage_dl: [-10, 0, 10]
+
+  # -- une courbe (ou un dossier) par valeur --
+  mach_polaires: [0.5, 0.8, 0.95, 1.1, 1.5, 2.0]
+  altitudes: [0.0, 3000.0, 6000.0, 10000.0]   # m
+  alpha_derapage: [0.0, 5.0, 10.0]            # incidences des polaires en β
+  alpha_braquage: [0.0, 5.0, 10.0]            # incidences des courbes en δm
+  beta_braquage: [0.0, 5.0]                   # dérapages des courbes en δn et en δl
+  alpha_lacet: 5.0                            # incidence, une seule, de ces mêmes courbes
+  # braquage_polaires: [-15, -5, 0, 5, 15]    # polaires en α, une courbe par δm (défaut : tous les 5° dans la butée)
+  # mach_dispersions: [0.8, 1.5]              # Mach des polaires dispersées
+
+  # -- équilibrage --
+  # alpha_equilibre: {de: 0.0, a: 20.0, pas: 0.5}   # incidences équilibrées (défaut : celles de alpha, ≥ 0).
+  #                                           # À garder fin si « alpha » est une liste courte : c'est lui
+  #                                           # qui situe la butée et le nz max.
+  tolerance_equilibre: 1.0e-6                 # |Cl|, |Cm|, |Cn| admis au point équilibré
+
+  # -- effets de l'altitude et de la propulsion sur les coefficients --
+  altitude_reference: 0.0                     # m : toutes les figures qui ne balaient pas l'altitude
+  effet_altitude: auto                        # auto : figures si le modèle en dépend ; oui : toujours ; non : jamais
+  alpha_effets: [0.0, 5.0, 10.0]              # incidences des courbes en fonction de l'altitude et des PP
+  # pp1: [0.0, 0.5, 1.0]                      # PP1 balayé (idem pp2, pp3). Défaut : les valeurs des configurations
+
   n_tirage: 50                                # dispersions : nombre de tirages
   graine: 2026

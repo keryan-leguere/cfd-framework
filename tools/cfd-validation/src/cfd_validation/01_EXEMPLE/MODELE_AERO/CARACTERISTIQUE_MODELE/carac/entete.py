@@ -18,6 +18,8 @@ CONDITIONS = {
     "beta": ("β", "°"),
     "dm": ("δm", "°"),
     "dn": ("δn", "°"),
+    "dl": ("δl", "°"),
+    "pp1": ("PP1", ""), "pp2": ("PP2", ""), "pp3": ("PP3", ""),
     "configuration": ("", ""),
 }
 
@@ -59,6 +61,8 @@ class Entete:
     notes: tuple[tuple[str, str], ...] = ()
     #: clés superposées sur les planches « overlay » : retirées des conditions (la légende les porte)
     superpose: tuple[str, ...] = ()
+    #: altitude de calcul (m), dite quand ni l'abscisse ni les conditions ne la donnent ; ``None`` : sans objet
+    altitude: float | None = None
 
     def __call__(self, fig: Any, ax: Any, context: Any) -> None:
         import cfd_plot as cp
@@ -71,6 +75,8 @@ class Entete:
         titre = f"{y} vs. {x}"
         note = dict(self.notes).get(context.y_key, "")
         valeurs = {**context.flight_point, **context.fixed_sweeps}
+        if self.altitude is not None and "altitude" not in valeurs and context.sweep_key != "altitude":
+            note = " · ".join(t for t in (conditions({"altitude": self.altitude}), note) if t)
         if context.fold_kind == "y":
             # planche « toutes les grandeurs d'un point de vol » : batch_plot titre la planche
             cp.set_title(ax, f"{y}", fontsize=9, fontweight="bold", color="black")

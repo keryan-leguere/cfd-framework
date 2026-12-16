@@ -59,7 +59,7 @@ def _comparer(nom: str, relation: str, obtenu: Any, attendu: Any, cas: dict[floa
         return Controle(nom, relation, A_REGARDER, "non vérifiable : colonne absente ou vide")
     if not np.isfinite(o).all() or not np.isfinite(a).all():
         quoi = "obtenue" if not np.isfinite(o).all() else "attendue"
-        return Controle(nom, relation, FAUTE, f"valeur {quoi} non finie (NaN ou infini) en un point où iDomai ≠ 0")
+        return Controle(nom, relation, FAUTE, f"valeur {quoi} non finie (NaN ou infini) en un point du domaine du modèle")
     echelle = float(np.abs(a).max())
     if echelle < 1e-12:
         if float(np.abs(o).max()) < 1e-9:
@@ -127,11 +127,13 @@ def verifier(aero: Aero, machs: Sequence[float], base: dict[str, Any], *, tolera
         if c not in s:
             s[c] = np.nan
     blocs = [s.iloc[i * n:(i + 1) * n].reset_index(drop=True) for i in range(len(reperes))]
-    dedans = np.logical_and.reduce([b["idomai"].to_numpy() != 0 for b in blocs])
+    dedans = np.logical_and.reduce([b["dans_domaine"].to_numpy() for b in blocs])
     if not dedans.any():
-        raise ErreurModele("contrôle du contrat : iDomai = 0 à tous les points d'essai "
+        numeros = ", ".join(str(n) for n in sorted({int(i) for i in s["idomai"]}))
+        raise ErreurModele(f"contrôle du contrat : hors domaine à tous les points d'essai (iDomai rendu : {numeros}) "
                            f"(Mach {', '.join(f'{m:g}' for m in machs)}, |alpha| ≤ 6, |beta| ≤ 3, |DM|, |DN| ≤ 4) — "
-                           "0 veut dire hors domaine ; revoir etude.mach, ou la numérotation de iDomai")
+                           "revoir etude.mach, ou dire ce que valent vos iDomai : modele.domaines {0: subsonique, …} "
+                           "fait de 0 un domaine comme un autre, modele.hors_domaine donne les numéros hors domaine")
     blocs = [b[dedans].reset_index(drop=True) for b in blocs]
     ref, dx, dy, dz, *inclines = blocs
     inclines, tournes = inclines[:4], inclines[4:]

@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import yaml
+
+from .trajectoire import DEFAUT, TRAJECTOIRES, ErreurTrajectoire, Trajectoire, lire_trajectoire
 
 G0 = 9.80665
 
@@ -58,6 +60,9 @@ class Configuration:
     ixx: float | None
     iyy: float | None
     izz: float | None
+    pp1: float = 0.0
+    pp2: float = 0.0
+    pp3: float = 0.0
 
     @property
     def xg(self) -> float:
@@ -97,6 +102,10 @@ class DeclarationCAO:
     longueur_attendue: float | None
 
 
+#: Une grille d'au plus ce nombre de valeurs est gardée telle quelle par ``--rapide``.
+PETITE_GRILLE = 9
+
+
 @dataclass(frozen=True)
 class Grilles:
     """Ce que le script balaie."""
@@ -114,19 +123,55 @@ class Grilles:
     alpha_derapage: tuple[float, ...] = (0.0, 5.0, 10.0)
     #: section C au braquage min, nul et max seulement (``--rapide``) ; l'équilibre garde ``braquage``
     braquages_extremes: bool = False
+    #: braquages balayés en lacet et en roulis ; ``None`` : ceux de ``braquage`` (le tangage)
+    braquage_dn: np.ndarray | None = None
+    braquage_dl: np.ndarray | None = None
+    #: une courbe par braquage en tangage, sur les polaires en α ; ``None`` : les multiples de 5° dans la butée
+    braquage_polaires: tuple[float, ...] | None = None
+    #: incidences des courbes en fonction d'un braquage ; dérapages de celles en δn et en δl
+    alpha_braquage: tuple[float, ...] = (0.0, 5.0, 10.0)
+    beta_braquage: tuple[float, ...] = (0.0, 5.0)
+    alpha_lacet: float = 5.0
+    #: incidences équilibrées (section E et suivantes) ; ``None`` : celles de ``alpha`` qui sont ≥ 0
+    alpha_equilibre: np.ndarray | None = None
+    #: résidu admis sur Cl, Cm, Cn au point équilibré
+    tolerance_equilibre: float = 1e-6
+    #: altitude de toutes les figures qui ne balaient pas l'altitude (m)
+    altitude_reference: float = 0.0
+    #: effet d'altitude sur les coefficients : ``auto`` (si le modèle en dépend), ``oui``, ``non``
+    effet_altitude: str = "auto"
+    #: incidences des courbes en fonction de l'altitude et de PP1, PP2, PP3
+    alpha_effets: tuple[float, ...] = (0.0, 5.0, 10.0)
+    #: valeurs balayées de PP1, PP2, PP3 ; vide : pas de figure d'effet
+    pp: tuple[tuple[str, tuple[float, ...]], ...] = ()
+    mach_dispersions: tuple[float, ...] | None = None
+
+    def braquages(self, gouverne: str) -> np.ndarray:
+        """La grille de braquage de ``dm``, ``dn`` ou ``dl``."""
+        propre = {"dn": self.braquage_dn, "dl": self.braquage_dl}.get(gouverne)
+        return self.braquage if propre is None else propre
+
+    @property
+    def alphas_equilibre(self) -> np.ndarray:
+        return self.alpha[self.alpha >= 0.0] if self.alpha_equilibre is None else self.alpha_equilibre
 
     def reduites(self) -> Grilles:
         """Les mêmes grilles, clairsemées : le mode ``--rapide`` (essais, tests)."""
         def un_sur(t: np.ndarray, k: int) -> np.ndarray:
+            if len(t) <= PETITE_GRILLE:  # une liste courte a été choisie : on n'y touche pas
+                return t
             garde = np.append(t[::k], t[-1])
             return np.unique(np.append(garde, 0.0) if 0.0 in t else garde)  # le zéro reste
 
-        return Grilles(
-            mach=un_sur(self.mach, 4), mach_polaires=self.mach_polaires[::2],
+        return replace(
+            self, mach=un_sur(self.mach, 4), mach_polaires=self.mach_polaires[::2],
             altitudes=self.altitudes[::2], altitude_carte=un_sur(self.altitude_carte, 5),
             alpha=un_sur(self.alpha, 4), beta=un_sur(self.beta, 4), braquage=un_sur(self.braquage, 5),
-            n_tirage=min(self.n_tirage, 12), graine=self.graine, alpha_derapage=self.alpha_derapage[:2],
+            n_tirage=min(self.n_tirage, 12), alpha_derapage=self.alpha_derapage[:2],
             braquages_extremes=True,
+            braquage_dn=None if self.braquage_dn is None else un_sur(self.braquage_dn, 5),
+            braquage_dl=None if self.braquage_dl is None else un_sur(self.braquage_dl, 5),
+            alpha_equilibre=None if self.alpha_equilibre is None else un_sur(self.alpha_equilibre, 4),
         )
 
 
@@ -144,6 +189,7 @@ class Vehicule:
     cao: DeclarationCAO | None
     grilles: Grilles
     avertissements: Avertissements
+    trajectoire: Trajectoire = DEFAUT
 
     @property
     def butee_dm(self) -> float | None:
@@ -153,6 +199,8 @@ class Vehicule:
 # --------------------------------------------------------------------------
 
 
+CLES_CONFIGURATION = {"libelle", "masse", "xg_mm", "yg_mm", "zg_mm", "ipropu", "ixx", "iyy", "izz",
+                      "pp1", "pp2", "pp3", "PP1", "PP2", "PP3"}
 GRILLES_DEFAUT: dict[str, Any] = {
     "mach": {"de": 0.3, "a": 2.0, "pas": 0.05},
     "mach_polaires": [0.5, 0.8, 1.1, 1.5],
@@ -164,6 +212,10 @@ GRILLES_DEFAUT: dict[str, Any] = {
     "n_tirage": 50,
     "graine": 2026,
 }
+#: Les autres clés de ``etude``, toutes facultatives et sans avertissement quand elles manquent.
+ETUDE_FACULTATIVES = ("alpha_derapage", "braquage_dn", "braquage_dl", "braquage_polaires", "alpha_braquage", "beta_braquage",
+                      "alpha_lacet", "alpha_equilibre", "tolerance_equilibre", "altitude_reference", "effet_altitude",
+                      "alpha_effets", "pp1", "pp2", "pp3", "mach_dispersions")
 
 
 def lire_vehicule(chemin: Path) -> Vehicule:
@@ -177,7 +229,7 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         raise ErreurVehicule(f"{chemin} : YAML illisible — {erreur}") from erreur
     if not isinstance(contenu, Mapping):
         raise ErreurVehicule(f"{chemin} : un dictionnaire de sections est attendu")
-    connues = {"nom", "modele", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude"}
+    connues = {"nom", "modele", "trajectoire", "configurations", "gouvernes", "structure", "propulsion", "maquette", "etude"}
     if "repere" in contenu:
         av.ajouter("repere", "section inutile, à retirer : calcul_aero prend le CDG depuis le nez, comme ce fichier")
         contenu = {k: v for k, v in contenu.items() if k != "repere"}
@@ -196,7 +248,17 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         cao=_cao(contenu.get("maquette"), chemin.parent, av),
         grilles=_grilles(contenu.get("etude"), av),
         avertissements=av,
+        trajectoire=_trajectoire(contenu.get("trajectoire"), av),
     )
+
+
+def _trajectoire(spec: Any, av: Avertissements) -> Trajectoire:
+    if spec is None:
+        av.ajouter("trajectoire", f"type absent : 6DOF, toutes les figures (types : {', '.join(TRAJECTOIRES)})")
+    try:
+        return lire_trajectoire(spec)
+    except ErreurTrajectoire as erreur:
+        raise ErreurVehicule(str(erreur)) from erreur
 
 
 def _nombre(section: str, nom: str, valeur: Any, av: Avertissements, *, positif: bool = False) -> float | None:
@@ -221,7 +283,7 @@ def _modele(bloc: Any, av: Avertissements) -> dict[str, Any]:
         return {}
     if not isinstance(bloc, Mapping):
         raise ErreurVehicule("modele : un dictionnaire est attendu (source, lref, sref…)")
-    connues = {"source", "nom", "version", "lref", "sref", "xref", "domaines", "coefficients_en_plus"}
+    connues = {"source", "nom", "version", "lref", "sref", "xref", "domaines", "hors_domaine", "coefficients_en_plus"}
     for cle in sorted(set(bloc) - connues):
         av.ajouter("modele", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(sorted(connues))})")
     sortie = {k: v for k, v in bloc.items() if k in connues and v is not None}
@@ -231,9 +293,19 @@ def _modele(bloc: Any, av: Avertissements) -> dict[str, Any]:
     if "xref" in sortie and _nombre("modele", "xref", sortie["xref"], av) is None:
         raise ErreurVehicule(f"modele.xref = {sortie['xref']!r} : un nombre est attendu (m depuis le nez, négatif)")
     domaines = sortie.get("domaines", {})
-    if not isinstance(domaines, Mapping) or not all(isinstance(k, int) for k in domaines):
+    if not isinstance(domaines, Mapping) or not all(_entier(k) for k in domaines):
         raise ErreurVehicule("modele.domaines : {numéro: nom} est attendu, par exemple {1: subsonique}")
+    if "hors_domaine" in sortie:
+        hors = sortie["hors_domaine"]
+        hors = hors if isinstance(hors, list) else [hors]
+        if not all(_entier(k) for k in hors):
+            raise ErreurVehicule("modele.hors_domaine : un numéro de iDomai, ou une liste (vide : jamais hors domaine)")
+        sortie["hors_domaine"] = [int(k) for k in hors]
     return sortie
+
+
+def _entier(x: Any) -> bool:
+    return not isinstance(x, bool) and (isinstance(x, int) or (isinstance(x, str) and x.strip().lstrip("-").isdigit()))
 
 
 def _configurations(bloc: Any, av: Avertissements) -> dict[str, Configuration]:
@@ -262,6 +334,11 @@ def _configurations(bloc: Any, av: Avertissements) -> dict[str, Configuration]:
         if ipropu not in (0, 1):
             av.ajouter(s, f"ipropu = {ipropu!r} : 0 ou 1 attendu, 0 pris")
             ipropu = 0
+        pp = {k: _nombre(s, k, next((c[n] for n in (k, k.upper()) if c.get(n) is not None), 0.0), av) or 0.0
+              for k in ("pp1", "pp2", "pp3")}
+        inconnues = sorted(set(map(str, c)) - CLES_CONFIGURATION)
+        if inconnues:
+            av.ajouter(s, f"clé(s) {', '.join(inconnues)} inconnue(s), ignorée(s)")
         inerties = {k: c.get(k) for k in ("ixx", "iyy", "izz")}
         manquantes = [k for k, v in inerties.items() if v is None]
         if manquantes:
@@ -271,7 +348,7 @@ def _configurations(bloc: Any, av: Avertissements) -> dict[str, Configuration]:
             valeurs = {k: _nombre(s, k, v, av, positif=True) for k, v in inerties.items()}
         configs[str(nom)] = Configuration(
             nom=str(nom), libelle=str(c.get("libelle") or nom), masse=masse, xg_mm=xg, yg_mm=yg, zg_mm=zg,
-            ipropu=int(ipropu), **valeurs,
+            ipropu=int(ipropu), **valeurs, **pp,
         )
     return configs
 
@@ -365,15 +442,33 @@ def _grilles(bloc: Any, av: Avertissements) -> Grilles:
         if cle not in bloc:
             av.ajouter("etude", f"{cle} absent : défaut {defaut}")
         lu[cle] = bloc.get(cle, defaut)
+    connues = (*GRILLES_DEFAUT, *ETUDE_FACULTATIVES)
+    for cle in bloc:
+        if cle not in connues:
+            av.ajouter("etude", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(connues)})")
+    bloc = {k: v for k, v in bloc.items() if v is not None}
 
     def avec_zero(cle: str) -> np.ndarray:
         """α, β et braquages passent par 0 : dérivées, écarts au braquage nul et gains s'y réfèrent."""
-        valeurs = plage(cle, lu[cle])
+        valeurs = plage(cle, lu[cle] if cle in lu else bloc[cle])
         if 0.0 in valeurs:
             return valeurs
         av.ajouter("etude", f"{cle} : 0 ajouté à la grille (la valeur nulle sert de référence)")
         return np.unique(np.append(valeurs, 0.0))
 
+    def liste(cle: str, defaut: Any) -> Any:
+        """Une grille facultative, en tuple ; ``defaut`` tel quel si elle est absente."""
+        return tuple(float(v) for v in plage(cle, bloc[cle])) if cle in bloc else defaut
+
+    def nombre(cle: str, defaut: float, positif: bool = False) -> float:
+        x = _nombre("etude", cle, bloc.get(cle, defaut), av, positif=positif)
+        return defaut if x is None else x
+
+    effet = bloc.get("effet_altitude", "auto")
+    effet = {True: "oui", False: "non"}.get(effet, str(effet))  # YAML lit « oui » en texte, « yes » en booléen
+    if effet not in ("auto", "oui", "non"):
+        av.ajouter("etude", f"effet_altitude = {effet!r} : auto, oui ou non attendu, auto pris")
+        effet = "auto"
     return Grilles(
         mach=plage("mach", lu["mach"]),
         mach_polaires=tuple(float(v) for v in plage("mach_polaires", lu["mach_polaires"])),
@@ -384,5 +479,16 @@ def _grilles(bloc: Any, av: Avertissements) -> Grilles:
         braquage=avec_zero("braquage"),
         n_tirage=int(lu["n_tirage"]),
         graine=int(lu["graine"]),
-        alpha_derapage=tuple(float(v) for v in plage("alpha_derapage", bloc.get("alpha_derapage", [0.0, 5.0, 10.0]))),
+        alpha_derapage=liste("alpha_derapage", (0.0, 5.0, 10.0)),
+        braquage_dn=avec_zero("braquage_dn") if "braquage_dn" in bloc else None,
+        braquage_dl=avec_zero("braquage_dl") if "braquage_dl" in bloc else None,
+        braquage_polaires=liste("braquage_polaires", None),
+        alpha_braquage=liste("alpha_braquage", (0.0, 5.0, 10.0)), beta_braquage=liste("beta_braquage", (0.0, 5.0)),
+        alpha_lacet=nombre("alpha_lacet", 5.0),
+        alpha_equilibre=plage("alpha_equilibre", bloc["alpha_equilibre"]) if "alpha_equilibre" in bloc else None,
+        tolerance_equilibre=nombre("tolerance_equilibre", 1e-6, positif=True),
+        altitude_reference=nombre("altitude_reference", 0.0), effet_altitude=effet,
+        alpha_effets=liste("alpha_effets", (0.0, 5.0, 10.0)),
+        pp=tuple((k, liste(k, ())) for k in ("pp1", "pp2", "pp3") if k in bloc),
+        mach_dispersions=liste("mach_dispersions", None),
     )

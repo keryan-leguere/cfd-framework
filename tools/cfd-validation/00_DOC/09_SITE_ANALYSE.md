@@ -20,7 +20,8 @@ Un dictionnaire ; `titre` et `familles` sont obligatoires, le reste apparaît s'
 | `familles` | les courbes et les cartes (ci-dessous) |
 | `chiffres`, `identite`, `avertissements` | la vue d'ensemble |
 | `silhouette` | une image en `data:` et son cadre `x0, x1, z0, z1` en mètres |
-| `domaines` | `mach`, `idomai`, `noms` : bandes de régime derrière les courbes en Mach |
+| `isometrie` | une image en `data:`, facultative : la maquette sur la page de garde du rapport |
+| `domaines` | `mach`, `idomai`, `noms`, `hors` (numéros hors domaine, en gris) : bandes de régime derrière les courbes en Mach |
 | `point` | la page « Point de vol » : tables, grandeurs, curseurs |
 
 ## 2. Une famille
@@ -40,7 +41,11 @@ Un dictionnaire ; `titre` et `familles` sont obligatoires, le reste apparaît s'
 - Une valeur absente (`NaN`) reste un trou : une courbe s'y coupe, une maille de carte dont un coin
   manque n'est pas peinte. Rien n'est extrapolé.
 - Facultatif : `tirages` (mêmes colonnes plus `tirage`, pour un faisceau dispersé), `iso_finesse`,
-  `domaines`, `butee_x`, `butees_y`, `manquant` et `non_equilibre` (légendes des zones hachurées).
+  `domaines`, `butee_x`, `butees_y`, `reperes_x` (`[[1.0, "nz = 1"]]` : traits verticaux), `manquant` et `non_equilibre` (légendes des zones hachurées).
+
+Une courbe d'au plus 15 points (`CFDI.POINTS_MARQUES`) porte un rond blanc à chacun, comme les figures. Une
+table du point de vol a un à trois axes ; le troisième est l'altitude, quand le modèle en dépend
+(`CFDI.lireTable`).
 - Une grandeur peut porter `groupe` (les boutons sont rangés par groupe : « Coefficients
   statiques », « Amortissements »…) et `vide` (« identiquement nul », « aucune valeur ») : elle
   reste choisissable, grisée, et le motif est affiché.
@@ -79,7 +84,7 @@ côté du site. À l'ouverture, la version la plus récente l'emporte. L'export 
 fusionnent vue par vue.
 
 **Le rapport PDF** : `rapport.garde` (titre, sous-titre, auteur, référence, date, résumé) et
-`rapport.elements` (`{cle, hash, titre, section}`). Le document est la page de garde, le sommaire,
+`rapport.elements` (`{cle, hash, titre, section}`). Le document est la page de garde (bandeau, vue isométrique de la maquette, informations), le sommaire,
 puis une page de transition par section, dans l'ordre des `sections` des données, et une vue par
 page. Chaque vue est rendue par l'interface elle-même, à la largeur d'une page A4, sans ses
 commandes, avec son commentaire et ses épingles. C'est le navigateur qui imprime (`@page A4`,

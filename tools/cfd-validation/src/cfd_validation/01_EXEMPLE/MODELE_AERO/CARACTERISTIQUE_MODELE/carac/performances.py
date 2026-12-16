@@ -26,7 +26,7 @@ G0 = 9.80665
 def trainee(aero: Any, config: Any, machs: np.ndarray, altitudes: np.ndarray, poussee: float | None) -> pd.DataFrame:
     """Traînée à incidence nulle, braquages nuls, état propulsif de la configuration."""
     s = aero.calculer(aero.plan(aero.config(config), mach=machs, altitude=altitudes))
-    d = s[["mach", "altitude", "pdyn", "vitesse", "CA", "idomai"]].copy()
+    d = s[["mach", "altitude", "pdyn", "vitesse", "CA", "idomai", "dans_domaine"]].copy()
     d["trainee"] = d["pdyn"] * aero.s_ref * d["CA"]
     if poussee is not None:
         d["poussee"] = poussee
@@ -35,8 +35,8 @@ def trainee(aero: Any, config: Any, machs: np.ndarray, altitudes: np.ndarray, po
     return cast(pd.DataFrame, d)
 
 
-def finesse_max(eq: pd.DataFrame, butee: float | None = None) -> pd.DataFrame:
-    """Finesse max équilibrée (dans la butée, α > 0) et son incidence, par Mach.
+def finesse_max(eq: pd.DataFrame, butees: Any = None) -> pd.DataFrame:
+    """Finesse max équilibrée (dans les butées et le domaine du modèle, α > 0) et son incidence, par Mach.
 
     Le point à la butée exacte (``equilibre.a_la_butee``) est candidat aussi : quand la
     finesse croît encore à la butée, c'est lui le maximum, pas le dernier α de la grille.
@@ -44,17 +44,19 @@ def finesse_max(eq: pd.DataFrame, butee: float | None = None) -> pd.DataFrame:
     from .equilibre import a_la_butee
 
     lignes = []
-    for mach, groupe in eq.groupby("mach", sort=True):
-        g = groupe[(groupe["alpha"] > 0.0) & groupe["dans_butee"] & np.isfinite(groupe["finesse_eq"])]
+    cles = ["mach", "altitude"] if eq["altitude"].nunique() > 1 else ["mach"]
+    for valeurs, groupe in eq.groupby(cles, sort=True):
+        ici = dict(zip(cles, valeurs if isinstance(valeurs, tuple) else (valeurs,)))
+        g = groupe[(groupe["alpha"] > 0.0) & groupe["dans_butee"] & groupe["dans_domaine"] & np.isfinite(groupe["finesse_eq"])]
         candidats = [{c: float(g.loc[i, c]) for c in ("finesse_eq", "alpha", "Cz_eq", "Cx_eq")} for i in g.index]
-        bord = a_la_butee(groupe, butee)
+        bord = a_la_butee(groupe, butees)
         if bord is not None and bord["alpha"] > 0.0 and np.isfinite(bord.get("finesse_eq", np.nan)):
             candidats.append(bord)
         if not candidats:
-            lignes.append({"mach": mach, "finesse_max": np.nan, "alpha_finesse_max": np.nan})
+            lignes.append({**ici, "finesse_max": np.nan, "alpha_finesse_max": np.nan})
             continue
         m = max(candidats, key=lambda c: c["finesse_eq"])
-        lignes.append({"mach": mach, "finesse_max": m["finesse_eq"], "alpha_finesse_max": m["alpha"],
+        lignes.append({**ici, "finesse_max": m["finesse_eq"], "alpha_finesse_max": m["alpha"],
                        "Cz_finesse_max": m["Cz_eq"], "Cx_finesse_max": m["Cx_eq"]})
     return pd.DataFrame(lignes).assign(configuration=eq["configuration"].iloc[0])
 
@@ -72,6 +74,7 @@ def breguet(palier: pd.DataFrame, isp: float, m_plein: float, m_vide: float) -> 
 
 def planee(fmax: pd.DataFrame, altitudes: tuple[float, ...]) -> pd.DataFrame:
     """Distance de planée (km) depuis chaque altitude, à la finesse max de chaque Mach."""
-    d = fmax.merge(pd.DataFrame({"altitude": [a for a in altitudes if a > 0]}), how="cross")
+    hautes = pd.DataFrame({"altitude": [a for a in altitudes if a > 0]})
+    d = fmax.merge(hautes, on="altitude") if "altitude" in fmax else fmax.merge(hautes, how="cross")
     d["distance_planee_km"] = d["altitude"] * d["finesse_max"] / 1000.0
     return d

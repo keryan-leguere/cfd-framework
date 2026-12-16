@@ -4,8 +4,11 @@ Ce dossier produit toutes les figures d'une **validation fonctionnelle** du mod�
 lit si la fusée que décrit le modèle est stable, si elle s'équilibre, si elle manœuvre et ce
 qu'elle permet comme performances.
 
+**L'essentiel sur une feuille A3 recto verso, utilisation et fonctionnement :
+[`DOC/CARTE_IDENTITE_A3.pdf`](DOC/CARTE_IDENTITE_A3.pdf).**
+
 ```bash
-python caracteriser.py                     # tout, grilles complètes (~3 min) → SORTIE/
+python caracteriser.py                     # tout, grilles complètes (~5 min) → SORTIE/
 python caracteriser.py --rapide            # grilles clairsemées, braquages min, nul et max (~1 min)
 python caracteriser.py --sections D F      # quelques sections
 python caracteriser.py --vehicule autre.yaml --sortie /tmp/carte --jobs 4 --formats png
@@ -53,13 +56,74 @@ dépendent et va au bout. Les avertissements sont repris dans `SORTIE/RESUME.txt
 
 | Section | Contenu | Sans elle |
 |:--|:--|:--|
-| `modele` | `source`, `lref`, `sref`… d'un autre modèle (INTERFACE.md) | le MODELE_AERO qui contient ce dossier |
-| `configurations` | états de masse : masse, CDG (mm, depuis le nez, FRD : `xg_mm` négatif), Ixx/Iyy/Izz, `ipropu` | pas de stabilité au CDG, d'équilibrage ni de dynamique |
+| `modele` | `source`, `lref`, `sref`, `domaines`, `hors_domaine`… (INTERFACE.md) | le MODELE_AERO qui contient ce dossier |
+| `trajectoire` | un type de cfd-doe (`3DOF_TANGAGE`, `6DOF`…) ou `{efforts: [A, N, m]}` : les figures à faire et les moments à annuler | 6DOF, tout est fait |
+| `configurations` | états de masse : masse, CDG (mm, depuis le nez, FRD : `xg_mm` négatif), Ixx/Iyy/Izz, `ipropu`, `pp1` à `pp3` | pas de stabilité au CDG, d'équilibrage ni de dynamique |
 | `gouvernes` | butées `dm`, `dn`, `dl` (°) | équilibre non borné, nz max limité par le seul domaine |
 | `structure` | `nz_max` admissible (g) | pas d'iso-ligne structurale sur les cartes |
 | `propulsion` | poussée (N), durée (s), Isp (s) | pas d'excès de poussée, de Δv ni de Breguet |
 | `maquette` | CAO STEP/STL lue avec les conventions **cfd-trajcast** (`unite`, `axe_nez`, `axe_haut`, `longueur_imposee`) ; la pointe avant est posée en x = 0 | figures sans silhouette |
-| `etude` | grilles : Mach, Mach des polaires, altitudes, α, β, incidences des polaires en β (`alpha_derapage`), braquages, tirages | valeurs par défaut |
+| `etude` | grilles et choix de tracé, voir ci-dessous | valeurs par défaut |
+
+Une clé inconnue est signalée, jamais ignorée en silence.
+
+### Type de trajectoire
+
+`trajectoire:` prend les types de **cfd-doe** : ils disent quels efforts le simulateur consomme. Un
+coefficient qui ne l'est pas n'est pas tracé, ni les figures de la variable qui le pilote (CN : α, CY : β,
+Cm : δm, Cn : δn, Cl : δl).
+
+| Type | Efforts | Moments annulés à l'équilibre |
+|:--|:--|:--|
+| `1DOF` | CA | – |
+| `2DOF` | CA, CN | – |
+| `3DOF_MASSE_PONCTUELLE` | CA, CN, CY | – |
+| `3DOF_TANGAGE` | CA, CN, Cm | Cm |
+| `4DOF` | CA, CN, Cm, Cl | Cl, Cm |
+| `5DOF` | CA, CN, CY, Cm, Cn | Cm, Cn |
+| `6DOF` | tous | Cl, Cm, Cn |
+
+Sans CN ni Cm, pas d'équilibrage, de manœuvrabilité ni de finesse équilibrée. Les sections réduites ou
+sautées sont nommées dans le bilan (« Sans objet en 3DOF_TANGAGE : … »).
+
+### Choisir ses incidences, ses braquages, ses Mach
+
+Chaque grille de `etude` s'écrit `{de: -20, a: 20, pas: 0.5}`, **ou en liste** : celle du calcul, par
+exemple.
+
+```yaml
+etude:
+  alpha: [-10, -5, -2, 0, 2, 5, 10]           # polaires en incidence
+  alpha_equilibre: {de: 0, a: 20, pas: 0.5}   # incidences équilibrées : à garder fines
+  braquage_polaires: [-15, -5, 0, 5, 15]      # une courbe par δm sur ces polaires
+```
+
+| Clé | Règle | Défaut |
+|:--|:--|:--|
+| `mach`, `alpha`, `beta`, `altitude_carte` | abscisses des courbes et axes des cartes | plages |
+| `braquage`, `braquage_dn`, `braquage_dl` | δm, δn, δl ; **bornent aussi la recherche d'équilibre** | δn et δl : ceux de `braquage` |
+| `mach_polaires`, `altitudes` | une courbe ou un dossier par valeur | 6 Mach, 4 altitudes |
+| `alpha_derapage` | incidences des polaires en β | 0, 5, 10 |
+| `alpha_braquage` | incidences des courbes en δm | 0, 5, 10 |
+| `alpha_lacet`, `beta_braquage` | incidence et dérapages des courbes en δn et δl | 5 ; 0, 5 |
+| `braquage_polaires` | braquages des polaires en α | tous les 5° dans la butée |
+| `alpha_equilibre` | incidences équilibrées | celles de `alpha`, ≥ 0 |
+| `tolerance_equilibre` | résidu admis sur Cl, Cm, Cn | 1e-6 |
+| `altitude_reference` | altitude des figures qui ne la balaient pas (m) | 0 |
+| `effet_altitude` | `auto` (si le modèle en dépend), `oui`, `non` | `auto` |
+| `pp1`, `pp2`, `pp3` | valeurs balayées des paramètres propulsifs | celles des configurations |
+| `alpha_effets` | incidences des courbes en altitude et en PP | 0, 5, 10 |
+| `mach_dispersions`, `n_tirage`, `graine` | section I | 0,8 et 1,5 ; 50 ; 2026 |
+
+Une courbe d'au plus 15 points porte les marqueurs par défaut de cfd-plot, sur les figures et dans le
+site. `--rapide` garde telle quelle toute liste d'au plus 9 valeurs.
+
+### Altitude et paramètres propulsifs
+
+Le script mesure si les coefficients dépendent de l'altitude, à Mach donné. Si oui, il trace leur effet
+(`B_POLAIRES/05_…`, `06_…`) et refait l'équilibre, la stabilité et les modes **à chaque altitude**. Sinon,
+l'altitude n'agit que par la pression dynamique. `PP1` à `PP3` suivent la même règle : effet tracé dès
+que deux valeurs sont connues (`07_…`, `08_…`), sur les seuls coefficients qui changent.
 
 **Repère** de `vehicule.yaml`, des figures et du site : origine au **nez**, axes corps **FRD** — x
 vers l'avant, donc négatif le long du corps, y à droite, z vers le bas. C'est aussi celui de
@@ -77,7 +141,7 @@ Pour **analyser** les résultats plutôt que feuilleter des figures : un seul fi
 un navigateur, sans réseau ni serveur. Il contient les mêmes tables que les figures.
 
 ```bash
-python caracteriser.py --site-seul     # le site et RESUME.txt, sans tracer de figure (30 s)
+python caracteriser.py --site-seul     # le site et RESUME.txt, sans tracer de figure (1 à 2 min)
 python caracteriser.py --sans-site     # les figures sans le site
 python caracteriser.py --servir        # à la fin, sert SORTIE/ sur http://127.0.0.1:8765/
 python caracteriser.py --servir-seul   # sert la SORTIE existante (--port N, --sans-navigateur)
@@ -96,7 +160,7 @@ sur 127.0.0.1 (`carac/serveur.py`).
 | **Courbes** | **tous les coefficients**, rangés par groupe (statiques, amortissements, amortissements temporels, axes aérodynamiques) : tous côte à côte, ceux d'un groupe, ou un en grand ; condition au choix ou **superposée**, configurations à cocher, **écart** entre les deux, valeurs au curseur, zoom par glisser, tableau de valeurs à copier ou enregistrer (CSV), figure en SVG ; **figures du rapport de la vue** (seulement celles de la grandeur et des conditions affichées, en vignettes) |
 | **Calculer d'autres points** (servi) | une valeur de condition de plus (un Mach à 0,87…), calculée sur toute la grille de la famille et ajoutée aux boutons (marquée `*`) ; ou une **courbe à entrées données** : les 19 entrées du modèle pré-remplies avec la vue, à modifier à la main |
 | **Notes** | sous chaque vue : un commentaire, des **épingles** posées sur un point du graphique, « Ajouter au rapport » ; page *Commentaires* : toutes les vues annotées, export et import JSON |
-| **Rapport PDF** | page de garde à remplir, sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles ; aperçu, puis « Imprimer / enregistrer en PDF » (le navigateur fait le PDF) ; le rapport reste affiché jusqu'à « Revenir au site » |
+| **Rapport PDF** | page de garde à remplir (avec la maquette en vue isométrique), sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles ; aperçu, puis « Imprimer / enregistrer en PDF » (le navigateur fait le PDF) ; le rapport reste affiché jusqu'à « Revenir au site » |
 | **Cartes** | un panneau par configuration, échelle commune, panneau d'écart, iso-ligne à la valeur voulue ; un clic place les deux **coupes** tracées dessous |
 | **Foyers et CDG**, **pôles** | curseur de Mach sur la silhouette et marges en tableau ; pôles par altitude, amortissement au survol |
 | **Dispersions** | faisceau des tirages et bande à ± 2 écarts-types, en valeur ou en **écart au nominal** |
@@ -114,17 +178,17 @@ Chaque figure est écrite en SVG et en PNG, profil `paper` de **cfd-plot**.
 - Les cartes passent par `batch_carto`.
 - Les planches de synthèse sont dessinées à la main.
 
-On trouve aussi `CARTE_IDENTITE.html`, le site, `CARTE_IDENTITE.pdf`, toutes les figures avec un sommaire cliquable, et
-`RESUME.txt`, avec les chiffres clés et les avertissements.
+On trouve aussi `CARTE_IDENTITE.html`, le site, et `RESUME.txt`, avec les chiffres clés et les
+avertissements. Le rapport PDF se compose dans le site (page *Rapport PDF*).
 
 | | Section | Figures |
 |:--|:--|:--|
 | A | Identité | **carte d'identité** : silhouette cotée, CDG, foyer, géométrie, masses, chiffres clés ; **domaine du modèle** : `idomai` le long du Mach par configuration, bornes des paramètres |
-| B | Coefficients aérodynamiques | **les 13 coefficients** (et ceux déclarés en plus), avec Cz, Cx, finesse, vs α ; vs β à plusieurs incidences ; vs M (**CA0(M)**) avec zoom transsonique ; cartes M × α de chacun (avec panneau d'écart entre configurations) |
-| C | Gouvernes | braquage en tangage : tous les coefficients et ΔCm vs δm (butées hachurées) ; braquage en lacet : tous vs δn ; **polaires en α repliées par δm** (une planche par Mach, une courbe par braquage tous les 5° dans la butée, seulement les grandeurs que δm fait varier — les autres sont nommées dans le bilan) ; carte M × δm de ΔCm |
+| B | Coefficients aérodynamiques | **les 13 coefficients** (et ceux déclarés en plus), avec Cz, Cx, finesse, vs α ; vs β à plusieurs incidences ; vs M (**CA0(M)**) avec zoom transsonique ; cartes M × α de chacun (avec panneau d'écart entre configurations) ; **effets de l'altitude et de PP1 à PP3**, en abscisse et en polaires |
+| C | Gouvernes | braquage en tangage : tous les coefficients et ΔCm vs δm (butées hachurées) ; braquage en lacet : tous vs δn, et en roulis vs δl si le modèle le prend ; **polaires en α repliées par δm** (une planche par Mach, une courbe par braquage tous les 5° dans la butée, seulement les grandeurs que δm fait varier — les autres sont nommées dans le bilan) ; carte M × δm de ΔCm |
 | D | Stabilité statique | CNα, Cmα, Cmq, Cmδm, CNδm, **foyer x_F(M)**, **marge statique** (calibres) ; stabilité de route : CYβ, Cnβ, Clβ, Cnδn, marge de route ; centre de poussée x_CP(α) ; **diagramme de stabilité** (foyers et CDG le long du corps, silhouette au-dessus). Silhouette avec CDG et foyer **en encart en haut à droite** des figures de moment et de stabilité |
-| E | Équilibrage | δm_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq vs α_eq (butées hachurées) ; les mêmes vs δm_eq ; nz_eq vs δm_eq par altitude ; **polaire équilibrée** Cz_eq(Cx_eq) avec iso-finesses ; carte M × α_eq de δm_eq avec l'iso-butée ; gains dα/dδm et dnz/dδm |
-| F | Manœuvrabilité | **carte nz_eq max** (M × Z), nz admissible en trait blanc ; α_eq max et δm_eq max vs M ; nz_eq max vs M par altitude ; **vol en palier** : cartes α et δm requis |
+| E | Équilibrage | δl_eq, δm_eq, δn_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq vs α_eq (butées hachurées) ; les mêmes vs δm_eq ; nz_eq vs δm_eq par altitude ; **polaire équilibrée** Cz_eq(Cx_eq) avec iso-finesses ; carte M × α_eq des braquages avec l'iso-butée ; gains dα/dδm et dnz/dδm ; **équilibre en dérapage** vs β ; `points_equilibres_<CONF>.csv` |
+| F | Manœuvrabilité | **carte nz_eq max** (M × Z), nz admissible en trait blanc ; α_eq max et δm_eq max vs M ; nz_eq max vs M par altitude ; **vol en palier** : cartes α et δm requis ; **toutes les polaires équilibrées en fonction de nz_eq**, par Mach et altitude, arrêtées à la butée, trait vertical à nz = 1 |
 | G | Stabilité dynamique | oscillation d'incidence (pulsation, amortissement, période ; CNq compris), oscillation de lacet (CYr compris), constante de temps de roulis vs M par altitude ; cartes M × Z ; **lieu des pôles** |
 | H | Performances | traînée D₀(M) contre la poussée ; carte d'excès de poussée ; finesse max équilibrée et son α ; **carte de portée de Breguet** ; distance de planée ; Δv de Tsiolkovski |
 | I | Dispersions | polaires CA, CN, Cm avec le faisceau des tirages et la bande ±σ de la loi (cfd-dispersion) |
@@ -135,8 +199,25 @@ On trouve aussi `CARTE_IDENTITE.html`, le site, `CARTE_IDENTITE.pdf`, toutes les
   couleur a le même sens partout.
 - Une grandeur signée qui change de signe prend une échelle divergente centrée sur 0.
 - Une case vide dit toujours pourquoi elle l'est : pointillés pour « hors domaine du modèle »
-  (`idomai = 0`), croisillons pour « non équilibrable » ou « palier inatteignable ». Le
+  (`idomai` 0, ou ceux de `hors_domaine`), croisillons pour « non équilibrable » ou « palier inatteignable ». Le
   sous-titre rappelle la légende.
+
+## L'équilibrage
+
+À chaque point de vol, le script cherche les braquages δl, δm, δn qui donnent **Cl = 0, Cm = 0 et Cn = 0**
+au CDG, sans rotation. Les trois à la fois, pas leur somme : Cl = +0,1 et Cn = −0,1 feraient une somme nulle
+et une fusée qui tourne. Seuls les moments que la trajectoire consomme sont annulés.
+
+1. Braquages nuls ; un moment déjà nul ne demande rien à sa gouverne.
+2. Gouverne par gouverne, balayage de sa grille et encadrement de la racine **la plus proche du braquage
+   nul**, puis resserrement.
+3. Newton sur les trois gouvernes ensemble, puisque δn agit aussi sur Cl et δl sur Cn.
+4. Le modèle est rappelé à ces braquages : le point n'est équilibré que si chaque moment relu est sous
+   `tolerance_equilibre`. Toutes les grandeurs « _eq » sont ces sorties-là.
+
+Un point sans équilibre nomme le moment resté non nul. Si une gouverne est sans effet sur un moment qui
+existe (δl ignoré avec un `yg_mm` non nul, par exemple), aucun équilibre n'est possible : un avertissement
+le dit. Il faut alors une trajectoire qui ne consomme pas ce moment, ou admettre le résidu.
 
 **Grandeurs « max dans la butée »** (nz_eq max, α_eq max, finesse max) : le point limite est
 interpolé **à la butée exacte**, entre les deux α de la grille qui l'encadrent. Sans cette
@@ -146,24 +227,26 @@ en escalier.
 ## Organisation
 
 ```
-caracteriser.py     le script : options, ordre des sections, résumé, rapport PDF
+caracteriser.py     le script : options, ordre des sections, résumé, site
 vehicule.yaml       données hors aéro de l'exemple (valeurs fictives)
 INTERFACE.md        brancher un autre modèle : colonnes, unités, repère, contrôle
 EXEMPLE_EXTERNE/    un modèle sans lien avec ce paquet, son adaptateur et son vehicule.yaml
 MAQUETTE/Aim9.stl   CAO de l'exemple
+DOC/                la feuille A3 (PDF) et sa source HTML
 carac/
   vehicule.py       lecture de vehicule.yaml (avertissements, jamais d'erreur)
+  trajectoire.py    types de trajectoire : figures utiles, moments à annuler
   modele.py         d'où vient calcul_aero : dossier MODELE_AERO, ou fichier.py:fonction
   aero.py           noms standard ↔ noms courts, appel, point neutre, plans croisés
   contrat.py        le modèle respecte-t-il la forme standard ? (avant tout calcul)
   stabilite.py      dérivées de stabilité, foyers, marges, centre de poussée
-  equilibre.py      équilibre en δm, nz, point à la butée, vol en palier, gains
+  equilibre.py      Cl = Cm = Cn = 0 par δl, δm, δn ; nz, point à la butée, vol en palier, gains
   dynamique.py      modes à deux états (incidence, lacet), roulis
   performances.py   traînée, finesse max, Δv, Breguet, planée
   specs.py          dictionnaires batch_plot / batch_carto, niveaux ronds
   entete.py         titres, sous-titres et légendes en français (crochet batch_plot)
   habillage.py      crochets picklables : domaines, butées, iso-finesses, encart CAO, iso-lignes
-  silhouette.py     CAO → silhouette de profil (cfd-trajcast), symboles CDG et foyer
+  silhouette.py     CAO → silhouette de profil et vue isométrique (cfd-trajcast), symboles CDG et foyer
   planches.py       planches dessinées à la main : identité, domaine, diagramme, pôles
   figures.py        l'atelier : une méthode par section
   site.py           les mêmes tables → le site (silhouette, point de vol, familles, figures par condition)
@@ -174,8 +257,8 @@ Les tests sont dans `tests/test_caracteristique_modele.py` :
 
 - le branchement : quatorze fautes de convention injectées, chacune attrapée et nommée ; le
   modèle externe de l'exemple, du YAML au site ;
-- les modules de calcul sur des cas faits à la main (racine d'équilibre, foyer et marge, mode
-  à deux états, point à la butée, niveaux) ;
+- les modules de calcul sur des cas faits à la main (trois gouvernes couplées à solution connue, foyer et marge,
+  mode à deux états, point à la butée, niveaux) ; types de trajectoire, domaine 0, effets d'altitude et de PP ;
 - le script en mode rapide sur le vrai modèle, y compris avec un `vehicule.yaml` réduit à une
   masse et un CDG, pour vérifier qu'il va au bout ;
 - le site : recette de recalcul, figures rattachées à leurs conditions, serveur (calcul identique

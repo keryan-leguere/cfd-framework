@@ -18,6 +18,9 @@
   'use strict';
   var CFDI = g.CFDI, E = CFDI.echapper, nClip = 0;
 
+  /** Au plus tant de points : la courbe porte un rond blanc à chacun, comme les figures (cfd-plot). */
+  CFDI.POINTS_MARQUES = 15;
+
   function r(v) { return Math.round(v * 10) / 10; }
 
   /** Libellé HTML → contenu SVG par décalages dy : Firefox n'a pas baseline-shift. */
@@ -91,6 +94,7 @@
              '" y="' + r(p + 4) + '" text-anchor="end">' + CFDI.nb(v, 6) + '</text>');
     });
 
+    var ronds = [], dansCadre = function (a, b) { return a >= x0 - 0.5 && a <= x1 + 0.5 && b >= y1 - 0.5 && b <= y0 + 0.5; };
     var t = ['<g clip-path="url(#' + id + ')">'];
     if (dy[0] < 0 && dy[1] > 0) t.push('<line class="zero" x1="' + x0 + '" y1="' + r(ey(0)) + '" x2="' + x1 + '" y2="' + r(ey(0)) + '"/>');
     (spec.obliques || []).forEach(function (f) {
@@ -115,6 +119,14 @@
       }
       if (d) t.push('<path class="courbe" d="' + d + '" stroke="' + E(s.couleur) + '" stroke-width="' + (s.largeur || (petit ? 1.6 : 2)) + '"' +
                     (s.tirets ? ' stroke-dasharray="' + E(s.tirets) + '"' : '') + (s.opacite ? ' stroke-opacity="' + s.opacite + '"' : '') + '/>');
+      var finis = s.x.map(function (x, i) { return i; }).filter(function (i) { return CFDI.fini(s.x[i]) && CFDI.fini(s.y[i]); });
+      if (!s.muette && finis.length <= CFDI.POINTS_MARQUES) {
+        finis.forEach(function (i) {
+          // hors du groupe découpé : un rond posé sur le cadre reste entier
+          if (dansCadre(ex(s.x[i]), ey(s.y[i]))) ronds.push('<circle class="marqueur" cx="' + r(ex(s.x[i])) + '" cy="' + r(ey(s.y[i])) + '" r="' + (petit ? 2.2 : 3.2) + '" stroke="' + E(s.couleur) + '"' +
+                 (s.opacite ? ' stroke-opacity="' + s.opacite + '"' : '') + '/>');
+        });
+      }
     });
     (spec.hlignes || []).forEach(function (h) {
       if (h.v < dy[0] || h.v > dy[1]) return;
@@ -132,8 +144,8 @@
     });
     t.push('</g>');
     o.push(t.join(''));
+    o.push('<rect class="cadre" x="' + x0 + '" y="' + y1 + '" width="' + (x1 - x0) + '" height="' + (y0 - y1) + '"/>' + ronds.join(''));
     o.push(CFDI.dessinEpingles(spec.epingles, ex, ey, { x0: x0, x1: x1, y0: y0, y1: y1 }));
-    o.push('<rect class="cadre" x="' + x0 + '" y="' + y1 + '" width="' + (x1 - x0) + '" height="' + (y0 - y1) + '"/>');
     o.push('<text class="titre-axe" x="' + r((x0 + x1) / 2) + '" y="' + (H - (petit ? 6 : 10)) + '" text-anchor="middle">' + CFDI.libelleSvg(spec.x.titre || '') + '</text>');
     o.push('<text class="titre-axe" transform="translate(' + (petit ? 12 : 16) + ' ' + r((y0 + y1) / 2) + ') rotate(-90)" text-anchor="middle">' +
            CFDI.libelleSvg((spec.y && spec.y.titre) || '') + '</text>');
