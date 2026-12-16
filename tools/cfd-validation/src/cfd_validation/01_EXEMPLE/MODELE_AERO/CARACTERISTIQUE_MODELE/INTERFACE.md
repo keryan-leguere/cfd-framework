@@ -39,7 +39,7 @@ modele:
   version: "3.2"
   xref: -3.7                          # m depuis le nez : point de référence des moments (affiché)
   domaines: {1: subsonique, 2: transsonique, 3: supersonique}    # noms des iDomai
-  hors_domaine: 0        # numéro(s) « hors domaine » : 0 par défaut, sauf s'il est nommé ci-dessus
+  hors_domaine: 0        # numéro(s) de iDomai à exclure de l'équilibrage ; 9, [9, 99], ou [] pour aucun
 ```
 
 **3. Contrôler, puis lancer** :
@@ -101,7 +101,7 @@ Un paramètre que votre modèle n'a pas s'ignore, tout simplement.
 | `Cl`, `Cm`, `Cn` | moments **statiques** au CDG, rapportés à `lref` | requises |
 | `Clp`, `CYr`, `Cmq`, `CNq`, `Cnr` | les 5 amortissements, par vitesse réduite (`P·L/2V`, `Q·L/2V`, `R·L/2V`, en rad) : roulis par P ; force latérale et lacet par R ; force normale et tangage par Q | requises |
 | `Cmap`, `Cnbp` | amortissement temporel, par `alpha_point·L/2V` et `beta_point·L/2V` en rad | requises |
-| `iDomai` | domaine de vol, entier ; **0 : hors domaine**, sauf si `domaines` le nomme (`hors_domaine` dit alors lequel l'est) | requise |
+| `iDomai` | domaine de vol, entier ; **0 : hors domaine**, sauf si `hors_domaine` donne d'autres numéros, ou si `domaines` nomme le 0 | requise |
 | `CA_tot` … `Cn_tot` | coefficients totaux : statique + amortissement | contrôle |
 | `Fx` … `Mz` | efforts au CDG, axes FRD (N, N·m), avec les totaux | contrôle |
 

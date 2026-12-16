@@ -703,12 +703,33 @@ def test_types_de_trajectoire_identiques_a_cfd_doe() -> None:
 
 
 def test_domaine_zero_nomme_est_un_domaine() -> None:
-    assert lire_domaines({"domaines": {1: "sub"}}) == {"domaines": {1: "sub"}, "hors_domaine": (0,)}
-    assert lire_domaines({"domaines": {0: "sub", "1": "super"}}) == {"domaines": {0: "sub", 1: "super"}, "hors_domaine": ()}
+    assert lire_domaines({"domaines": {1: "sub"}}) == {"domaines": {1: "sub"}, "hors_domaine": (0,), "hors_domaine_declare": False}
+    assert lire_domaines({"domaines": {0: "sub", "1": "super"}}) == {
+        "domaines": {0: "sub", 1: "super"}, "hors_domaine": (), "hors_domaine_declare": False}
     assert lire_domaines({"domaines": {0: "Hors tables", 1: "sub"}})["hors_domaine"] == (0,)
     assert lire_domaines({"domaines": {0: "sub"}, "hors_domaine": [-1]})["hors_domaine"] == (-1,)
     # le YAML l'emporte sur les noms du modèle, numéro par numéro
-    assert lire_domaines({"domaines": {0: "lent"}}, {1: "rapide"}) == {"domaines": {1: "rapide", 0: "lent"}, "hors_domaine": ()}
+    assert lire_domaines({"domaines": {0: "lent"}}, {1: "rapide"})["domaines"] == {1: "rapide", 0: "lent"}
+
+
+@pytest.mark.parametrize("declare, exclus", [
+    (None, {0, -3}), ([7], {7}), ([0, 7], {0, 7}), ([-3], {-3}), ([], set()),
+])
+def test_hors_domaine_dit_quels_idomai_exclure_de_l_equilibrage(declare: Any, exclus: set[int]) -> None:
+    """Le modèle rend des nombres partout, avec iDomai 0, 7 puis -3 selon le Mach : seule la clé exclut."""
+    externe = _externe()
+
+    def modele(df: pd.DataFrame) -> pd.DataFrame:
+        return externe.fonction(df).assign(iDomai=np.select([df["Mach"] < 1.0, df["Mach"] < 1.5], [0, 7], -3))
+
+    aero = Aero(Source(modele, LREF, SREF, **lire_domaines({} if declare is None else {"hors_domaine": declare})))
+    eq = equilibre.equilibrer(aero, {"xcdg": -1.8}, [0.6, 1.2, 2.0], [0.0, 2.0], (("Cm", "dm"),), {"dm": GRILLE}, {"dm": 20.0})
+    hors = eq["idomai"].isin(exclus)
+    assert set(eq["idomai"]) == {0, 7, -3}
+    assert (eq["Equilibre"] == np.where(hors, "HORS", "OUI")).all()
+    assert (eq["dans_butee"] == ~hors).all()
+    assert (eq["dm_eq"].isna() == hors).all() and (eq["CN_eq"].isna() == hors).all()
+    assert (eq["blocage"] == np.where(hors, "hors domaine", "")).all()
 
 
 #: Le modèle externe de l'exemple, complété : roulis (δl, β), couplage δl → Cn, effet d'altitude et de PP1

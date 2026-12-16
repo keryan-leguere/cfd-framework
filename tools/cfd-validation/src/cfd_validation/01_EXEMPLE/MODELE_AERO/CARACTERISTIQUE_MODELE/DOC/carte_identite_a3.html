@@ -131,7 +131,7 @@ python caracteriser.py</pre>
    <tr><td><b>choisir les braquages</b></td><td><code>braquage_polaires: [-15, -5, 0, 5, 15]</code></td></tr>
    <tr><td><b>l'effet de l'altitude</b></td><td>Fait d'office si le modèle en dépend. <code>effet_altitude: oui</code> le force, <code>non</code> le retire</td></tr>
    <tr><td><b>voir l'effet de PP1</b> (PP2, PP3)</td><td><code>pp1: [0, 0.5, 1]</code> dans <code>etude</code> ; à défaut, les valeurs des configurations</td></tr>
-   <tr><td><b>que <code>iDomai = 0</code> soit valide</b></td><td>Le nommer : <code>domaines: {0: subsonique, 1: …}</code>. « Hors domaine » est alors à dire : <code>hors_domaine: -1</code></td></tr>
+   <tr><td><b>choisir les <code>iDomai</code> exclus</b></td><td><code>modele: {hors_domaine: 9}</code>, ou <code>[9, 99]</code>, ou <code>[]</code>. Défaut : 0. La liste décide seule : 0 devient valide s'il n'y est pas</td></tr>
    <tr><td><b>brancher mon modèle</b></td><td><code>modele: {source: f.py:calcul_aero, lref: 0.2, sref: 0.0314}</code> ; colonnes dans <code>INTERFACE.md</code></td></tr>
    <tr><td><b>une valeur de Mach de plus</b></td><td>Site servi (<code>--servir</code>), « Calculer d'autres points »</td></tr>
    <tr><td><b>comparer des modèles</b></td><td><code>comparaison: {modeles: {V2: ../../MODELE_AERO_V2}}</code> → <code>SORTIE/COMPARAISON/</code>. <code>donnees: reference</code> : l'aérodynamique seule</td></tr></table></section>

@@ -52,6 +52,7 @@ class Aero:
             self.bornes["mach"] = mach or (0.3, 2.0)
         self.domaines = dict(source.domaines)
         self.hors_domaine = tuple(source.hors_domaine)
+        self._hors_declare = source.hors_domaine_declare
         #: les coefficients que le site et les figures montrent : la forme standard, puis ceux déclarés en plus
         self.coefficients = (*COEFFICIENTS, *source.en_plus)
         self.avertir = avertir or (lambda section, message: None)
@@ -142,9 +143,13 @@ class Aero:
         return sortie
 
     def dans_domaine(self, idomai: np.ndarray) -> np.ndarray:
-        """Le seul endroit qui juge un ``iDomai`` : ni déclaré hors domaine, ni négatif sans nom."""
+        """Le seul endroit qui juge un ``iDomai`` : ni hors domaine, ni négatif sans nom.
+
+        Quand vehicule.yaml dit ``hors_domaine``, sa liste décide seule.
+        """
         idomai = np.asarray(idomai)
-        return ~np.isin(idomai, self.hors_domaine) & ((idomai >= 0) | np.isin(idomai, list(self.domaines)))
+        dedans: np.ndarray = ~np.isin(idomai, self.hors_domaine)
+        return dedans if self._hors_declare else dedans & ((idomai >= 0) | np.isin(idomai, list(self.domaines)))
 
     def domaine_mach(self, mach: np.ndarray, bases: Sequence[dict[str, Any]] = ({},)) -> np.ndarray:
         """``idomai`` le long d'un balayage de Mach, α = β = 0, braquages nuls (ce que montrent les bandes).

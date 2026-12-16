@@ -811,6 +811,7 @@ class Atelier:
                           for _, g in self.t.axes_equilibre for b in (self.v.butees.get(g),) if b for signe in (-1.0, 1.0)]
         self._cartes(s, "05_CARTES", self._sources(eq_carte), braquages,
                      {"mach": sp.MACH, "alpha": sp.ALPHA_EQ_SWEEP}, ("mach", "alpha"), crochets=crochets_carte,
+                     manquant="hors domaine du modèle" if any((t["Equilibre"] == "HORS").any() for t in eq_carte.values()) else None,
                      non_equilibre="pas d'équilibre", legende=grilles, lignes_tous=2)
         gains = {c.nom: eqm.gains(self.equilibre(c, self.g.altitudes), c, self.q(), self.aero.s_ref) for c in self.confs}
         self._courbes(s, "06_GAINS", self._sources({k: t[t["altitude"] == t["altitude"].min()] for k, t in gains.items()}),
@@ -852,8 +853,12 @@ class Atelier:
         if len(ok):
             texte += " ; " + ", ".join(f"max |{m}| = {float(ok[m].abs().max()):.1e}" for m in moments)
         b.chiffre(f"Équilibre {c.nom} : {' = '.join(moments)} = 0", f"{texte} (tolérance {self.g.tolerance_equilibre:g})")
-        if len(ok) < len(eq):
-            compte = eq.loc[eq["Equilibre"] != "OUI", "blocage"].value_counts()
+        hors = eq[eq["Equilibre"] == "HORS"]
+        if len(hors):
+            numeros = ", ".join(str(n) for n in sorted({int(i) for i in hors["idomai"]}))
+            b.chiffre(f"Hors domaine {c.nom}, exclus de l'équilibrage", f"{len(hors)} points (iDomai = {numeros})")
+        if (eq["Equilibre"] == "NON").any():
+            compte = eq.loc[eq["Equilibre"] == "NON", "blocage"].value_counts()
             b.chiffre(f"Sans équilibre {c.nom}, moment non annulé", ", ".join(f"{k} ({n} points)" for k, n in compte.items()))
         der = self.derivees(c)
         for moment, g in self.t.axes_equilibre:
@@ -881,7 +886,8 @@ class Atelier:
                 tables[c.nom] = t
             else:
                 # les moments qui bloquent partout : les autres ne manquent que par endroits (incidence trop forte)
-                bloque |= set.intersection(*(set(b.split(", ")) for b in t.loc[t["beta"] != 0.0, "blocage"])) if (t["beta"] != 0.0).any() else set()
+                refus = t.loc[(t["beta"] != 0.0) & (t["Equilibre"] == "NON"), "blocage"]
+                bloque |= set.intersection(*(set(b.split(", ")) for b in refus)) if len(refus) else set()
         if bloque:
             self._bilan(s).chiffre("Équilibre en dérapage (β ≠ 0)", f"aucun point : {', '.join(sorted(bloque))} non annulable(s) par les gouvernes")
         y = {**self._braquages_eq(), "CY_eq": sp.CY_EQ, "CN_eq": sp.CN_EQ, "CA_eq": sp.CA_EQ}

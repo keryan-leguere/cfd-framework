@@ -999,7 +999,8 @@ not part of the Bash framework's runtime:
       coefficients that change; when the model depends on altitude (`Aero.depend_de_l_altitude` returns the names), trim,
       derivatives and modes are redone per altitude (`_groupes`, `_par_altitude`). `pp1..3` per configuration or
       `etude.pp1`. **Out of domain** is judged only by `Aero.dans_domaine` (column `dans_domaine`): number 0 unless
-      `modele.domaines` names it, or `modele.hors_domaine`. Every `etude` grid is `{de, a, pas}` or a list; the hard-coded
+      `modele.domaines` names it; a declared `modele.hors_domaine` list decides alone. `equilibrer` marks such points
+      `Equilibre = HORS` (never a trim, even with finite moments). Every `etude` grid is `{de, a, pas}` or a list; the hard-coded
       incidences became keys (`alpha_braquage`, `alpha_lacet`, `braquage_polaires`, `alpha_equilibre`…). A curve of ≤ 15
       points (`POINTS_MARQUES`) keeps cfd-plot's default markers, in the site too. `DOC/CARTE_IDENTITE_A3.pdf` is the
       two-sided A3 (use / inner workings; source `carte_identite_a3.html`, command in its header): update it when a

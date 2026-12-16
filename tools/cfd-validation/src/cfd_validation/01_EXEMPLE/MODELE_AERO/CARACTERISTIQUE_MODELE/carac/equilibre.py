@@ -222,7 +222,8 @@ def equilibrer(aero: Any, base: Mapping[str, Any], machs: Sequence[float] | np.n
     ``axes`` : ``((moment, gouverne), …)`` à annuler (``trajectoire.axes_equilibre``) ; ``grilles`` : les
     braquages balayés, par gouverne. Colonnes en plus : ``dl_eq``, ``dm_eq``, ``dn_eq``, ``alpha_eq``, ``residu``
     (le plus grand des moments à annuler, relu au point équilibré), ``blocage``, ``dans_butee``,
-    ``Equilibre`` (OUI / NON), et les coefficients suffixés ``_eq``.
+    ``Equilibre`` (OUI / NON / HORS), et les coefficients suffixés ``_eq``. Un point hors domaine
+    (``modele.hors_domaine``) n'est jamais un équilibre, même si le modèle y rend des moments nuls.
     """
     blocs = []
     for z in altitudes:  # une altitude à la fois : la mémoire reste bornée
@@ -237,13 +238,15 @@ def equilibrer(aero: Any, base: Mapping[str, Any], machs: Sequence[float] | np.n
         eq = aero.calculer(points.assign(**{g: d[:, j] for j, (_, g) in enumerate(axes)}))
         relus = np.abs(eq[colonnes].to_numpy(dtype=float)) if axes else np.zeros((len(eq), 0))
         nuls = relus <= tolerance  # NaN : faux
-        ok = nuls.all(axis=1)
+        dedans = eq["dans_domaine"].to_numpy(dtype=bool)
+        ok = nuls.all(axis=1) & dedans
         eq["residu"] = relus.max(axis=1) if axes else 0.0
-        eq["blocage"] = ["" if o else ", ".join(c for c, v in zip(colonnes, ligne) if not v) for o, ligne in zip(ok, nuls)]
+        eq["blocage"] = ["hors domaine" if not d else ", ".join(c for c, v in zip(colonnes, ligne) if not v)
+                         for d, ligne in zip(dedans, nuls)]
         for g in GOUVERNES:
             eq[f"{g}_eq"] = np.where(ok, eq[g], np.nan)
         eq["alpha_eq"] = eq["alpha"]
-        eq["Equilibre"] = np.where(ok, "OUI", "NON")
+        eq["Equilibre"] = np.where(ok, "OUI", np.where(dedans, "NON", "HORS"))
         eq["dans_butee"] = ok & (charge_des_gouvernes(eq, butees) <= 1.0 + 1e-9)
         for c in ("CN", "CA", "CY", "Cz", "Cx", "finesse", *MOMENTS):
             eq[f"{c}_eq"] = eq[c].where(ok)

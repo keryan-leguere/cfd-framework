@@ -302,6 +302,8 @@ class IsoCarte:
         sous = _filtrer(table, context)
         x_col, y_col = context.x_spec["col_name"], context.carto_sweep_spec["col_name"]
         grille = sous.pivot_table(index=y_col, columns=x_col, values=self.colonne)
+        # pivot_table oublie les rangées sans valeur : la ligne passerait alors au travers d'une zone exclue
+        grille = grille.reindex(index=np.unique(sous[y_col]), columns=np.unique(sous[x_col]))
         z = grille.to_numpy(dtype=float)
         if not np.isfinite(z).any() or not (np.nanmin(z) < self.valeur < np.nanmax(z)):
             return

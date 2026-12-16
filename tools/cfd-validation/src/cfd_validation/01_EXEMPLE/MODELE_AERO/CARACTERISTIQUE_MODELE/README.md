@@ -221,6 +221,18 @@ Un point sans équilibre nomme le moment resté non nul. Si une gouverne est san
 existe (δl ignoré avec un `yg_mm` non nul, par exemple), aucun équilibre n'est possible : un avertissement
 le dit. Il faut alors une trajectoire qui ne consomme pas ce moment, ou admettre le résidu.
 
+**Quels `iDomai` exclure ?** Par défaut 0. Si 0 est un domaine valide de votre modèle, donner le ou les
+numéros à exclure dans `vehicule.yaml` ; cette liste décide alors seule, tout autre numéro est valide :
+
+```yaml
+modele:
+  hors_domaine: 9          # ou [9, 99] ; [] pour ne rien exclure
+```
+
+Un point exclu n'est jamais un équilibre, même si le modèle y rend des moments nuls : `Equilibre` vaut
+`HORS` dans `points_equilibres_<CONF>.csv`, la case est en pointillés sur les cartes, et `RESUME.txt` en
+donne le nombre. La même clé vaut pour toutes les sections.
+
 **Grandeurs « max dans la butée »** (nz_eq max, α_eq max, finesse max) : le point limite est
 interpolé **à la butée exacte**, entre les deux α de la grille qui l'encadrent. Sans cette
 interpolation, ces grandeurs avanceraient par marches d'un pas d'α et les iso-lignes seraient

@@ -26,10 +26,15 @@ nom: "Fusée académique FA-1"
 #   xref: -3.7                             # m depuis le nez : point de référence des moments des tables
 #   domaines: {1: subsonique, 2: transsonique, 3: supersonique}   # iDomai → nom
 #
-# « Hors domaine » est le numéro 0, SAUF si on lui donne un nom dans « domaines » : c'est alors un
-# domaine comme un autre. Un autre numéro, ou plusieurs, ou aucun : les dire.
-#   domaines: {0: subsonique, 1: transsonique, 2: supersonique}   # ici 0 est valide
-#   hors_domaine: -1                       # ou une liste [9, 99] ; [] : jamais hors domaine
+# QUELS iDomai EXCLURE de l'équilibrage, et de tout ce qui en découle (manœuvrabilité, palier…) ?
+# Par défaut 0. Si 0 est valide dans votre modèle, dire ici le ou les numéros à exclure : cette liste
+# décide alors seule, tout autre numéro est valide. Elle marche aussi sans « source ».
+#
+# modele:
+#   hors_domaine: 9                        # ou une liste [9, 99] ; [] : ne rien exclure
+#   domaines: {0: subsonique, 1: transsonique, 2: supersonique}   # facultatif : les noms sur les figures
+#
+# Sans « hors_domaine », nommer 0 dans « domaines » suffit aussi à le rendre valide.
 
 # Type de trajectoire (ceux de cfd-doe) : les efforts que le simulateur consomme. Les figures des
 # variables et coefficients qu'il n'utilise pas ne sont pas faites, et l'équilibrage annule exactement

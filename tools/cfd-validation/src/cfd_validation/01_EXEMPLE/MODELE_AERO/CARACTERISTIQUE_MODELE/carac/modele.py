@@ -76,6 +76,7 @@ class Source:
     x_ref: float | None = None  # point de référence des moments, m depuis le nez ; None : inconnu
     domaines: dict[int, str] = field(default_factory=dict)  # {iDomai: nom}, sans les numéros hors domaine
     hors_domaine: tuple[int, ...] = (0,)  # les iDomai qui veulent dire « hors domaine »
+    hors_domaine_declare: bool = False  # dit par vehicule.yaml : cette liste est alors la seule règle
     bornes: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)  # par ENTREES
     ignores: tuple[str, ...] = ()
     dispersee: Callable[[Any, int, int | None], Any] | None = None
@@ -193,7 +194,7 @@ def lire_domaines(declare: Mapping[str, Any], du_modele: Mapping[int, str] | Non
     """``domaines`` et ``hors_domaine`` de la ``Source``, d'après ``vehicule.yaml`` puis le modèle.
 
     Les noms du YAML l'emportent, numéro par numéro, sur ceux du modèle. Un numéro est **hors domaine**
-    s'il est dans ``hors_domaine`` (YAML, qui décide alors seul) ; sinon, s'il porte un nom qui commence
+    s'il est dans ``hors_domaine`` (YAML, qui décide alors seul, négatifs compris) ; sinon, s'il porte un nom qui commence
     par « hors » ; sinon, 0 quand personne ne l'a nommé. Un 0 nommé « subsonique » est donc un domaine
     comme un autre.
     """
@@ -202,7 +203,8 @@ def lire_domaines(declare: Mapping[str, Any], du_modele: Mapping[int, str] | Non
         hors = {int(k) for k in declare["hors_domaine"]}
     else:
         hors = {n for n, nom in noms.items() if nom.strip().lower().startswith("hors")} | ({0} - set(noms))
-    return {"domaines": {n: nom for n, nom in noms.items() if n not in hors}, "hors_domaine": tuple(sorted(hors))}
+    return {"domaines": {n: nom for n, nom in noms.items() if n not in hors}, "hors_domaine": tuple(sorted(hors)),
+            "hors_domaine_declare": "hors_domaine" in declare}
 
 
 def lire_en_plus(declare: Mapping[str, Any]) -> tuple[str, ...]:
