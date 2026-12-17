@@ -135,7 +135,9 @@
     });
     (spec.vlignes || []).forEach(function (v) {
       t.push('<line class="repere" x1="' + r(ex(v.v)) + '" y1="' + y1 + '" x2="' + r(ex(v.v)) + '" y2="' + y0 + '"' + (v.couleur ? ' style="stroke:' + E(v.couleur) + '"' : '') + '/>');
-      if (v.texte && !petit) t.push('<text class="repere-texte" x="' + r(ex(v.v) + 4) + '" y="' + (y0 - 6) + '">' + E(v.texte) + '</text>');
+      /* près du bord droit, le texte passe à gauche du trait : il sortirait du cadre */
+      var aDroite = ex(v.v) > x1 - 7 * String(v.texte || '').length - 8;
+      if (v.texte && !petit) t.push('<text class="repere-texte" x="' + r(ex(v.v) + (aDroite ? -4 : 4)) + '" y="' + (y0 - 6) + '"' + (aDroite ? ' text-anchor="end"' : '') + '>' + E(v.texte) + '</text>');
     });
     (spec.points || []).forEach(function (p) {
       if (!CFDI.fini(p.x) || !CFDI.fini(p.y)) return;

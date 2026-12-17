@@ -70,25 +70,43 @@ def ordre_peintre(tri: np.ndarray) -> np.ndarray:
 VERS_OEIL = np.array([-1.0, -1.0, -1.0]) / np.sqrt(3.0)
 
 
+#: Les vues de la mise en plan, (vers l'œil, haut de l'image) en FRD ; le nez à gauche sur le profil et le dessus.
+VUES = {
+    "profil": (np.array([0.0, -1.0, 0.0]), np.array([0.0, 0.0, -1.0])),   # de la gauche (y < 0), le haut en haut
+    "dessus": (np.array([0.0, 0.0, -1.0]), np.array([0.0, 1.0, 0.0])),    # d'au-dessus, le côté droit (y > 0) en haut
+    "face": (np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, -1.0])),      # de face, depuis le nez
+}
+
+
+def projeter(facettes: np.ndarray, vers_oeil: np.ndarray, haut: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Projection orthographique de facettes FRD ``(n, 3, 3)`` : triangles ``(n, 3, 2)`` en m, et teintes.
+
+    ``vers_oeil`` : direction objet → œil ; ``haut`` : ce qui monte sur l'image (rendu orthogonal à la visée).
+    Les facettes sortent de la plus lointaine à la plus proche (algorithme du peintre).
+    """
+    vers_oeil = np.asarray(vers_oeil, dtype=float) / np.linalg.norm(vers_oeil)
+    haut = np.asarray(haut, dtype=float)
+    haut = haut - (haut @ vers_oeil) * vers_oeil
+    haut /= np.linalg.norm(haut)
+    droite = np.cross(haut, vers_oeil)
+    normales = np.cross(facettes[:, 1] - facettes[:, 0], facettes[:, 2] - facettes[:, 0])
+    normales /= np.maximum(np.linalg.norm(normales, axis=1), 1e-300)[:, None]
+    # le sens des facettes d'un STL n'est pas sûr : les tourner vers l'œil, puis éclairer d'en haut à gauche
+    normales *= np.where(normales @ vers_oeil < 0.0, -1.0, 1.0)[:, None]
+    lumiere = 0.45 * vers_oeil + 0.75 * haut - 0.45 * droite
+    lumiere /= np.linalg.norm(lumiere)
+    teintes = 0.38 + 0.62 * np.clip(normales @ lumiere, 0.0, 1.0)
+    ordre = np.argsort((facettes @ vers_oeil).mean(axis=1), kind="stable")
+    return np.stack([facettes @ droite, facettes @ haut], axis=-1)[ordre], teintes[ordre]
+
+
 def isometrie(facettes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Projection isométrique de facettes FRD ``(n, 3, 3)`` : triangles ``(n, 3, 2)`` à l'échelle, et teintes.
 
     Isométrie vraie : les trois axes corps sont raccourcis du même facteur √(2/3) et se
     projettent à 120° l'un de l'autre. Les facettes sortent de la plus lointaine à la plus proche.
     """
-    haut = np.array([0.0, 0.0, -1.0])
-    haut = haut - (haut @ VERS_OEIL) * VERS_OEIL
-    haut /= np.linalg.norm(haut)
-    droite = np.cross(haut, VERS_OEIL)
-    normales = np.cross(facettes[:, 1] - facettes[:, 0], facettes[:, 2] - facettes[:, 0])
-    normales /= np.maximum(np.linalg.norm(normales, axis=1), 1e-300)[:, None]
-    # le sens des facettes d'un STL n'est pas sûr : les tourner vers l'œil, puis éclairer d'en haut à gauche
-    normales *= np.where(normales @ VERS_OEIL < 0.0, -1.0, 1.0)[:, None]
-    lumiere = 0.45 * VERS_OEIL + 0.75 * haut - 0.45 * droite
-    lumiere /= np.linalg.norm(lumiere)
-    teintes = 0.38 + 0.62 * np.clip(normales @ lumiere, 0.0, 1.0)
-    ordre = np.argsort((facettes @ VERS_OEIL).mean(axis=1), kind="stable")
-    return np.stack([facettes @ droite, facettes @ haut], axis=-1)[ordre], teintes[ordre]
+    return projeter(facettes, VERS_OEIL, np.array([0.0, 0.0, -1.0]))
 
 
 def charger(decl: Any, avertir: Any) -> Silhouette | None:

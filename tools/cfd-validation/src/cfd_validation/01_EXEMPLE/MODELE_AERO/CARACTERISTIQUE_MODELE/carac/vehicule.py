@@ -145,6 +145,8 @@ class Grilles:
     #: valeurs balayées de PP1, PP2, PP3 ; vide : pas de figure d'effet
     pp: tuple[tuple[str, tuple[float, ...]], ...] = ()
     mach_dispersions: tuple[float, ...] | None = None
+    #: ``toutes`` les plages d'incidence équilibrables, ou la ``principale`` seule (celle qui part de α ≈ 0)
+    plage_equilibre: str = "toutes"
 
     def braquages(self, gouverne: str) -> np.ndarray:
         """La grille de braquage de ``dm``, ``dn`` ou ``dl``."""
@@ -197,6 +199,8 @@ class Vehicule:
     comparaison: Any = None
     #: la section « figures » : palettes des courbes superposées et des cartes, figures et site
     palettes: Mapping[str, str] = field(default_factory=lambda: dict(PALETTES_DEFAUT))
+    #: ``figures.coupes`` : par colonne, ses bornes (``None`` : pas de borne) ; figures et site seulement
+    coupes: Mapping[str, tuple[float | None, float | None]] = field(default_factory=dict)
 
     @property
     def butee_dm(self) -> float | None:
@@ -222,7 +226,7 @@ GRILLES_DEFAUT: dict[str, Any] = {
 #: Les autres clés de ``etude``, toutes facultatives et sans avertissement quand elles manquent.
 ETUDE_FACULTATIVES = ("alpha_derapage", "braquage_dn", "braquage_dl", "braquage_polaires", "alpha_braquage", "beta_braquage",
                       "alpha_lacet", "alpha_equilibre", "tolerance_equilibre", "altitude_reference", "effet_altitude",
-                      "alpha_effets", "pp1", "pp2", "pp3", "mach_dispersions")
+                      "alpha_effets", "pp1", "pp2", "pp3", "mach_dispersions", "plage_equilibre")
 
 
 def lire_vehicule(chemin: Path) -> Vehicule:
@@ -258,6 +262,7 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         trajectoire=_trajectoire(contenu.get("trajectoire"), av),
         comparaison=contenu.get("comparaison"),
         palettes=_palettes(contenu.get("figures"), av),
+        coupes=_coupes(contenu.get("figures"), av),
     )
 
 
@@ -272,14 +277,48 @@ def _palettes(bloc: Any, av: Avertissements) -> dict[str, str]:
         av.ajouter("figures", f"section ignorée : un dictionnaire est attendu ({', '.join(lu)})")
         return lu
     for cle, valeur in bloc.items():
+        if cle == "coupes":
+            continue  # _coupes
         connues = {"courbes": COURBES, "cartes": CARTES}.get(str(cle))
         if connues is None:
-            av.ajouter("figures", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(lu)})")
+            av.ajouter("figures", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(lu)}, coupes)")
         elif valeur is not None and str(valeur) not in connues:
             av.ajouter("figures", f"{cle} : palette « {valeur} » inconnue, ignorée (connues : {', '.join(connues)})")
         elif valeur is not None:
             lu[str(cle)] = str(valeur)
     return lu
+
+
+def _coupes(bloc: Any, av: Avertissements) -> dict[str, tuple[float | None, float | None]]:
+    """``figures.coupes`` : ``{alpha: [0, 10], nz_eq: [null, 8], mach: {de: 0.5}}`` → ``{colonne: (bas, haut)}``.
+
+    Une borne absente (``null``) ne coupe pas de ce côté. Une coupe illisible est dite et ignorée.
+    """
+    if not isinstance(bloc, Mapping) or bloc.get("coupes") is None:
+        return {}
+    lues = bloc["coupes"]
+    if not isinstance(lues, Mapping):
+        av.ajouter("figures", "coupes ignorées : un dictionnaire {colonne: [bas, haut]} est attendu")
+        return {}
+    coupes: dict[str, tuple[float | None, float | None]] = {}
+    for colonne, spec in lues.items():
+        if isinstance(spec, Mapping) and set(spec) <= {"de", "a"}:
+            bornes: Any = (spec.get("de"), spec.get("a"))
+        elif isinstance(spec, (list, tuple)) and len(spec) == 2:
+            bornes = tuple(spec)
+        else:
+            av.ajouter("figures", f"coupes.{colonne} ignorée : [bas, haut] ou {{de, a}} attendu, lu {spec!r}")
+            continue
+        try:
+            bas, haut = (None if b is None else float(b) for b in bornes)
+        except (TypeError, ValueError):
+            av.ajouter("figures", f"coupes.{colonne} ignorée : des nombres (ou null) attendus, lu {spec!r}")
+            continue
+        if (bas is None and haut is None) or (bas is not None and haut is not None and bas >= haut):
+            av.ajouter("figures", f"coupes.{colonne} ignorée : bornes vides ou dans le désordre ({spec!r})")
+            continue
+        coupes[str(colonne)] = (bas, haut)
+    return coupes
 
 
 def _trajectoire(spec: Any, av: Avertissements) -> Trajectoire:
@@ -512,6 +551,10 @@ def _grilles(bloc: Any, av: Avertissements) -> Grilles:
     if effet not in ("auto", "oui", "non"):
         av.ajouter("etude", f"effet_altitude = {effet!r} : auto, oui ou non attendu, auto pris")
         effet = "auto"
+    plage_eq = str(bloc.get("plage_equilibre", "toutes"))
+    if plage_eq not in ("toutes", "principale"):
+        av.ajouter("etude", f"plage_equilibre = {plage_eq!r} : toutes ou principale attendu, toutes pris")
+        plage_eq = "toutes"
     return Grilles(
         mach=plage("mach", lu["mach"]),
         mach_polaires=tuple(float(v) for v in plage("mach_polaires", lu["mach_polaires"])),
@@ -534,4 +577,5 @@ def _grilles(bloc: Any, av: Avertissements) -> Grilles:
         alpha_effets=liste("alpha_effets", (0.0, 5.0, 10.0)),
         pp=tuple((k, liste(k, ())) for k in ("pp1", "pp2", "pp3") if k in bloc),
         mach_dispersions=liste("mach_dispersions", None),
+        plage_equilibre=plage_eq,
     )

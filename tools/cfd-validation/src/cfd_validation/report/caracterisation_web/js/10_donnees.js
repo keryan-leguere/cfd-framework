@@ -108,6 +108,76 @@
     return x.length === 1 && egal(v, x[0]) ? y[0] : null;
   };
 
+  /**
+   * y au premier passage de x par x0, dans l'ordre des points (une courbe tracée le long de α : la plus
+   * petite incidence) ; null si la courbe n'y passe pas. Un trou (null) coupe la courbe.
+   */
+  CFDI.premierPassage = function (x, y, x0) {
+    for (var i = 0; i < x.length; i++) {
+      if (CFDI.fini(x[i]) && CFDI.fini(y[i]) && x[i] === x0) return y[i];
+      if (i + 1 < x.length && CFDI.fini(x[i]) && CFDI.fini(x[i + 1]) && CFDI.fini(y[i]) && CFDI.fini(y[i + 1]) && (x[i] - x0) * (x[i + 1] - x0) < 0) {
+        return y[i] + (y[i + 1] - y[i]) * (x0 - x[i]) / (x[i + 1] - x[i]);
+      }
+    }
+    return null;
+  };
+
+  /**
+   * Les tronçons d'une courbe sans trou, dans l'ordre des points : [{ i0, i1, de, a }] (indices inclus, abscisses
+   * extrêmes). Une courbe d'équilibre rompue entre deux plages d'incidence en a plusieurs.
+   */
+  CFDI.troncons = function (c) {
+    var r = [], i0 = -1;
+    function clore(i1) {
+      var xs = c.x.slice(i0, i1 + 1);
+      r.push({ i0: i0, i1: i1, de: Math.min.apply(null, xs), a: Math.max.apply(null, xs) });
+      i0 = -1;
+    }
+    for (var i = 0; i < c.x.length; i++) {
+      if (CFDI.fini(c.x[i]) && CFDI.fini(c.y[i])) { if (i0 < 0) i0 = i; }
+      else if (i0 >= 0) clore(i - 1);
+    }
+    if (i0 >= 0) clore(c.x.length - 1);
+    return r;
+  };
+
+  /**
+   * Le tronçon principal : celui qui contient l'abscisse 0, sinon celui qui en passe le plus près — en incidence,
+   * la plage d'équilibre que la fusée rejoint depuis le vol à incidence nulle. null si la courbe est vide.
+   */
+  CFDI.tronconPrincipal = function (c) {
+    var m = null, d = Infinity;
+    CFDI.troncons(c).forEach(function (t) {
+      var e = t.de <= 0 && t.a >= 0 ? 0 : Math.min(Math.abs(t.de), Math.abs(t.a));
+      if (e < d) { d = e; m = t; }
+    });
+    return m;
+  };
+
+  /** La courbe réduite à son tronçon principal (CFDI.tronconPrincipal). */
+  CFDI.principale = function (c) {
+    var t = CFDI.tronconPrincipal(c);
+    return t ? { x: c.x.slice(t.i0, t.i1 + 1), y: c.y.slice(t.i0, t.i1 + 1) } : { x: [], y: [] };
+  };
+
+  /** Les points d'une courbe dont l'abscisse est dans [a, b] (bornes null : pas de borne), ordre gardé. */
+  CFDI.couper = function (c, a, b) {
+    var x = [], y = [];
+    c.x.forEach(function (v, i) {
+      if (v === null || v === undefined || ((a === null || v >= a - 1e-9) && (b === null || v <= b + 1e-9))) { x.push(v); y.push(c.y[i]); }
+    });
+    return { x: x, y: y };
+  };
+
+  /** Une grille de carte réduite à [xa, xb] × [ya, yb] (bornes null : pas de borne) ; nœuds gardés tels quels. */
+  CFDI.couperGrille = function (G, xa, xb, ya, yb) {
+    function dans(v, a, b) { return (a === null || v >= a - 1e-9) && (b === null || v <= b + 1e-9); }
+    var ix = G.x.map(function (_, i) { return i; }).filter(function (i) { return dans(G.x[i], xa, xb); });
+    var iy = G.y.map(function (_, j) { return j; }).filter(function (j) { return dans(G.y[j], ya, yb); });
+    function sous(t) { return t ? iy.map(function (j) { return ix.map(function (i) { return t[j][i]; }); }) : t; }
+    return Object.assign({}, G, { x: ix.map(function (i) { return G.x[i]; }), y: iy.map(function (j) { return G.y[j]; }), z: sous(G.z), etat: sous(G.etat) });
+  };
+
   /** La colonne `col` en grille : { x, y, z: z[j][i], etat: etat[j][i] } ; null où rien n'est calculé. */
   CFDI.grille = function (source, colx, coly, col, conditions, coletat) {
     var r = CFDI.lignes(source, conditions), xs = {}, ys = {};

@@ -6,7 +6,8 @@ n'est recalculé : la figure du rapport montre exactement ce qu'on a regardé, z
 Une vue est une liste de blocs, dans l'ordre de la page ::
 
     {"genre": "courbes",    "titre", "x", "y", "series", "bandes", "zones", "hlignes", "vlignes", "obliques", "points", "epingles"}
-    {"genre": "carte",      "titre", "x", "y", "grille": {x, y, z, etat}, "niveaux", "couleurs", "isos", "curseur", "epingles", "barre"}
+    {"genre": "carte",      "titre", "x", "y", "grille": {x, y, z, etat}, "niveaux", "couleurs", "isos", "curseur", "epingles", "barre",
+                            "champs": [{grille: {x, y, z}, niveaux, textes}]   iso-lignes d'un autre champ (iso-q∞)}
     {"genre": "mosaique",   "panneaux": [courbes ou cartes]}
     {"genre": "silhouette", "image", "x0", "x1", "z0", "z1", "marques"}
     {"genre": "tableau",    "titre", "entetes", "lignes"}
@@ -34,7 +35,7 @@ POLICE_TITRE = "TeX Gyre Heros"
 #: Caractères du site que TeX Gyre Termes n'a pas, ou que Matplotlib interprète (« $ »).
 ABSENTS = {"$": "", chr(0x202F): chr(0xA0), chr(0x2009): chr(0xA0), "✚ ": "+ ", "✓": "oui", "→": "->", "≥": ">="}
 #: Teintes des zones du site (``style.css``), pour les bandes derrière les courbes.
-ZONES = {"domaine-1": "#4E9AD1", "domaine-2": "#E69F00", "domaine-3": "#009E73", "domaine-4": "#CC79A7"}
+ZONES = {"domaine-1": "#4E9AD1", "domaine-2": "#E69F00", "domaine-3": "#009E73", "domaine-4": "#CC79A7", "sans-equilibre": "0.25"}
 #: Largeur d'une figure seule (pouces) : celle des figures de SORTIE/.
 LARGEUR = 6.0
 RAPPORTS = {"courbes": 0.60, "carte": 0.72}
@@ -255,6 +256,23 @@ def tracer_carte(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> None:
             for t in ax.clabel(cs, fmt={iso["v"]: texte_mpl(iso.get("texte") or nombre(iso["v"]))}, fontsize=6.5, inline=True, manual=place):
                 t.set_color("black")
                 t.set_path_effects([pe.withStroke(linewidth=2.0, foreground="white")])
+    for champ in b.get("champs") or ():
+        gc = champ["grille"]
+        zc = np.array([[np.nan if v is None else float(v) for v in ligne] for ligne in gc["z"]], dtype=float)
+        if not np.isfinite(zc).any():
+            continue
+        niveaux_c = [float(v) for v in champ["niveaux"] if np.nanmin(zc) < float(v) < np.nanmax(zc)]
+        if not niveaux_c:
+            continue
+        textes = dict(zip((float(v) for v in champ["niveaux"]), champ.get("textes") or ()))
+        cs = ax.contour(_f(gc["x"]), _f(gc["y"]), np.ma.masked_invalid(zc), levels=niveaux_c, colors="0.2", linewidths=0.7,
+                        linestyles=[(0, (5, 3))], zorder=5.5)
+        for t in ax.clabel(cs, fmt={v: texte_mpl(textes.get(v) or nombre(v)) for v in niveaux_c}, fontsize=6 if petit else 6.5, inline=True):
+            t.set_color("0.2")
+            t.set_fontstyle("italic")
+            t.set_path_effects([pe.withStroke(linewidth=2.0, foreground="white")])
+        ax.set_xlim(x[0], x[-1])
+        ax.set_ylim(y[0], y[-1])
     c = b.get("curseur")
     if c:
         ax.axvline(c["x"], color="0.1", lw=0.6, ls=(0, (1, 2)), zorder=4)

@@ -159,7 +159,7 @@ class Calculateur:
             with np.errstate(divide="ignore", invalid="ignore"):
                 x = s["xcdg"] + aero.l_ref * s["Cm"] / s["CN"]
             s["x_cp"] = x.where(s["alpha"].abs() >= 1.0)
-        rendues = [c for c in dict.fromkeys([*NOMS, "idomai", *aero.coefficients, "Cz", "Cx", "finesse",
+        rendues = [c for c in dict.fromkeys([*NOMS, "idomai", *aero.coefficients, "Cz", "Cx", "Cy_aero", "finesse",
                                               "vitesse", "pdyn", *colonnes]) if c in s.columns]
         return {"colonnes": {c: [_json(x) for x in s[c].tolist()] for c in rendues}, "n": n}
 

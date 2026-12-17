@@ -328,6 +328,135 @@ class IsoCarte:
             t.set_color("black")
 
 
+def premier_passage(x: Any, y: Any, x0: float) -> float:
+    """``y`` au premier passage de ``x`` par ``x0``, dans l'ordre des points (une courbe tracée le long de α : la
+    plus petite incidence) ; NaN si la courbe n'y passe pas. Les trous (NaN) coupent la courbe."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    for i in range(len(x)):
+        if np.isfinite(x[i]) and np.isfinite(y[i]) and x[i] == x0:
+            return float(y[i])
+        if i + 1 < len(x) and np.isfinite(x[i:i + 2]).all() and np.isfinite(y[i:i + 2]).all() and (x[i] - x0) * (x[i + 1] - x0) < 0:
+            f = (x0 - x[i]) / (x[i + 1] - x[i])
+            return float(y[i] + f * (y[i + 1] - y[i]))
+    return float("nan")
+
+
+def valeur_courte(v: float, unite: str = "") -> str:
+    """3 chiffres significatifs, virgule décimale, vrai signe moins, l'unité collée aux degrés."""
+    texte = f"{v:.3g}".replace(".", ",").replace("-", "\u2212")
+    return texte + ("°" if unite == "°" else f" {unite}" if unite and unite != "-" else "")
+
+
+@dataclass(frozen=True)
+class ValeurA:
+    """Sur les figures d'abscisse ``x_key``, la valeur de chaque courbe en ``x0`` (nz = 1) : un point marqué sur
+    la courbe et un cartouche « à nz = 1 », une ligne par courbe, à droite du cadre.
+
+    Le point de comparaison de deux configurations : même facteur de charge, quelle incidence, quel braquage,
+    quelle traînée. Une courbe qui revient sur ses pas (plusieurs plages d'équilibre) est lue à son premier passage.
+    À poser **après** l'en-tête : les libellés des courbes sont alors définitifs.
+    """
+
+    x_key: str
+    x0: float = 1.0
+    titre: str = "À $n_z$ = 1"
+    #: le même titre, en texte simple (site)
+    nom: str = "nz = 1"
+
+    def __call__(self, fig: Any, ax: Any, context: Any) -> None:
+        if context.sweep_key != self.x_key or context.carto_sweep_key is not None:
+            return
+        from matplotlib.lines import Line2D
+
+        unite = str(context.y_spec.get("unit", ""))
+        poignees, textes = [], []
+        for ligne in list(ax.get_lines()):
+            nom = str(ligne.get_label())
+            if nom.startswith(("_child", "_line")) or len(ligne.get_xdata()) < 2:
+                continue
+            v = premier_passage(ligne.get_xdata(), ligne.get_ydata(), self.x0)
+            if not np.isfinite(v):
+                continue
+            ax.plot([self.x0], [v], ls="none", marker="o", ms=5.5, mfc=ligne.get_color(), mec="white", mew=0.8,
+                    zorder=6, label="_valeur_a", clip_on=False)
+            poignees.append(Line2D([], [], color=ligne.get_color(), ls=ligne.get_linestyle(), lw=ligne.get_linewidth(),
+                                   marker="o", ms=4.5, mfc=ligne.get_color(), mec="white"))
+            textes.append(f"{nom.lstrip('_')} : {valeur_courte(v, unite)}")
+        if not poignees:
+            return
+        legende = ax.get_legend()
+        cartouche = ax.legend(poignees, textes, title=self.titre, loc="lower left", bbox_to_anchor=(1.02, 0.0),
+                              borderaxespad=0.0, fontsize=7, title_fontsize=7.5, frameon=True, handlelength=2.2)
+        cartouche.get_frame().set_edgecolor("0.75")
+        # un artiste à part : la légende des courbes reste celle de l'axe, et un crochet qui la refait plus
+        # tard (make_legend) ne remplace pas le cartouche
+        ax.add_artist(cartouche)
+        ax.legend_ = legende
+
+
+def niveaux_pression(pdyn: Any) -> list[float]:
+    """Les iso-q∞ à tracer (Pa) : 1, 2, 5 × 10ⁿ kPa dans l'étendue — q∞ couvre trois décades d'une carte
+    Mach × altitude, des niveaux réguliers s'entasseraient au bas de la carte."""
+    v = np.asarray(pdyn, dtype=float)
+    v = v[np.isfinite(v) & (v > 0)]
+    if v.size == 0:
+        return []
+    lo, hi = float(v.min()), float(v.max())
+    niveaux = [m * 10.0**e for e in range(-1, 6) for m in (1.0, 2.0, 5.0)]
+    return [n * 1000.0 for n in niveaux if lo < n * 1000.0 < hi]
+
+
+def texte_pression(q: float) -> str:
+    """« q = 50 kPa », « q = 0,5 kPa »."""
+    return f"q = {q / 1000.0:g} kPa".replace(".", ",")
+
+
+@dataclass(frozen=True)
+class IsoPression:
+    """Les iso-pression dynamique q∞ en tirets fins sur les cartes Mach × altitude de ``y_keys`` (toutes si vide).
+
+    ``machs`` × ``altitudes`` : la grille de ``pdyn`` (Pa), ``pdyn[j][i]`` à l'altitude j et au Mach i. Sur une
+    carte de nz max, les iso-nz suivent ces lignes : nz_max = q∞·S·Cz_max/(m·g0) et Cz_max varie peu avec le Mach.
+    """
+
+    machs: tuple[float, ...]
+    altitudes: tuple[float, ...]
+    pdyn: tuple[tuple[float, ...], ...]
+    y_keys: tuple[str, ...] = ()
+
+    @classmethod
+    def depuis(cls, q: Any, y_keys: tuple[str, ...] = ()) -> IsoPression:
+        """À partir de la table ``mach, altitude, pdyn`` (``equilibre.pression_dynamique``)."""
+        g = q.pivot_table(index="altitude", columns="mach", values="pdyn")
+        return cls(tuple(float(m) for m in g.columns), tuple(float(z) for z in g.index),
+                   tuple(tuple(float(v) for v in ligne) for ligne in g.to_numpy(dtype=float)), y_keys)
+
+    def __call__(self, fig: Any, ax: Any, context: Any) -> None:
+        if context.carto_sweep_key is None or (self.y_keys and context.y_key not in self.y_keys):
+            return
+        x_col, y_col = context.x_spec["col_name"], context.carto_sweep_spec["col_name"]
+        if {x_col, y_col} != {"mach", "altitude"}:
+            return
+        z = np.asarray(self.pdyn, dtype=float)
+        x, y = np.meshgrid(self.machs, self.altitudes)
+        if x_col == "altitude":
+            x, y, z = y.T, x.T, z.T
+        niveaux = niveaux_pression(z)
+        if not niveaux:
+            return
+        import matplotlib.patheffects as pe
+
+        limites = ax.get_xlim(), ax.get_ylim()
+        cs = ax.contour(x, y, z, levels=niveaux, colors="0.2", linewidths=0.7, linestyles=[(0, (5, 3))], zorder=5.5)
+        etiquettes = ax.clabel(cs, fmt={n: texte_pression(n) for n in niveaux}, fontsize=6.5, inline=True)
+        for t in etiquettes:
+            t.set_path_effects([pe.withStroke(linewidth=2.0, foreground="white")])
+            t.set_color("0.2")
+            t.set_fontstyle("italic")
+        ax.set_xlim(*limites[0])
+        ax.set_ylim(*limites[1])
+
+
 @dataclass(frozen=True)
 class SousTitreCarte:
     """Le sous-titre d'une carte en gris fin, comme sur les autres figures.

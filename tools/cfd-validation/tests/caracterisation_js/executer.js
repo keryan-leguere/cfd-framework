@@ -268,6 +268,19 @@ test('document du rapport : garde, sommaire, transitions par section, texte éch
   assert.strictEqual((h.match(/class="page transition"/g) || []).length, 2);
   assert.ok(h.indexOf('1.2 CN') > 0 && h.indexOf('2.1 Carte') > 0);
   assert.strictEqual((h.match(/class="page /g) || []).length, 2 + 2 + 3);
+  // sommaire cliquable une fois imprimé : chaque entrée vise l'identifiant de sa page
+  assert.ok(h.indexOf('href="#rapport-1"') > 0 && h.indexOf('id="rapport-1"') > 0);
+  assert.ok(h.indexOf('href="#rapport-2-1"') > 0 && h.indexOf('id="rapport-2-1"') > 0);
+});
+test('garde imprimée : l’isométrie, puis la mise en plan cotée quand elle existe', function () {
+  var u = CFDI.etatVide();
+  u.rapport.elements = [{ cle: '1', titre: 'Carte', section: 'D' }];
+  function rendre() { return ''; }
+  var avec = CFDI.documentRapport(u, { titre: 't', isometrie: 'data:image/png;base64,AA', plans: 'data:image/png;base64,BB', sections: [{ cle: 'D', titre: 'S' }] }, rendre);
+  assert.ok(avec.indexOf('garde-engin avec-plans') > 0 && avec.indexOf('class="garde-plans"><img') > 0);
+  assert.ok(avec.indexOf('base64,AA') < avec.indexOf('base64,BB'));
+  var sans = CFDI.documentRapport(u, { titre: 't', isometrie: 'data:image/png;base64,AA', sections: [{ cle: 'D', titre: 'S' }] }, rendre);
+  assert.ok(sans.indexOf('garde-plans') < 0 && sans.indexOf('avec-plans') < 0);
 });
 
 /* -------------------------------------------------------------- 70_calcul */
@@ -387,6 +400,50 @@ test('description : une carte a une couleur par bande, et son tableau se colle',
   assert.strictEqual(b.couleurs.length, 4); assert.strictEqual(b.couleurs[0], '#000000');
   var l = CFDI.texteCarte(G, 'x', 'y', '\t').trim().split('\n');
   assert.strictEqual(l.length, 1 + Y.length); assert.strictEqual(l[0].split('\t').length, 1 + X.length);
+});
+
+/* --------------------------------------- plages, coupe, lecture à nz = 1 */
+test('tronçons : coupés aux trous ; principal = celui qui contient 0, sinon le plus proche', function () {
+  var c = { x: [0, 2, 4, null, 20, 25, 30], y: [0, 1, 2, null, 5, 6, 7] };
+  var t = CFDI.troncons(c);
+  assert.deepStrictEqual(t.map(function (k) { return [k.i0, k.i1, k.de, k.a]; }), [[0, 2, 0, 4], [4, 6, 20, 30]]);
+  assert.deepStrictEqual(CFDI.principale(c), { x: [0, 2, 4], y: [0, 1, 2] });
+  /* sans 0 dans aucun tronçon : celui qui en passe le plus près, quel que soit son ordre dans la table */
+  var d = { x: [20, 25, null, 3, 6], y: [1, 2, null, 3, 4] };
+  assert.deepStrictEqual(CFDI.principale(d), { x: [3, 6], y: [3, 4] });
+  /* un trou dans y seul coupe aussi */
+  assert.strictEqual(CFDI.troncons({ x: [0, 1, 2], y: [1, null, 3] }).length, 2);
+  assert.deepStrictEqual(CFDI.principale({ x: [], y: [] }), { x: [], y: [] });
+});
+test('couper : bornes incluses, borne nulle ouverte, trous gardés', function () {
+  var c = { x: [-2, 0, null, 5, 10], y: [1, 2, null, 3, 4] };
+  assert.deepStrictEqual(CFDI.couper(c, 0, 5), { x: [0, null, 5], y: [2, null, 3] });
+  assert.deepStrictEqual(CFDI.couper(c, null, 0), { x: [-2, 0, null], y: [1, 2, null] });
+  assert.deepStrictEqual(CFDI.couper(c, 6, null), { x: [null, 10], y: [null, 4] });
+});
+test('premier passage : interpolé, exact sur un nœud, premier dans l’ordre, rien à travers un trou', function () {
+  proche(CFDI.premierPassage([0, 2], [10, 20], 1), 15);
+  assert.strictEqual(CFDI.premierPassage([0, 1, 2], [5, 7, 9], 1), 7);
+  /* une courbe qui repasse par x0 : la première lecture, dans l'ordre des points */
+  proche(CFDI.premierPassage([0, 2, 0.5, 3], [0, 2, 10, 12], 1), 1);
+  assert.strictEqual(CFDI.premierPassage([0, null, 2], [0, null, 2], 1), null);
+  assert.strictEqual(CFDI.premierPassage([2, 3], [0, 1], 1), null);
+});
+test('couper une grille de carte : nœuds gardés, état suivi', function () {
+  var G = CFDI.grille(source(plan), 'x', 'y', 'z', {}, 'etat'), k = CFDI.couperGrille(G, 0.5, 2, null, 1);
+  assert.deepStrictEqual(k.x, [0.5, 1, 2]); assert.deepStrictEqual(k.y, [-1, 0, 1]);
+  assert.strictEqual(k.z[2][1], plan(1, 1)); assert.strictEqual(k.etat[0][0], 'OK');
+  assert.deepStrictEqual(G.x, X);  /* la grille de départ n'est pas touchée */
+});
+test('carte : les iso-lignes d’un autre champ (iso-q∞) sont tracées et légendées', function () {
+  var G = CFDI.grille(source(plan), 'x', 'y', 'z', {}), Q = CFDI.grille(source(function (x) { return 1000 * x; }), 'x', 'y', 'z', {});
+  var c = CFDI.carte({ G: G, niveaux: CFDI.niveaux([-5, 15]), x: { titre: 'x' }, y: { titre: 'y' },
+                       champs: [{ G: Q, niveaux: [1000, 2000], textes: ['q = 1 kPa', 'q = 2 kPa'], classe: 'iso-q' }] });
+  assert.strictEqual((c.svg.match(/class="iso-q"/g) || []).length, 2);
+  assert.ok(c.svg.indexOf('q = 2 kPa') > 0);
+  var b = CFDI.blocCarte({ G: G, niveaux: [0, 5, 10], signe: false, palette: 'c', x: { titre: 'x' }, y: { titre: 'y' },
+                           champs: [{ G: Q, niveaux: [1000], textes: ['q = 1 kPa'] }] });
+  assert.deepStrictEqual(b.champs[0].niveaux, [1000]); assert.deepStrictEqual(b.champs[0].grille.x, X);
 });
 
 var rates = 0;

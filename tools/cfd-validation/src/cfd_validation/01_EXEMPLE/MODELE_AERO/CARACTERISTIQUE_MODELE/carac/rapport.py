@@ -44,6 +44,8 @@ class _Document:
 
     def __init__(self) -> None:
         self.pages: list[tuple[Any, str | None]] = []
+        #: les zones cliquables : (rang de la page dans ce document, rectangle en pouces x0, y0, x1, y1, cible)
+        self.liens: list[tuple[int, tuple[float, float, float, float], tuple[int, int]]] = []
 
     def page(self) -> Any:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -104,14 +106,18 @@ def _garde(doc: _Document, d: Mapping[str, Any]) -> None:
         fig.text(0.9 / A4[0], y / A4[1], ligne, color="#D5E3EF", fontsize=13, va="top", fontfamily=rd.POLICE_TITRE)
         y -= 0.26
     y = A4[1] - bande - 0.45
-    if d.get("isometrie"):
-        image = mpimg.imread(io.BytesIO(base64.b64decode(str(d["isometrie"]).split(",", 1)[1])), format="png")
+    # la maquette : en isométrie, puis sa mise en plan cotée (profil, face, dessus) — moins haute si les deux y sont
+    for cle, hauteur_max, largeur_max in (("isometrie", 2.5 if d.get("plans") else 3.6, A4[0] - 1.4),
+                                          ("plans", 3.6, A4[0] - 1.8)):
+        if not d.get(cle):
+            continue
+        image = mpimg.imread(io.BytesIO(base64.b64decode(str(d[cle]).split(",", 1)[1])), format="png")
         rapport = image.shape[0] / image.shape[1]
-        w = min(A4[0] - 1.4, 3.6 / rapport)
+        w = min(largeur_max, hauteur_max / rapport)
         ax = fig.add_axes(((A4[0] - w) / 2 / A4[0], (y - w * rapport) / A4[1], w / A4[0], w * rapport / A4[1]))
         ax.imshow(image, interpolation="antialiased")
         ax.set_axis_off()
-        y -= w * rapport + 0.4
+        y -= w * rapport + 0.3
     for nom, cle in (("Auteur", "auteur"), ("Référence", "reference"), ("Date", "date"), ("Modèle", "modele")):
         if not g.get(cle):
             continue
@@ -154,28 +160,31 @@ def _page_suite(doc: _Document, entete: str) -> tuple[Any, rd.Planche]:
 
 def _sommaire(doc: _Document, sections: Sequence[Mapping[str, Any]], pages: Mapping[tuple[int, int], int]) -> None:
     """Le sommaire ; ``pages`` : le numéro de chaque section ``(i, 0)`` et de chaque vue ``(i, j)``."""
-    lignes: list[tuple[bool, str, int]] = []
+    lignes: list[tuple[bool, str, int, tuple[int, int]]] = []
     for i, s in enumerate(sections, 1):
-        lignes.append((True, f"{i}. {s['titre']}", pages.get((i, 0), 0)))
-        lignes += [(False, f"{i}.{j} {v['nom']}", pages.get((i, j), 0)) for j, v in enumerate(s["vues"], 1)]
+        lignes.append((True, f"{i}. {s['titre']}", pages.get((i, 0), 0), (i, 0)))
+        lignes += [(False, f"{i}.{j} {v['nom']}", pages.get((i, j), 0), (i, j)) for j, v in enumerate(s["vues"], 1)]
     n, reste = 0, lignes
     while reste or n == 0:
         n += 1
         fig, p = _page_suite(doc, "Sommaire")
         p.texte("Sommaire" if n == 1 else "Sommaire (suite)", 17, gras=True, apres=0.12)
         while reste:
-            section, texte, page = reste[0]
+            section, texte, page, cible = reste[0]
             taille = 10.5 if section else 9.5
             repliees = rd.replier(texte, taille, p.largeur - 0.7 - (0 if section else 0.28), gras=section)
             h = 1.35 * taille / 72 * len(repliees) + (0.12 if section else 0.03)
             if p.y - h < BAS:
                 break
             p.y -= 0.12 if section else 0.03
+            haut = p.y + 0.02
             fig.text(1 - MARGE / A4[0], p.y / A4[1], str(page), fontsize=taille, ha="right", va="top", color="0.1")
             for ligne in repliees:
                 fig.text((MARGE + (0 if section else 0.28)) / A4[0], p.y / A4[1], ligne, fontsize=taille, va="top",
                          fontweight="bold" if section else "normal", color="0.1" if section else "0.3")
                 p.y -= 1.35 * taille / 72
+            # la ligne entière, numéro de page compris, mène à sa page (le rang : la page en cours de composition)
+            doc.liens.append((len(doc.pages), (MARGE, p.y, A4[0] - MARGE, haut), cible))
             reste = reste[1:]
         doc.ecrire(fig, "")
 
@@ -284,6 +293,30 @@ def _decouper(p: rd.Planche, b: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [{**b, "panneaux": panneaux[k:k + n], "colonnes": colonnes} for k in range(0, len(panneaux), n)]
 
 
+def _naviguer(chemin: Path, sections: Sequence[Mapping[str, Any]], pages: Mapping[tuple[int, int], int], sommaire: int,
+              liens: Sequence[tuple[int, tuple[float, float, float, float], tuple[int, int]]]) -> None:
+    """Le volet de navigation (garde, sommaire, sections et leurs vues) et le sommaire cliquable.
+
+    ``pages`` : le numéro de page de chaque section ``(i, 0)`` et de chaque vue ``(i, j)`` ; ``liens`` : ceux du
+    sommaire, rangés dans le document de garde, qui ouvre le PDF (son rang de page est donc le numéro de page).
+    """
+    import warnings
+
+    from . import navigation_pdf as nav
+
+    signets = [nav.Signet("Page de garde", 1), nav.Signet("Sommaire", sommaire)]
+    signets += [nav.Signet(f"{i}. {rd.texte_nu(str(s['titre']))}", pages[i, 0],
+                           tuple(nav.Signet(f"{i}.{j} {rd.texte_nu(str(v['nom']))}", pages[i, j])
+                                 for j, v in enumerate(s["vues"], 1)))
+                for i, s in enumerate(sections, 1)]
+    pt = 72.0  # pouces → points PDF
+    cliquables = [nav.Lien(rang + 1, (x0 * pt, y0 * pt, x1 * pt, y1 * pt), pages[cible]) for rang, (x0, y0, x1, y1), cible in liens]
+    try:
+        nav.ajouter(chemin, signets, cliquables)
+    except nav.ErreurNavigation as e:  # le PDF reste juste, sans volet ni liens : le dire plutôt que d'échouer
+        warnings.warn(f"rapport PDF sans navigation : {e}", stacklevel=2)
+
+
 def ecrire(description: Any, chemin: Path, dire: Callable[[int, int, str], None] = lambda *_: None) -> int:
     """Écrit le PDF d'une description, d'un seul tenant (jamais un fichier à moitié écrit) ; rend le nombre de pages.
 
@@ -321,6 +354,8 @@ def ecrire(description: Any, chemin: Path, dire: Callable[[int, int, str], None]
             with PdfPages(str(provisoire), metadata=metas) as pdf:
                 for numero, (fig, pied_de_page) in enumerate(pages, 1):
                     _imprimer(pdf, fig, pied_de_page, numero)
+            debut_sommaire = len(garde.pages) - len(blanc.pages) + 1
+            _naviguer(provisoire, sections, {k: v + avant for k, v in places.items()}, debut_sommaire, garde.liens)
         os.replace(provisoire, chemin)
     finally:
         provisoire.unlink(missing_ok=True)

@@ -174,4 +174,5 @@ position du foyer le trahit. D'où la dernière ligne du tableau, à lire vraime
 | `carac/contrat.py` | les contrôles ci-dessus |
 
 Calculés ici, jamais demandés au modèle : la vitesse et la pression dynamique (atmosphère
-standard, cfd-atm), `Cx`, `Cz` et la finesse (axes aérodynamiques, dans le plan d'incidence).
+standard, cfd-atm), `Cx`, `Cy_aero`, `Cz` et la finesse (repère aérodynamique, avec α **et** β, à partir
+de `CA`, `CY`, `CN`). Le facteur de charge vient de `Cz` : nz = q·S·Cz/(m·g₀).

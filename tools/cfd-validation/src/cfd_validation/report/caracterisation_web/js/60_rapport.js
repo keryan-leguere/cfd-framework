@@ -7,7 +7,7 @@
  *
  *   CFDI.documentRapport(u, meta, rendre) → HTML
  *     u      : l'état utilisateur (50_notes) — page de garde et éléments
- *     meta   : { titre, date, modele, generateur, isometrie, sections: [{ cle, titre, legende }] }
+ *     meta   : { titre, date, modele, generateur, isometrie, plans, sections: [{ cle, titre, legende }] }
  *     rendre : function (element, numero) → le HTML de la vue (graphiques compris)
  */
 (function (g) {
@@ -46,7 +46,8 @@
     var court = titre.replace(/^Carte d['’]identité aérodynamique\s*:\s*/, '');
     o.push('<section class="page garde"><div class="garde-haut"><p class="garde-genre">Carte d’identité aérodynamique</p>' +
            '<h1>' + E(court.charAt(0).toUpperCase() + court.slice(1)) + '</h1>' + (sous ? '<p class="garde-sous">' + E(sous) + '</p>' : '') + '</div>' +
-           (meta.isometrie ? '<div class="garde-engin"><img alt="Vue isométrique de la maquette" src="' + E(meta.isometrie) + '"></div>' : '') +
+           (meta.isometrie ? '<div class="garde-engin' + (meta.plans ? ' avec-plans' : '') + '"><img alt="Vue isométrique de la maquette" src="' + E(meta.isometrie) + '"></div>' : '') +
+           (meta.plans ? '<div class="garde-plans"><img alt="Mise en plan cotée de la maquette : profil, face, dessus" src="' + E(meta.plans) + '"></div>' : '') +
            '<table class="garde-infos">' + [['Auteur', G.auteur], ['Référence', G.reference], ['Date', G.date || meta.date],
              ['Modèle', meta.modele]].filter(function (l) { return l[1]; }).map(function (l) {
              return '<tr><th>' + E(l[0]) + '</th><td>' + E(l[1]) + '</td></tr>';
@@ -54,17 +55,18 @@
            (G.resume ? '<div class="garde-resume"><h2>Résumé</h2>' + CFDI.paragraphes(G.resume) + '</div>' : '') +
            '<p class="garde-pied">' + E(meta.generateur || '') + '</p></section>');
     o.push('<section class="page sommaire"><h2>Sommaire</h2><ol class="sommaire">' + groupes.map(function (gr, i) {
-      return '<li><span class="sommaire-section">' + (i + 1) + '. ' + E(gr.titre) + '</span><ol>' + gr.elements.map(function (x, j) {
-        return '<li>' + (i + 1) + '.' + (j + 1) + ' ' + E(x.titre) + '</li>';
+      /* des ancres : l'impression du navigateur en fait des liens internes du PDF (à l'écran, l'aperçu ne réagit pas au clic) */
+      return '<li><a class="sommaire-section" href="#rapport-' + (i + 1) + '">' + (i + 1) + '. ' + E(gr.titre) + '</a><ol>' + gr.elements.map(function (x, j) {
+        return '<li><a href="#rapport-' + (i + 1) + '-' + (j + 1) + '">' + (i + 1) + '.' + (j + 1) + ' ' + E(x.titre) + '</a></li>';
       }).join('') + '</ol></li>';
     }).join('') + '</ol></section>');
     groupes.forEach(function (gr, i) {
-      o.push('<section class="page transition"><p class="transition-numero">' + (i + 1) + '</p><h2>' + E(gr.titre) + '</h2>' +
+      o.push('<section class="page transition" id="rapport-' + (i + 1) + '"><p class="transition-numero">' + (i + 1) + '</p><h2>' + E(gr.titre) + '</h2>' +
              (gr.legende ? '<p class="transition-legende">' + E(gr.legende) + '</p>' : '') +
              '<ul>' + gr.elements.map(function (x) { return '<li>' + E(x.titre) + '</li>'; }).join('') + '</ul></section>');
       gr.elements.forEach(function (x, j) {
         n += 1;
-        o.push('<section class="page element"><p class="element-numero">' + (i + 1) + '.' + (j + 1) + ' · ' + E(gr.titre) + '</p>' +
+        o.push('<section class="page element" id="rapport-' + (i + 1) + '-' + (j + 1) + '"><p class="element-numero">' + (i + 1) + '.' + (j + 1) + ' · ' + E(gr.titre) + '</p>' +
                rendre(x, n) + '</section>');
       });
     });

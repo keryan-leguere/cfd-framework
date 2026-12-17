@@ -318,9 +318,11 @@ def adapter_crochets(par_modele: Mapping[str, Sequence[Any]], conf: str, confs: 
     domaines = [tuple(h) for h in de(hb.Domaines).values()]
     if domaines[0] and all(d == domaines[0] for d in domaines):
         sortie += domaines[0][:1]
-    iso = next((h for hooks in par_modele.values() for h in hooks if isinstance(h, hb.IsoFinesse)), None)
-    if iso is not None:
-        sortie.append(iso)
+    # ce qui ne dépend d'aucun modèle (l'atmosphère, une lecture des courbes tracées) : celui du premier
+    for genre in (hb.IsoFinesse, hb.IsoPression, hb.ValeurA):
+        commun = next((h for hooks in par_modele.values() for h in hooks if isinstance(h, genre)), None)
+        if commun is not None:
+            sortie.append(commun)
 
     horizontales: dict[str, dict[str, list[tuple[float, str]]]] = {}
     verticales: dict[str, dict[str, list[tuple[float, str]]]] = {}
@@ -701,7 +703,7 @@ class Comparaison:
     def ecrire_site(self, sections: Sequence[tuple[str, str, str]], *, date: str | None = None) -> Path:
         from cfd_validation import ecrire_caracterisation
 
-        from .site import image_isometrique, image_silhouette
+        from .site import image_isometrique, image_plans, image_silhouette
 
         at, noms = self.reference.atelier, [m.nom for m in self.modeles]
         communs = [m.atelier.domaines for m in self.modeles]
@@ -722,6 +724,8 @@ class Comparaison:
             "domaines": None if dom is None else {"mach": dom.machs, "idomai": dom.idomai, "noms": dict(dom.noms), "hors": dom.hors},
             "palettes": {"defaut": dict(at.v.palettes)},
             "silhouette": image_silhouette(at.sil), "isometrie": image_isometrique(at.sil),
+            # la maquette de la référence ; ses références géométriques sont celles de chaque modèle, pas une
+            "plans": image_plans(at.sil, [(c.nom.lower(), c.xg) for c in at.confs]),
             "sections": [{"cle": s, "titre": t, "legende": x} for s, t, x in sections],
             "familles": self.familles_du_site(), "point": self.point_du_site(),
             "liens": [{"texte": f"Carte d'identité de {noms[0]}", "href": "../CARTE_IDENTITE.html"}],

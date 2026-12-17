@@ -1054,6 +1054,37 @@ not part of the Bash framework's runtime:
       the figures use — cfd-plot needs a hashable cmap); `pal=`/`pac=` in the hash, `figures: {courbes, cartes}`
       in `vehicule.yaml`; overlays are recoloured per *condition label* (`entete._recolorer`), since the colour
       cycle repeats past its length. Without the section, figures are unchanged.
+    - **Carte d'identité: multi-range trim, aero-axis nz, control sheets, panels, drawing on the cover** (user
+      requests; plan `00_PLAN.md` §8). `Cx`/`Cy_aero`/`Cz` are the **aerodynamic-frame** coefficients from CA, CY,
+      CN with α *and* β (`aero.axes_aerodynamiques`); `nz = q·S·Cz_eq/(m·g0)` everywhere (nz max, palier, gains) —
+      it used CN before, wrong at incidence. Cm(α) may cross zero several times (pitch-up, fin stall, transonic,
+      CDG near the AC…): `equilibre.plages` finds every held α range, `rompre` inserts a NaN row between ranges
+      (keeping the flight-point keys and constant model inputs, so the site's recipe still works) and families are
+      drawn with cfd-plot's new **`keep_order`** config key (table order, NaN breaks the line); `croisements` lists
+      every zero crossing → `croisements_Cm_<CONF>.csv`, `plages_equilibre_<CONF>.csv`, bilan line, warning.
+      `etude.plage_equilibre: principale` keeps the range holding the α closest to 0 (others → `blocage` « hors de la
+      plage principale »); the discarded ranges are kept by the **Atelier** (`_plages_toutes`, keyed by id + identity
+      check), never in `DataFrame.attrs` — pandas compares attrs in `concat` and a DataFrame there raised.
+      `figures.coupes: {col: [lo, hi]}` bounds a column on every family where it is an axis or condition
+      (`Atelier._couper`; an unused cut is warned « sans effet »). Control sheets `E_EQUILIBRE/08_CONTROLE/<CONF>/
+      controle_M_<M>` (`planches.controle_equilibre`: Cm, CN, δm_eq vs α stacked, crossings ringed, reference lines;
+      site genre **`controle`**); names replace "." by "p" since `save_figure` would cut `1.5`. Hooks:
+      `habillage.IsoPression` (dashed iso-q∞ on M × Z maps — nz max ∝ q∞), `habillage.ValeurA` (marks every curve
+      at nz = 1 with a value cartouche right of the axes), both translated by `site.Registre` (`iso_q`, `valeur_x`).
+      Site: `panneaux` (`pan=`, `v.<col>=`, shared y, report mosaic), cuts `cde/ca/cyde/cya`, `pp=1`, `q=0`, nz = 1
+      tables. Cover: `site.image_plans` (profile/front/top at one scale, dimensions, CDGs, table) via
+      `silhouette.VUES`/`projeter`, in the site print and `rapport._garde`. Tests include an end-to-end pitch-up
+      external model (`test_pitch_up_deux_plages_plage_principale_de_bout_en_bout`).
+      The **yaw AC** (`x_foyer_route`, `marge_route`: CYβ/Cnβ, where the side force acts) follows the trajectory
+      like any other quantity (`Trajectoire.montre`, needs Y and n): a 3DOF has none on the stability diagram, the
+      site's diagram/table/point page, nor the terminal's « efforts appliqués » line (the contract still checks it).
+      **PDF navigation without pypdf** (user request; air-gapped machine): `carac/navigation_pdf.py` appends an
+      *incremental update* to Matplotlib's PDF (new catalog with `/Outlines` + `/PageMode /UseOutlines`, new
+      versions of the TOC pages with `/Link` → `/Dest [page /Fit]`, xref with `/Prev`), reading objects through the
+      classic xref only; an xref stream / encrypted / already-updated file raises `ErreurNavigation` and
+      `rapport._naviguer` warns, keeping the PDF. Bookmarks: garde, sommaire, sections with their views; the TOC
+      records one rectangle per line (`_Document.liens`). A page then has two versions in the file — count pages
+      by the last version (`tests::_objets_pdf`). The browser-print TOC uses `#rapport-<i>[-<j>]` anchors.
 - **`tools/cfd-doe/`** — CFD design of experiments. Phase 1 (done): reduce the input domain
   (`alpha, beta, DL, DM, DN`, degrees) to the **sub-domains actually worth computing**, from the
   trajectory type and the vehicle's symmetries; phase 2 (done): fill them — `cfd-doe remplir`. CLI `cfd-doe domaine ETUDE.yaml | --traj … --sym … --alpha

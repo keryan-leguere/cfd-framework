@@ -283,6 +283,8 @@ def executer(args: argparse.Namespace, debut: float) -> int:
         tableau.add_row(f"{lettre}. {titres[dossier][1]}", str(len(bilan.fichiers)), duree(passe))
     if not args.site_seul:
         console.print(tableau)
+    for col in sorted(set(v.coupes) - set(atelier._coupes_vues)):
+        avertir("figures", f"coupes.{col} : aucune figure des sections calculées n'a « {col} » pour axe ou condition, sans effet")
 
     chiffres = [(k, val) for d in SECTIONS for k, val in atelier.bilans.get(d[0], _Vide()).chiffres]
     if chiffres:
@@ -465,7 +467,10 @@ def controler(aero: Aero, v: Any, avertir: Any, *, detail: bool, suivi: Suivi, t
             t.add_row(marque[c.etat], escape(c.nom), escape(c.relation), escape(c.detail))
         console.print(t)
     if not detail:
-        positions = [f"{c.nom.split(' (')[0].lower()} {c.detail}" for c in controles if c.detail.startswith("x = ")]
+        # seulement les axes que la trajectoire consomme : pas de lacet en 3DOF
+        axes = {"tangage": v.trajectoire.tangage, "lacet": v.trajectoire.lacet}
+        positions = [f"{c.nom.split(' (')[0].lower()} {c.detail}" for c in controles if c.detail.startswith("x = ")
+                     and all(garde or axe not in c.nom for axe, garde in axes.items())]
         console.print(f"  efforts appliqués en : {' ; '.join(positions)}")
         for c in regarder:
             avertir("modele", f"{c.nom} : {c.detail}")

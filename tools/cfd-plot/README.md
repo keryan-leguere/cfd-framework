@@ -647,6 +647,12 @@ ignored_config_keys(configuration_dict)       # {'KW': ['maillage', 'masse', 'ru
 If you ever need to force a keyword through untouched, put it under `style`: that sub-dict is
 merged last and never filtered.
 
+`keep_order: True` draws the rows **in table order** instead of sorting them by abscissa. Use it
+for a curve parametrised by something other than its x — an equilibrium polar `α_eq(δm_eq)` that
+turns back on itself, `Cz(Cx)` — where sorting would zig-zag between branches. A row whose
+abscissa is NaN then **breaks** the line, so one source can carry several separate branches
+(e.g. two trimmable incidence ranges) without a segment joining them across the gap.
+
 ```python
 "KW": {"df": df_kw, "color": "C0", "style": {"path_effects": [...], "gapcolor": "w"}},
 ```

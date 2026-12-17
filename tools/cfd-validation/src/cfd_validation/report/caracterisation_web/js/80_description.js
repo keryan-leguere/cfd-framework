@@ -29,7 +29,8 @@
       genre: 'carte', titre: titre || '', x: { titre: spec.x.titre }, y: { titre: spec.y.titre }, barre: spec.barre || '',
       grille: { x: spec.G.x, y: spec.G.y, z: spec.G.z, etat: spec.G.etat }, niveaux: N,
       couleurs: N.slice(1).map(function (_, k) { return CFDI.couleurBandePalette(spec.palette, N, k, spec.signe); }),
-      isos: spec.isos || [], epingles: spec.epingles || []
+      isos: spec.isos || [], epingles: spec.epingles || [],
+      champs: (spec.champs || []).map(function (c) { return { grille: { x: c.G.x, y: c.G.y, z: c.G.z }, niveaux: c.niveaux, textes: c.textes || [] }; })
     };
   };
 

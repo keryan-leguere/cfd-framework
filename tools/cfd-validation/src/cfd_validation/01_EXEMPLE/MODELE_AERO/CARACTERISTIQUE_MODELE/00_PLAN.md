@@ -236,3 +236,73 @@ gardées dans l'adresse de la vue donc dans le rapport ; les figures de SORTIE/ 
 ### 7.6 Vérifier
 Python 3.12 et 3.9 / Matplotlib 3.5.2 ; un Fortran bavard, un `print`, un exécutable ; site regardé sous Firefox et
 Chrome ; PDF regardé page à page ; sans option nouvelle, figures identiques à celles d'avant.
+
+## 8. Équilibrage à plusieurs plages, facteur de charge aérodynamique, panneaux, page de garde
+
+### 8.1 Axes aérodynamiques et facteur de charge (correction)
+`Cx`, `Cz` étaient calculés dans le plan d'incidence seul (β ignoré dans `Cx`). Ils deviennent les coefficients
+du **repère aérodynamique** (x_a selon la vitesse, z_a dans le plan de symétrie de la vitesse), avec α et β :
+
+    Cx = CA·cosα·cosβ − CY·sinβ + CN·sinα·cosβ      (traînée, > 0 vers l'arrière)
+    Cy = CA·cosα·sinβ + CY·cosβ + CN·sinα·sinβ      (force latérale aérodynamique, colonne `Cy_aero`)
+    Cz = CN·cosα − CA·sinα                          (portance, > 0 vers le haut)
+
+et `nz = Fz_aéro/(m·g0) = q·S·Cz/(m·g0)` partout : `nz_eq`, `nz_eq_max` (le max de **Cz_eq**), le palier
+(`Cz_requis = m·g0/(q·S)`), le gain dnz/dδm, la page « point de vol ». La poussée n'entre pas dans nz
+(facteur de charge aérodynamique), dit dans les notes. Test : formules contre une rotation de repère explicite,
+`nz = 1` au palier relu par le modèle.
+
+### 8.2 Plusieurs incidences d'équilibre : plages, ruptures, coupe
+- `equilibre.plages(eq)` : les intervalles d'α **tenus** (équilibre, dans les butées, dans le domaine) par
+  (configuration, Mach, altitude) ; bilan « M 0,95 : 0 à 10°, puis 20 à 30° » et `plages_equilibre_<CONF>.csv`.
+- Les courbes dont l'abscisse est un résultat (δm_eq, Cx_eq, nz_eq) sont tracées **dans l'ordre de α** et
+  **coupées** entre deux plages (`equilibre.rompre`, ligne NaN) : jamais un trait à travers une zone sans équilibre.
+  cfd-plot : clé `keep_order` d'une configuration de `batch_plot` (ordre de la table, pas de tri par abscisse).
+- `etude.plage_equilibre: toutes | principale` : « principale » = la plage qui contient l'α tenu le plus proche
+  de 0, la seule qu'une fusée rejoint sans traverser de zone non équilibrable. Les autres points deviennent
+  `Equilibre = NON` (blocage « hors de la plage principale ») : nz max, palier, finesse max en découlent.
+- `figures.coupes: {alpha: [de, a], nz_eq: [null, 8], …}` : toute famille (courbes, cartes, site) dont cette
+  colonne est l'abscisse, un axe de carte ou une condition est coupée à ces bornes. Figures seulement.
+- Site : « Couper » (bornes tapées, `cx=a,b`, aussi `cy` sur les cartes) et, sur une famille d'équilibre en α,
+  « Plage principale ». Les données hors coupe disparaissent (valeurs, CSV, rapport), à la différence du zoom.
+
+### 8.3 Iso-q∞ sur les cartes Mach × altitude
+nz_eq,max = q∞·S·Cz_max/(m·g0) et Cz_max varie peu avec le Mach : les iso-nz suivent les iso-q∞. Crochet
+`habillage.IsoPression` (fines lignes grises tiretées étiquetées « q = 50 kPa ») sur les cartes nz max, palier,
+Breguet ; le site les trace aussi (`iso_q` de la famille, rendu cfd-plot compris).
+
+### 8.4 Planche de contrôle de l'équilibre (`E_EQUILIBRE/08_CONTROLE`)
+Par configuration et Mach, trois panneaux superposés, abscisse α commune :
+1. Cm(α) pour chaque δm de `braquage_polaires`, trait Cm = 0, **chaque passage par zéro marqué** ;
+2. CN(α) pour ces δm et CN_eq(α) en trait épais : les marques (α_k, CN(α_k, δm_k)) tombent sur CN_eq ;
+3. δm_eq(α), butées, et les marques (α_k, δm_k) : elles tombent sur la courbe — le contrôle visuel.
+Traits verticaux (`cfd_plot.add_reference_lines`) aux α_k à travers les trois panneaux ; plages sans
+équilibre grisées. `equilibre.croisements` (interpolation linéaire des changements de signe) est testé.
+Site : genre `controle`, mêmes trois graphiques (configuration, Mach), au rapport comme une mosaïque.
+
+### 8.5 Polaires en nz_eq : le point nz = 1
+Section F, `05_EN_FACTEUR_DE_CHARGE` : à nz = 1, chaque courbe est marquée et sa valeur écrite, et un
+cartouche « à nz = 1 » donne la valeur par courbe (comparaison de configurations). Crochet
+`habillage.ValeurA`, et dans le site un tableau « à nz = 1 » sous la courbe et les points marqués.
+
+### 8.6 Panneaux dans le site, puis dans le rapport
+Vue courbes : une condition « en panneaux » (`pan=mach`, valeurs `v.mach=…`, quatre réparties par défaut),
+l'autre superposée (`par=dm`) : une mosaïque, même échelle y. Le rapport (navigateur et PDF cfd-plot) la
+reprend telle quelle (bloc `mosaique`).
+
+### 8.7 Page de garde
+`site.image_plans` : planche trois vues (profil, dessus, face) et isométrie de la CAO, cotée (longueur hors
+tout, diamètre du corps, envergure), CDG des configurations sur le profil. Sur la garde du PDF (rapport.py) et
+de l'impression navigateur (`plans` dans les données ; l'isométrie seule si absente).
+
+### 8.8 Vérifier
+Tests unitaires (repère aéro, nz, plages, rupture, croisements, coupes, keep_order, IsoPression, ValeurA,
+plans), tests JS (panneaux, coupe, plage principale, croisements), suite complète ; un modèle externe à
+pitch-up (deux plages) lancé de bout en bout et ses figures regardées ; site regardé sous Chrome headless ;
+PDF regardé ; A3, README, INTERFACE, 09_SITE_ANALYSE mis à jour.
+
+**État (2026-12-17) : fait.** Vérifié : suites Python et JS (45/45), cfd-plot, ruff ; mypy sans erreur nouvelle
+(hors `import-untyped` de `cfd_validation`, déjà présent ailleurs dans le dossier). Le modèle à pitch-up a révélé
+un défaut, corrigé et couvert par un test de bout en bout (`test_pitch_up_deux_plages_plage_principale_de_bout_en_bout`) :
+les plages écartées étaient rangées dans `DataFrame.attrs`, que `pd.concat` compare ; elles sont maintenant
+gardées par l'atelier.

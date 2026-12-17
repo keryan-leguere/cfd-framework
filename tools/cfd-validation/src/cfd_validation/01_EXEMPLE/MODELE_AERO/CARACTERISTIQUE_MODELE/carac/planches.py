@@ -283,7 +283,9 @@ def diagramme_stabilite(at: Any) -> Any:
     _style()
     der = {c.nom: at.derivees(c) for c in at.confs}
     d0 = der[at.confs[0].nom]
-    x_f, x_fb = d0["x_foyer"].to_numpy(), d0["x_foyer_route"].to_numpy()
+    route = at.t.montre("x_foyer_route")  # sans force latérale ni lacet (3DOF…), pas de foyer de route
+    x_f = d0["x_foyer"].to_numpy()
+    x_fb = d0["x_foyer_route"].to_numpy() if route else np.array([])
     xs = np.concatenate([x_f[np.isfinite(x_f)], x_fb[np.isfinite(x_fb)], [c.xg for c in at.confs]])
     lo, hi = float(xs.min()), float(xs.max())
     marge = 0.25 * (hi - lo) + 0.05
@@ -307,8 +309,9 @@ def diagramme_stabilite(at: Any) -> Any:
         ax = fig.add_subplot(fig.add_gridspec(1, 1, left=0.10, right=0.80, top=0.86, bottom=0.11)[0])
     machs = d0["mach"].to_numpy()
     ax.plot(x_f, machs, color=sh.COULEUR_FOYER, lw=1.6, label=r"Foyer en tangage $x_F$", zorder=4)
-    ax.plot(x_fb, machs, color=sh.COULEUR_FOYER_ROUTE, lw=1.2, ls=(0, (5, 2)),
-            label=r"Foyer de route $x_{F\beta}$", zorder=4)
+    if route:
+        ax.plot(x_fb, machs, color=sh.COULEUR_FOYER_ROUTE, lw=1.2, ls=(0, (5, 2)),
+                label=r"Foyer de route $x_{F\beta}$", zorder=4)
     for i, c in enumerate(at.confs):
         couleur = sp.COULEURS[i % 6]
         ax.axvline(c.xg, color=couleur, lw=1.3, ls=sp.TRAITS[i % 6], zorder=3, label=f"CDG {c.libelle.lower()}")
@@ -422,4 +425,114 @@ def lieu_des_poles(at: Any, modes: dict[str, Any], oscillations: tuple[str, ...]
              fontsize=11, fontweight="bold", fontfamily="TeX Gyre Heros")
     fig.text(0.47, 0.93, "Couleur : Mach · rayons : amortissement réduit ζ constant · rotation de roulis découplée",
              ha="center", va="top", fontsize=8.5, color="0.45", fontfamily="TeX Gyre Heros")
+    return fig
+
+
+# -- contrôle de l'équilibrage -------------------------------------------------------------
+
+
+def _couleurs_braquage(niveaux: list[float], palette: str) -> list[Any]:
+    """Une teinte par braquage : la palette des courbes de vehicule.yaml, sinon un dégradé divergent (0 au milieu)."""
+    from matplotlib import colormaps
+
+    from cfd_validation.report.palettes import couleurs_courbes
+
+    couleurs = couleurs_courbes(palette, niveaux)
+    if couleurs is not None:
+        return list(couleurs)
+    m = max((abs(v) for v in niveaux), default=1.0) or 1.0
+    carte = colormaps["coolwarm"]
+    return [carte(0.5 + 0.45 * v / m) if v else "0.15" for v in niveaux]
+
+
+def controle_equilibre(polaires: Any, eq: Any, croisements: Any, *, titre: str, sous_titre: str, butee: float | None,
+                       palette: str = "auto") -> Any:
+    """Trois panneaux sur le même axe d'incidence, pour **voir** que l'équilibrage a raison.
+
+    1. Cm(α) à chaque braquage δm : chaque passage par Cm = 0 est marqué (un rond) ; plusieurs passages d'une même
+       courbe = plusieurs incidences d'équilibre à ce braquage.
+    2. CN(α) aux mêmes braquages, et CN_eq(α) (trait noir épais) : les ronds, CN au passage, tombent sur lui.
+    3. δm_eq(α) (trait noir épais), les braquages tracés en traits fins de leur couleur, les butées hachurées : les
+       ronds, (α du passage, δm de la courbe), tombent sur lui.
+
+    Un trait vertical fin par passage, sur les trois panneaux (``cfd_plot.add_reference_lines``) : il relie le zéro
+    de Cm, CN au même α et le braquage lu. Les incidences où l'équilibrage n'a rien trouvé sont grisées.
+    ``polaires`` : alpha, dm, Cm, CN à un Mach ; ``eq`` : alpha, dm_eq, CN_eq, Equilibre au même Mach ;
+    ``croisements`` : ``equilibre.croisements`` de ces polaires.
+    """
+    import cfd_plot as cp
+    import matplotlib.pyplot as plt
+
+    _style()
+    # l'axe des incidences est celui de l'équilibrage : un passage hors de sa grille n'aurait rien à rejoindre
+    a0, a1 = float(eq["alpha"].min()), float(eq["alpha"].max())
+    polaires = polaires[(polaires["alpha"] >= a0 - 1e-9) & (polaires["alpha"] <= a1 + 1e-9)]
+    croisements = croisements[(croisements["alpha"] >= a0 - 1e-9) & (croisements["alpha"] <= a1 + 1e-9)]
+    niveaux = sorted(float(v) for v in polaires["dm"].unique())
+    couleurs = dict(zip(niveaux, _couleurs_braquage(niveaux, palette)))
+    fig = plt.figure(figsize=(8.0, 9.6))
+    _sans_moteur(fig)
+    grille = fig.add_gridspec(3, 1, left=0.11, right=0.80, top=0.90, bottom=0.07, hspace=0.10, height_ratios=[1.0, 1.0, 1.1])
+    axes = [fig.add_subplot(grille[0])]
+    axes += [fig.add_subplot(grille[k], sharex=axes[0]) for k in (1, 2)]
+    ax_cm, ax_cn, ax_dm = axes
+    for v in niveaux:
+        t = polaires[polaires["dm"] == v].sort_values("alpha")
+        nom = rf"$\delta_m$ = {en.nombre(v)}°"
+        ax_cm.plot(t["alpha"], t["Cm"], color=couleurs[v], lw=1.1, label=nom, zorder=3)
+        ax_cn.plot(t["alpha"], t["CN"], color=couleurs[v], lw=1.1, zorder=3)
+        ax_dm.axhline(v, color=couleurs[v], lw=0.6, ls=(0, (4, 2)), zorder=1.5)
+    ax_cm.axhline(0.0, color="0.2", lw=0.8, zorder=2)
+    e = eq.sort_values("alpha")
+    tenu = e["Equilibre"] == "OUI"
+    cn_eq = e["CN_eq"].where(tenu)
+    dm_eq = e["dm_eq"].where(tenu)
+    ax_cn.plot(e["alpha"], cn_eq, color="black", lw=2.4, label=r"$C_{N,eq}$", zorder=4)
+    ax_dm.plot(e["alpha"], dm_eq, color="black", lw=2.4, label=r"$\delta_{m,eq}$", zorder=4)
+    # les incidences sans équilibre, grisées sur les trois panneaux
+    a = e["alpha"].to_numpy(dtype=float)
+    refus = ~tenu.to_numpy()
+    for i in range(len(a)):
+        if refus[i]:
+            g0 = (a[i - 1] + a[i]) / 2 if i > 0 else a[i]
+            g1 = (a[i] + a[i + 1]) / 2 if i + 1 < len(a) else a[i]
+            for ax in axes:
+                ax.axvspan(g0, g1, color="0.88", lw=0, zorder=0.5)
+    for _, k in croisements.iterrows():
+        c = couleurs.get(float(k["dm"]), "0.3")
+        cp.add_reference_lines(ax_cm, vlines=[k["alpha"]], color=c, linewidth=0.5, linestyle=(0, (1, 2)), zorder=1)
+        cp.add_reference_lines(ax_cn, vlines=[k["alpha"]], color=c, linewidth=0.5, linestyle=(0, (1, 2)), zorder=1)
+        cp.add_reference_lines(ax_dm, vlines=[k["alpha"]], color=c, linewidth=0.5, linestyle=(0, (1, 2)), zorder=1)
+        rond = {"marker": "o", "ms": 5.5, "mfc": c, "mec": "white", "mew": 0.8, "ls": "none", "zorder": 6}
+        ax_cm.plot([k["alpha"]], [0.0], **rond)
+        if np.isfinite(k.get("CN", np.nan)):
+            ax_cn.plot([k["alpha"]], [k["CN"]], **rond)
+        ax_dm.plot([k["alpha"]], [k["dm"]], **rond)
+    if butee:
+        bas, haut = ax_dm.get_ylim()
+        lim = max(abs(bas), abs(haut), 1.15 * butee)
+        ax_dm.set_ylim(-lim, lim)
+        for signe in (-1.0, 1.0):
+            ax_dm.axhspan(signe * butee, signe * lim, facecolor="none", edgecolor="0.6", hatch="////", lw=0, zorder=0.6)
+            ax_dm.axhline(signe * butee, color="0.3", lw=0.8, zorder=2)
+        ax_dm.text(0.995, (butee + lim) / 2, "au-delà de la butée", transform=ax_dm.get_yaxis_transform(), ha="right",
+                   va="center", fontsize=7, color="0.35", bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.8})
+    for ax, etiquette in ((ax_cm, r"Moment de tangage, $C_m$ (-)"), (ax_cn, r"Force normale, $C_N$ (-)"),
+                          (ax_dm, r"Braquage d'équilibre, $\delta_{m,eq}$ (°)")):
+        en.grille(ax)
+        ax.set_ylabel(etiquette, fontsize=9)
+    for ax in axes[:2]:
+        ax.tick_params(labelbottom=False)
+    ax_dm.set_xlabel(r"Incidence, $\alpha$ (°)")
+    ax_cm.set_xlim(a0, a1)
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    poignees: list[Any] = [Line2D([], [], color=couleurs[v], lw=1.4) for v in niveaux]
+    textes = [rf"$\delta_m$ = {en.nombre(v)}°" for v in niveaux]
+    poignees += [Line2D([], [], color="black", lw=2.4), Line2D([], [], ls="none", marker="o", ms=5.5, mfc="0.4", mec="white"),
+                 Patch(facecolor="0.88", edgecolor="none")]
+    textes += ["équilibre calculé", r"passage par $C_m$ = 0", "sans équilibre"]
+    fig.legend(poignees, textes, loc="upper left", bbox_to_anchor=(0.815, 0.90), fontsize=7.5, frameon=False)
+    _entete(fig, titre, sous_titre)
     return fig

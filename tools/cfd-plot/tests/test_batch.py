@@ -1496,3 +1496,66 @@ class TestNoFlightPoint:
             flight_point_dict={}, output_base=tmp_path, formats=("png",), report=False,
         )
         assert sorted(p.name for p in written) == ["CA_vs_alpha_beta.png", "CN_vs_alpha_beta.png"]
+
+
+class _Lines:
+    """Hook recording the data of every line drawn (picklable: module level)."""
+
+    seen: list = []
+
+    def __call__(self, fig, ax, context):
+        for line in ax.get_lines():
+            _Lines.seen.append((list(line.get_xdata()), list(line.get_ydata())))
+
+
+class TestKeepOrder:
+    """``keep_order``: table order kept, a NaN row breaks the curve."""
+
+    @staticmethod
+    def _run(tmp_path, keep_order):
+        import numpy as np
+
+        # a deflection traced along the incidence: it turns back (non-monotonic in x)
+        df = pd.DataFrame({"M": 0.8, "alpha": [0.0, 1.0, 2.0, np.nan, 5.0, 6.0],
+                           "dm": [0.0, 2.0, 1.0, np.nan, 3.0, 4.0], "Cz": [0.0, 0.1, 0.2, np.nan, 0.5, 0.6]})
+        entry = {"df": df, "label": "A", "color": "C0"}
+        if keep_order:
+            entry["keep_order"] = True
+        _Lines.seen = []
+        with _no_warning():
+            batch_plot(
+                configuration_dict={"A": entry},
+                y_axis_dict={"Cz": {"col_name": "Cz", "literal_name": "Cz", "symbol": "Cz", "unit": "-"}},
+                sweep_dict={"dm": {"col_name": "dm", "literal_name": "dm", "symbol": "dm", "unit": "deg",
+                                   "polar_prefix": "DM", "save_name": "DM"}},
+                flight_point_dict={"M": {"values": [], "label": "M", "save_name": "M", "unit": "-"}},
+                output_base=tmp_path, formats=("png",), on_before_save=_Lines(), report=False, n_jobs=1,
+            )
+        return next(s for s in _Lines.seen if len(s[0]) == 6)
+
+    def test_table_order_and_break(self, tmp_path):
+        import numpy as np
+
+        x, y = self._run(tmp_path, keep_order=True)
+        assert x[:3] == [0.0, 2.0, 1.0] and np.isnan(x[3]) and x[4:] == [3.0, 4.0]
+        assert np.isnan(y[3])
+
+    def test_default_still_sorts(self, tmp_path):
+        x, _ = self._run(tmp_path, keep_order=False)
+        assert x[:5] == [0.0, 1.0, 2.0, 3.0, 4.0]
+
+    def test_not_reported_as_ignored(self):
+        assert ignored_config_keys({"A": {"keep_order": True, "color": "C0"}}) == {}
+
+
+def _no_warning():
+    import contextlib
+    import warnings
+
+    @contextlib.contextmanager
+    def ctx():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            yield
+
+    return ctx()

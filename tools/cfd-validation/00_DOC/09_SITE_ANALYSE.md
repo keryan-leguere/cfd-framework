@@ -21,6 +21,8 @@ Un dictionnaire ; `titre` et `familles` sont obligatoires, le reste apparaît s'
 | `chiffres`, `identite`, `avertissements` | la vue d'ensemble |
 | `silhouette` | une image en `data:` et son cadre `x0, x1, z0, z1` en mètres |
 | `isometrie` | une image en `data:`, facultative : la maquette sur la page de garde du rapport |
+| `plans` | une image en `data:`, facultative : la mise en plan cotée (profil, face, dessus, CDG, tableau de cotes) sous l'isométrie de la page de garde |
+| `plage_principale` | vrai quand `etude.plage_equilibre: principale` : la vue de contrôle le rappelle dans sa légende des zones grisées |
 | `domaines` | `mach`, `idomai`, `noms`, `hors` (numéros hors domaine, en gris) : bandes de régime derrière les courbes en Mach |
 | `point` | la page « Point de vol » : tables, grandeurs, curseurs |
 
@@ -28,7 +30,7 @@ Un dictionnaire ; `titre` et `familles` sont obligatoires, le reste apparaît s'
 
 ```python
 {"id": "B_POLAIRES/01_INCIDENCE", "section": "B_POLAIRES", "titre": "Polaires en incidence",
- "genre": "courbes",                       # ou "carte" (avec "y"), "poles", "diagramme"
+ "genre": "courbes",                       # ou "carte" (avec "y"), "poles", "diagramme", "controle"
  "x": {"col": "alpha", "nom": "Incidence", "symbole": r"$\alpha$", "unite": "°"},
  "dims": [{"col": "mach", "symbole": "$M$", "unite": "-"}],     # ce qu'on fixe ou superpose
  "grandeurs": [{"cle": "CN", "col": "CN", "nom": "Coefficient de force normale",
@@ -42,6 +44,16 @@ Un dictionnaire ; `titre` et `familles` sont obligatoires, le reste apparaît s'
   manque n'est pas peinte. Rien n'est extrapolé.
 - Facultatif : `tirages` (mêmes colonnes plus `tirage`, pour un faisceau dispersé), `iso_finesse`,
   `domaines`, `butee_x`, `butees_y`, `reperes_x` (`[[1.0, "nz = 1"]]` : traits verticaux), `manquant` et `non_equilibre` (légendes des zones hachurées).
+- `valeur_x` (`[1.0, "nz = 1"]`) : chaque courbe est marquée au premier passage de l'abscisse par cette valeur
+  (`CFDI.premierPassage`), et un tableau « À nz = 1 » donne la valeur lue par configuration, avec l'écart.
+- `iso_q` (cartes) : un second champ, `{x, y, z, niveaux, textes}`, tracé en iso-lignes tiretées étiquetées
+  (`champs` de `30_carte`) ; sur les cartes M × Z, la pression dynamique q∞.
+- Une ligne entièrement vide dans une source (abscisse `NaN`) **rompt** la courbe : `equilibre.rompre` l'insère
+  entre deux plages d'équilibre, et la famille est tracée dans l'ordre de la table. `CFDI.troncons` en tire les
+  tronçons, `CFDI.tronconPrincipal` celui qui contient l'abscisse la plus proche de 0.
+- Genre `controle` : `polaires` (Cm, CN par braquage, en fonction de α), `equilibre` (`{conf, col: {mach, alpha,
+  dm_eq, CN_eq, Equilibre}}`) et `croisements` (`{conf, col: {mach, dm, alpha, CN, sens}}`) : la vue
+  « Contrôle de l'équilibrage », trois graphiques l'un sous l'autre et le tableau des passages par zéro.
 
 Une courbe d'au plus 15 points (`CFDI.POINTS_MARQUES`) porte un rond blanc à chacun, comme les figures. Une
 table du point de vol a un à trois axes ; le troisième est l'altitude, quand le modèle en dépend
@@ -72,6 +84,16 @@ document imprimable), `70_calcul` (requêtes au modèle), sans DOM et testés so
 scripts de la page d'inspection, sur le même espace de noms `CFDI`. Aucun module ES : Firefox les
 refuse sur une page `file://`.
 
+**L'adresse de la vue**, en plus de `page`, `f`, `g`, `par`, `d.<col>`, `pal`, `pac` :
+
+| Clé | Effet |
+|:--|:--|
+| `cde`, `ca` | coupe de l'abscisse (courbes, cartes, contrôle) : seules les valeurs dans [`cde`, `ca`] restent |
+| `cyde`, `cya` | coupe de l'ordonnée d'une carte ; une coupe qui laisse moins de deux nœuds est refusée et le dit |
+| `pp=1` | plage principale seulement, quand la famille est rompue en plusieurs plages |
+| `pan=<col>`, `v.<col>=…` | un panneau par valeur de `<col>` (quatre réparties par défaut ; `v.<col>`, liste séparée par des virgules, les choisit), même échelle verticale ; le rapport en fait une mosaïque |
+| `q=0` | masque les iso-q∞ d'une carte |
+
 ## 4. Ce que l'utilisateur ajoute
 
 **L'état utilisateur** est un objet JSON à part des données : `{version: 1, modifie, vues, rapport,
@@ -84,10 +106,10 @@ côté du site. À l'ouverture, la version la plus récente l'emporte. L'export 
 fusionnent vue par vue.
 
 **Le rapport PDF** : `rapport.garde` (titre, sous-titre, auteur, référence, date, résumé) et
-`rapport.elements` (`{cle, hash, titre, section}`). Le document est la page de garde (bandeau, vue isométrique de la maquette, informations), le sommaire,
+`rapport.elements` (`{cle, hash, titre, section}`). Le document est la page de garde (bandeau, vue isométrique de la maquette, mise en plan cotée, informations), le sommaire,
 puis une page de transition par section, dans l'ordre des `sections` des données, et une vue par
 page. Chaque vue est rendue par l'interface elle-même, à la largeur d'une page A4, sans ses
-commandes, avec son commentaire et ses épingles. Pour « Imprimer depuis le navigateur », c'est lui qui imprime (`@page A4`,
+commandes, avec son commentaire et ses épingles. Les entrées du sommaire sont des ancres (`#rapport-<i>` vers la transition, `#rapport-<i>-<j>` vers la vue) : le PDF imprimé les garde comme liens internes. Pour « Imprimer depuis le navigateur », c'est lui qui imprime (`@page A4`,
 « Enregistrer au format PDF ») : rien à installer, et le PDF montre ce qu'on a regardé.
 Le rapport prend la place du site jusqu'à « Revenir au site » : l'effacer sur `afterprint` donnait un
 PDF sans rapport quand la boîte d'impression du système (« Print to PDF ») relisait la page ensuite.

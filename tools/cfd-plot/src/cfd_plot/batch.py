@@ -91,7 +91,7 @@ DEFAULT_FLIGHT_POINT_KEYS: tuple[str, ...] = (
     "DN",
 )
 
-_CONFIG_METADATA_KEYS = frozenset({"name", "label", "dir", "CDG", "df", "style", "CARTO"})
+_CONFIG_METADATA_KEYS = frozenset({"name", "label", "dir", "CDG", "df", "style", "CARTO", "keep_order"})
 
 # Line2D setters that would collide with the data the batch itself supplies,
 # or with ax.plot's own "data" keyword mechanism.
@@ -814,14 +814,20 @@ def _collect_source_curves(
                 f"Columns {missing_cols} not found in configuration {source_key!r}."
             )
 
-        if ambiguity is not None and filtered[x_col].duplicated().any():
+        # ``keep_order``: a curve parametrised by something other than its
+        # abscissa (a polar Cz(Cx), a deflection traced along the incidence)
+        # is drawn in table order, and a NaN row breaks it; sorting by x would
+        # zig-zag between its branches. Several rows per abscissa are then
+        # expected, not ambiguous.
+        keep_order = bool(config.get("keep_order", False))
+        if ambiguity is not None and not keep_order and filtered[x_col].duplicated().any():
             columns = _columns_splitting_abscissa(
                 filtered, x_col, {y_col, *quantity_cols}
             )
             if columns:
                 ambiguity.setdefault(config.get("label", source_key), set()).update(columns)
 
-        sorted_df = filtered.sort_values(x_col)
+        sorted_df = filtered if keep_order else filtered.sort_values(x_col)
         x_values = sorted_df[x_col].to_numpy()
         y_values = sorted_df[y_col].to_numpy()
         if len(x_values) == 0:
@@ -2473,6 +2479,13 @@ def batch_plot(
 
     Parameters
     ----------
+    configuration_dict :
+        One entry per source: ``df``, ``label``, Matplotlib line keywords, a
+        ``style`` sub-dict, and the caller's own metadata. ``keep_order=True``
+        draws the rows in table order instead of sorting them by abscissa — for
+        a curve parametrised by something else (``Cz(Cx)`` along the incidence,
+        a trimmed deflection that turns back); a row whose x or y is NaN breaks
+        the line there.
     on_before_save :
         Called on every figure once it is drawn and just before it is written,
         as ``hook(fig, ax, context)`` with a :class:`BatchPlotContext`. One

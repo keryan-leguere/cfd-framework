@@ -44,6 +44,7 @@ TITRES = {
     "01_EN_INCIDENCE": "Équilibre, par incidence", "02_EN_BRAQUAGE": "Équilibre, par braquage",
     "03_FACTEUR_DE_CHARGE": "Facteur de charge", "04_POLAIRE_EQUILIBREE": "Polaire équilibrée",
     "05_CARTES": "Cartes des braquages d'équilibre", "06_GAINS": "Gain d'incidence", "06_GAINS_2": "Gain de facteur de charge",
+    "08_CONTROLE": "Contrôle de l'équilibrage",
     "01_CARTES_NZ_MAX": "Carte du nz max", "02_LIMITES": "Limites au nz max", "03_NZ_MAX": "nz max par altitude",
     "04_PALIER": "Vol en palier", "05_EN_FACTEUR_DE_CHARGE": "Polaires en facteur de charge", "01_MODES": "Modes par altitude", "02_CARTES": "Cartes des modes",
     "03_POLES": "Lieu des pôles", "01_TRAINEE": "Traînée et poussée", "02_EXCES_DE_POUSSEE": "Excès de poussée",
@@ -137,6 +138,13 @@ class Registre:
                 famille["domaines"] = True
             elif isinstance(h, hb.IsoFinesse):
                 famille["iso_finesse"] = True
+            elif isinstance(h, hb.ValeurA) and h.x_key == cle_x:
+                famille["valeur_x"] = [h.x0, h.nom]
+            elif isinstance(h, hb.IsoPression):
+                niveaux = hb.niveaux_pression(h.pdyn)
+                famille["iso_q"] = {"x": list(h.machs), "y": list(h.altitudes), "z": [list(r) for r in h.pdyn],
+                                    "niveaux": niveaux, "textes": [hb.texte_pression(n) for n in niveaux],
+                                    "grandeurs": list(h.y_keys)}
             elif isinstance(h, hb.Reperes):
                 reperes_x = [list(r) for k, rs in h.vlignes if k == cle_x for r in rs]
                 if reperes_x:
@@ -240,6 +248,125 @@ def image_isometrique(sil: Any, largeur_px: int = 1800) -> str | None:
     return _png(triangles, teintes, (bas[0], haut[0]), (bas[1], haut[1]), largeur_px)
 
 
+def image_plans(sil: Any, cdg: Sequence[tuple[str, float]] = (), references: tuple[float, float] | None = None,
+                largeur_px: int = 2400) -> str | None:
+    """La mise en plan de la maquette, pour la page de garde : profil, face, dessus, cotés, à la même échelle.
+
+    Profil (nez à gauche) en haut à gauche, vue de face (depuis le nez) à sa droite, vue de dessus sous le profil :
+    les vues alignées partagent leur échelle, comme sur un plan. Cotes : longueur L, diamètre D, envergure, CDG de
+    chaque configuration (``cdg`` : (libellé, x depuis le nez en m, FRD donc < 0)) ; la case restante en donne la
+    table, avec les références du modèle (``references`` : l_ref en m, S_ref en m²). PNG en URL data:.
+    """
+    if sil is None:
+        return None
+    import cfd_plot as cp
+    from cfd_plot._compat import figure_disable_layout
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.collections import PolyCollection
+    from matplotlib.figure import Figure
+
+    from . import entete as en
+    from .silhouette import GRIS_CORPS, VUES, projeter, symbole_cdg
+
+    vues = {n: projeter(sil.facettes, *VUES[n]) for n in VUES}
+    ext = {n: (float(t[..., 0].min()), float(t[..., 0].max()), float(t[..., 1].min()), float(t[..., 1].max()))
+           for n, (t, _) in vues.items()}
+    L = ext["profil"][1] - ext["profil"][0]
+    largeur_face = ext["face"][1] - ext["face"][0]
+    h_profil = ext["profil"][3] - ext["profil"][2]
+    h_dessus = ext["dessus"][3] - ext["dessus"][2]
+    marge = 0.07 * L  # autour de chaque vue, en m : la place des cotes
+    larg_m = (L + 2 * marge) + max(largeur_face + 2 * marge, 0.36 * L)
+    pouces = 7.4
+    k = pouces / larg_m  # pouces par mètre, commun aux trois vues
+    rangs = [h_profil + 2 * marge, h_dessus + 2 * marge]
+    haut_in = k * sum(rangs)
+    with cp.style_context("paper"):
+        fig = Figure(figsize=(pouces, haut_in), dpi=largeur_px / pouces)
+        FigureCanvasAgg(fig)
+        figure_disable_layout(fig)  # tout est placé à la main, à l'échelle
+        police = 7.0
+
+        def axe(gauche_m: float, bas_m: float, larg: float, haut: float, vue: str) -> Any:
+            ax = fig.add_axes((k * gauche_m / pouces, k * bas_m / haut_in, k * larg / pouces, k * haut / haut_in))
+            x0, x1, y0, y1 = ext[vue]
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            ax.set_xlim(cx - larg / 2, cx + larg / 2)
+            ax.set_ylim(cy - haut / 2, cy + haut / 2)
+            t, teintes = vues[vue]
+            couleurs = np.clip(GRIS_CORPS[None, :] * teintes[:, None], 0, 1)
+            ax.add_collection(PolyCollection(list(t), facecolors=couleurs, edgecolors=couleurs, linewidths=0.15, zorder=2))
+            ax.set_axis_off()
+            return ax
+
+        def cote(ax: Any, a: tuple[float, float], b: tuple[float, float], texte: str, *, vertical: bool = False) -> None:
+            ax.annotate("", xy=a, xytext=b, arrowprops={"arrowstyle": "<|-|>", "color": "0.3", "lw": 0.6, "shrinkA": 0,
+                                                       "shrinkB": 0, "mutation_scale": 6}, zorder=4)
+            if not texte:
+                return
+            ax.text((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, f" {texte} ", ha="center", va="center", fontsize=police,
+                    color="0.2", rotation=90 if vertical else 0, zorder=5,
+                    bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.4})
+
+        bas_dessus, bas_profil = 0.0, rangs[1]
+        x_droite = L + 2 * marge
+        # profil
+        ax = axe(0.0, bas_profil, L + 2 * marge, rangs[0], "profil")
+        x0, x1, y0, y1 = ext["profil"]
+        ax.plot([x0 - 0.3 * marge, x1 + 0.3 * marge], [0, 0], color="0.35", lw=0.4, ls=(0, (8, 2, 1, 2)), zorder=3)
+        yc = y0 - 0.55 * marge
+        cote(ax, (x0, yc), (x1, yc), f"L = {en.nombre(L)} m")
+        r = 0.32 * sil.diametre
+        # des CDG à quelques centimètres : les étiquettes partent en éventail, la première vers le nez
+        ordre = sorted(range(len(cdg)), key=lambda i: -cdg[i][1])
+        centre = float(np.mean([-x for _, x in cdg])) if cdg else 0.0
+        for rang, i in enumerate(ordre):
+            nom, x = cdg[i]
+            decale = (rang - (len(cdg) - 1) / 2) * 0.16 * L
+            symbole_cdg(ax, -x, 0.0, r, zorder=6)
+            ax.annotate(f"CDG {nom}", xy=(-x, r), xytext=(centre + decale, y1 + 0.45 * marge), fontsize=police - 0.5, va="center",
+                        ha="center" if len(cdg) == 1 else "right" if decale < 0 else "left" if decale > 0 else "center",
+                        arrowprops={"arrowstyle": "-", "color": "0.3", "lw": 0.5}, zorder=7)
+        if sil.diametre > 0:  # le diamètre du corps, coté sur le corps entre l'avant et le milieu
+            xd = x0 + 0.42 * L
+            cote(ax, (xd, -sil.diametre / 2), (xd, sil.diametre / 2), "")
+            ax.text(xd, sil.diametre / 2 + 0.12 * marge, f"D = {en.nombre(sil.diametre)} m", ha="center", va="bottom",
+                    fontsize=police, color="0.2")
+        ax.text(x0, y1 + 0.85 * marge, "Profil", fontsize=police + 1, color="#124A78", va="top")
+        # dessus : même échelle et même x que le profil, l'envergure cotée au culot
+        ax = axe(0.0, bas_dessus, L + 2 * marge, rangs[1], "dessus")
+        x0, x1, y0, y1 = ext["dessus"]
+        ax.plot([x0 - 0.3 * marge, x1 + 0.3 * marge], [0, 0], color="0.35", lw=0.4, ls=(0, (8, 2, 1, 2)), zorder=3)
+        if y1 - y0 > 1e-9:
+            cote(ax, (x1 + 0.45 * marge, y0), (x1 + 0.45 * marge, y1), f"{en.nombre(y1 - y0)} m", vertical=True)
+        ax.text(x0, y1 + 0.85 * marge, "Dessus", fontsize=police + 1, color="#124A78", va="top")
+        # face : même échelle et même hauteur que le profil
+        lf = max(largeur_face + 2 * marge, 0.36 * L)
+        ax = axe(x_droite, bas_profil, lf, rangs[0], "face")
+        x0, x1, y0, y1 = ext["face"]
+        if x1 - x0 > 1e-9:
+            cote(ax, (x0, y0 - 0.55 * marge), (x1, y0 - 0.55 * marge), f"{en.nombre(x1 - x0)} m")
+        ax.text(x0 - 0.5 * marge, y1 + 0.85 * marge, "Face", fontsize=police + 1, color="#124A78", va="top")
+        # la table des dimensions dans la case libre
+        lignes = [("Longueur L", f"{en.nombre(L)} m"), ("Diamètre D", f"{en.nombre(sil.diametre)} m"),
+                  ("Diamètre hors tout", f"{en.nombre(sil.envergure)} m"), ("Finesse L/D", en.nombre(L / sil.diametre) if sil.diametre else "—")]
+        lignes += [(f"CDG {nom}", f"x = {en.nombre(x)} m ({en.nombre(100 * (sil.x_max - x) / L)} % L)") for nom, x in cdg]
+        if references:
+            def sig(v: float) -> str:
+                return f"{v:.3g}".replace(".", ",")
+
+            lignes += [("Longueur de réf.", f"{sig(references[0])} m"), ("Surface de réf.", f"{sig(references[1])} m²")]
+        t = fig.add_axes((k * (x_droite + 0.2 * marge) / pouces, 0.02, k * (lf - 0.2 * marge) / pouces, k * rangs[1] / haut_in - 0.02))
+        t.set_axis_off()
+        pas = min(0.15, 0.95 / max(len(lignes), 1))
+        for i, (nom, valeur) in enumerate(lignes):
+            t.text(0.0, 0.97 - i * pas, nom, fontsize=police - 0.5, color="0.35", va="top", transform=t.transAxes)
+            t.text(1.0, 0.97 - i * pas, valeur, fontsize=police - 0.5, color="0.1", va="top", ha="right", transform=t.transAxes)
+        tampon = io.BytesIO()
+        fig.savefig(tampon, format="png", dpi=largeur_px / pouces, transparent=True, metadata={"Software": None})
+    return "data:image/png;base64," + base64.b64encode(tampon.getvalue()).decode("ascii")
+
+
 # -- point de vol --------------------------------------------------------------------
 
 
@@ -282,11 +409,12 @@ def tables_point(at: Any) -> dict[str, Any] | None:
         _q("pol", sp.XCP, aero, "D_STABILITE/03_CENTRE_DE_POUSSEE"),
         _q("der", sp.CNA, stab, d, "CNa"), _q("der", sp.CMA, stab, d, "Cma"), _q("der", sp.X_FOYER, stab, d, "x_foyer"),
         _q("der", sp.MARGE, stab, d, "marge", positif=True),
-        _q("der", sp.MARGE_ROUTE, stab, "D_STABILITE/02_ROUTE", "marge_route", positif=True),
+        *([_q("der", sp.MARGE_ROUTE, stab, "D_STABILITE/02_ROUTE", "marge_route", positif=True)] if t.montre("marge_route") else []),
         _q("der", sp.CMQ, stab, d, "Cmq"), _q("der", sp.CMDM, stab, d, "Cmdm"),
-        *(_q("eq", sp.BRAQUAGES_EQ[f"{axe}_eq"], equil, e, f"{axe}_eq") for _, axe in t.axes_equilibre), _q("eq", sp.CN_EQ, equil, e, "CN_eq"), _q("eq", sp.CX_EQ_Y, equil, e, "Cx_eq"),
+        *(_q("eq", sp.BRAQUAGES_EQ[f"{axe}_eq"], equil, e, f"{axe}_eq") for _, axe in t.axes_equilibre), _q("eq", sp.CN_EQ, equil, e, "CN_eq"), _q("eq", sp.CZ_EQ, equil, e, "Cz_eq"),
+        _q("eq", sp.CX_EQ_Y, equil, e, "Cx_eq"),
         _q("eq", sp.FINESSE_EQ, equil, e, "finesse_eq"),
-        _q("eq", {**sp.NZ_EQ, "col_name": "CN_eq"}, equil, "E_EQUILIBRE/03_FACTEUR_DE_CHARGE",
+        _q("eq", {**sp.NZ_EQ, "col_name": "Cz_eq"}, equil, "E_EQUILIBRE/03_FACTEUR_DE_CHARGE",
            produit={"table": "q", "col": "pdyn", "echelle": par_poids}),
         _q("man", sp.NZ_EQ_MAX, man_, "F_MANOEUVRABILITE/01_CARTES_NZ_MAX"), _q("man", sp.ALPHA_EQ_MAX, man_, "F_MANOEUVRABILITE/02_LIMITES"),
         _q("pal", sp.ALPHA_PALIER, man_, "F_MANOEUVRABILITE/04_PALIER", "alpha_palier"),
@@ -347,8 +475,10 @@ def ecrire_site(at: Any, chemin: Path, sections: Sequence[tuple[str, str, str]],
         "configurations": [{"nom": c.nom, "libelle": c.libelle, "xg": c.xg} for c in at.confs],
         "domaines": {"mach": dom.machs, "idomai": dom.idomai, "noms": dict(dom.noms), "hors": dom.hors},
         "palettes": {"defaut": dict(at.v.palettes)},
+        "plage_principale": at.g.plage_equilibre == "principale",
         "silhouette": image_silhouette(at.sil),
         "isometrie": image_isometrique(at.sil),
+        "plans": image_plans(at.sil, [(c.nom.lower(), c.xg) for c in at.confs], (at.aero.l_ref, at.aero.s_ref)),
         "sections": [{"cle": s, "titre": t, "legende": x} for s, t, x in sections],
         "familles": at.site.exporter(chemin.parent),
         "point": tables_point(at),

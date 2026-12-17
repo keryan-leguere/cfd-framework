@@ -278,7 +278,7 @@
   /** La spec de graphique d'une grandeur : séries, repères, faisceau de tirages. */
   function specCourbes(F, G, opt) {
     if (!ecartPossible(F)) opt.ecart = null;  /* Cz(Cx), δm_eq en abscisse : des courbes sans abscisse commune */
-    var par = opt.par, fix = conditions(F, par), confs = confsVues(F), series = [], bandes = [], ref = opt.ecart ? confRef(F) : null;
+    var par = opt.par, fix = Object.assign({}, conditions(F, par), opt.fixe || {}), confs = confsVues(F), series = [], bandes = [], ref = opt.ecart ? confRef(F) : null;
     if (ref && confs.indexOf(ref) < 0) confs = [ref].concat(confs);
     var dim = F.dims.filter(function (d) { return d.col === par; })[0];
     var vals = dim ? CFDI.valeurs(F.sources, par) : [null];
@@ -324,6 +324,28 @@
         if (c.x.length) series.push({ x: c.x, y: c.y, nom: '✚ ' + E(a.nom), couleur: COULEURS_AJOUT[k % COULEURS_AJOUT.length], tirets: '6 3', largeur: 2.4 });
       });
     }
+    /* la coupe de l'abscisse, puis le tronçon principal de chaque courbe : sur les courbes, les faisceaux, les bandes */
+    var k = coupeDe('cde', 'ca'), principale = etat.pp === '1';
+    if (k || principale) {
+      series = series.map(function (s) {
+        var c = k ? CFDI.couper(s, k[0], k[1]) : { x: s.x, y: s.y };
+        return Object.assign({}, s, principale ? CFDI.principale(c) : c);
+      });
+      bandes = bandes.map(function (b) {
+        var i = b.x.map(function (_, j) { return j; }).filter(function (j) { return !k || ((k[0] === null || b.x[j] >= k[0] - 1e-9) && (k[1] === null || b.x[j] <= k[1] + 1e-9)); });
+        return Object.assign({}, b, { x: i.map(function (j) { return b.x[j]; }), bas: i.map(function (j) { return b.bas[j]; }), haut: i.map(function (j) { return b.haut[j]; }) });
+      });
+    }
+    /* la valeur de chaque courbe en x0 (nz = 1) : un point sur la courbe, et le tableau sous le graphique */
+    var lus = [], points = [];
+    if (F.valeur_x && !opt.ecart && !opt.nominal) {
+      series.forEach(function (s) {
+        if (s.muette) return;
+        var v = CFDI.premierPassage(s.x, s.y, F.valeur_x[0]);
+        lus.push({ nom: s.nom, couleur: s.couleur, tirets: s.tirets, v: v });
+        if (v !== null) points.push({ x: F.valeur_x[0], y: v, couleur: s.couleur });
+      });
+    }
     var xs = [];
     series.forEach(function (s) { xs = xs.concat(s.x); });
     /* un repère vertical (nz = 1) reste dans le cadre, même hors de portée des courbes */
@@ -342,8 +364,49 @@
         [{ y0: F.butees_y[G.cle], y1: 1e6, texte: 'au-delà de la butée', classe: 'butee' }, { y0: -1e6, y1: -F.butees_y[G.cle], texte: 'au-delà de la butée', classe: 'butee' }] : []),
       hlignes: ecart ? [] : (G.reperes || []).filter(function (r) { return r[0] !== 0 && (!CMP() || r[2] === etatMasse().nom); }).map(function (r) { return { v: r[0], texte: r[1] }; }),
       obliques: F.iso_finesse && !ecart ? [1, 2, 3, 4, 6, 8, 10].map(function (f) { return { pente: f, texte: 'f = ' + f }; }) : [],
-      vlignes: reperesX.map(function (r) { return { v: r[0], texte: r[1] }; }), epingles: opt.epingles || []
+      vlignes: reperesX.map(function (r) { return { v: r[0], texte: r[1] }; }), epingles: opt.epingles || [],
+      points: points, lus: lus, troncons: series.some(function (s) { return !s.muette && CFDI.troncons(s).length > 1; })
     };
+  }
+
+  /** Une coupe [bas, haut] lue dans le hash (`de`, `a`) ; une borne vide n'en est pas une ; null sans coupe. */
+  function coupeDe(de, a) {
+    function lu(k) { var v = Number(String(etat[k] || '').replace(',', '.')); return etat[k] && isFinite(v) ? v : null; }
+    var c = [lu(de), lu(a)];
+    return c[0] === null && c[1] === null ? null : c;
+  }
+
+  /** « Couper X de … à … » : deux cases du hash, et le retour à toute l'étendue. */
+  function commandeCoupe(d, de, a, titre) {
+    var actif = coupeDe(de, a), r = {};
+    r[de] = null; r[a] = null;
+    return '<div class="commande"><span class="nom-commande">' + E(titre || 'Couper') + ' ' + d.symbole + '</span> de <input data-hash="' + de + '" type="text" inputmode="decimal" size="5" value="' +
+      E(etat[de] || '') + '"> à <input data-hash="' + a + '" type="text" inputmode="decimal" size="5" value="' + E(etat[a] || '') + '"> ' + E(d.unite && d.unite !== '-' ? d.unite : '') +
+      (actif ? ' ' + bouton('tout', r, false, 'Toute l’étendue') : '') + '</div>';
+  }
+
+  /** Les valeurs d'une dimension montrées en panneaux : celles du hash, sinon quatre réparties sur la grille. */
+  function valeursPanneaux(F, col) {
+    var v = CFDI.valeurs(F.sources, col);
+    if (etat['v.' + col]) {
+      var garde = etat['v.' + col].split(',').map(Number);
+      return v.filter(function (x) { return garde.indexOf(x) >= 0; });
+    }
+    if (v.length <= 4) return v;
+    return CFDI.unique([0, 1, 2, 3].map(function (k) { return v[Math.round(k * (v.length - 1) / 3)]; }));
+  }
+
+  /** Le tableau des valeurs lues en x0 (nz = 1) : une ligne par courbe, l'écart à la première. */
+  function tableauLu(F, lus, unite_) {
+    var vus = lus.filter(function (l) { return l.v !== null; });
+    if (!vus.length) return '<p class="note">Aucune courbe n’atteint ' + E(F.valeur_x[1]) + '.</p>';
+    var ref = vus[0].v;
+    return '<table class="liste lu-x0"><tr><th>Courbe</th><th>À ' + E(F.valeur_x[1]) + '</th>' + (vus.length > 1 ? '<th>Écart à « ' + vus[0].nom.replace(/<[^>]*>/g, '') + ' »</th>' : '') + '</tr>' +
+      lus.map(function (l) {
+        return '<tr><td><span class="pastille" style="background:' + E(l.couleur) + '"></span> ' + (l.nom || '—') + '</td><td class="nombre">' +
+          (l.v === null ? '<span class="discret">non atteint</span>' : nb(l.v, 4) + (unite_ && unite_ !== '-' ? ' ' + E(unite_) : '')) + '</td>' +
+          (vus.length > 1 ? '<td class="nombre">' + (l.v === null ? '' : CFDI.texteEcart(ref, l.v)) + '</td>' : '') + '</tr>';
+      }).join('') + '</table>';
   }
 
   function ajoutsDe(F, genre) { return ((U && U.ajouts[F.id]) || []).filter(function (a) { return a.genre === genre; }); }
@@ -377,7 +440,7 @@
     var u = series.filter(function (s) { return !s.muette; });
     if (u.length < 2) return u.length && u[0].nom ? '<div class="legende"><span class="cle">' + u[0].nom + '</span></div>' : '';
     return '<div class="legende">' + u.map(function (s) {
-      return '<span class="cle"><svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" stroke="' + E(s.couleur) + '" stroke-width="2.4" stroke-dasharray="' + E(s.tirets || '') + '"/></svg>' + s.nom + '</span>';
+      return '<span class="cle"><svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" stroke="' + E(s.couleur) + '" stroke-width="2.4" stroke-dasharray="' + E(s.tirets || '') + '"/></svg><span>' + s.nom + '</span></span>';  /* un bloc : un <sub> ne devient pas un élément du flex */
     }).join('') + '</div>';
   }
 
@@ -395,9 +458,79 @@
     return '<div class="boite"><div class="trace" data-graphe="' + (graphes.length - 1) + '">' + svg + '</div></div>';
   }
 
-  function texteConditions(F, sauf) {
+  function texteConditions(F, sauf, aussi) {
     var c = conditions(F, sauf);
-    return (CMP() ? [E(etatMasse().libelle)] : []).concat(F.dims.filter(function (d) { return d.col !== sauf; }).map(function (d) { return valeurDim(d, c[d.col]); })).join(' · ');
+    return (CMP() ? [E(etatMasse().libelle)] : []).concat(F.dims.filter(function (d) { return d.col !== sauf && d.col !== aussi; }).map(function (d) { return valeurDim(d, c[d.col]); })).join(' · ');
+  }
+
+  /** Une famille dont des courbes sont rompues (plusieurs plages d'équilibre) : des abscisses vides dans ses tables. */
+  function rompue(F) {
+    return F.sources.some(function (s) { return (s.col[F.x.col] || []).some(function (v) { return v === null; }); });
+  }
+
+  function cleV(col) { var m = {}; m['v.' + col] = null; return m; }
+
+  function noteCoupe(F) {
+    var k = coupeDe('cde', 'ca'), t = [];
+    if (k) t.push('Coupée à ' + F.x.symbole + (k[0] !== null ? ' ≥ ' + nb(k[0]) : '') + (k[0] !== null && k[1] !== null ? ' et' : '') + (k[1] !== null ? ' ≤ ' + nb(k[1]) : '') + '.');
+    if (etat.pp === '1') t.push('Plage principale seule : de chaque courbe, le tronçon continu qui contient ' + F.x.symbole + ' = 0 ou en passe le plus près.');
+    return t.length ? '<p class="note">' + t.join(' ') + '</p>' : '';
+  }
+
+  /** Une grandeur, un panneau par valeur d'une condition (quatre Mach, par exemple), échelle verticale commune. */
+  function vuePanneaux(F, G, par, d, cond, zx, zy) {
+    var vals = valeursPanneaux(F, d.col), L = largeur(1500), n = IMPRESSION ? 2 : L > 1080 ? Math.min(vals.length, 3) : L > 680 ? 2 : 1;
+    var w = Math.floor((L - 14 * (n - 1)) / n) - 14, o = [];
+    var specs = vals.map(function (v) {
+      var f = {};
+      f[d.col] = v;
+      return specCourbes(F, G, { par: par, fixe: f, ecart: etat.ecart, nominal: F.tirages && etat.nominal, compact: true, largeur: w, hauteur: Math.round(w * 0.66), zx: zx, zy: zy });
+    });
+    /* une échelle commune : sans elle, deux panneaux voisins ne se comparent pas */
+    var ys = [], xs = [];
+    specs.forEach(function (sp) {
+      sp.series.forEach(function (t) { ys = ys.concat(t.y); xs = xs.concat(t.x); });
+      sp.points.forEach(function (q) { ys.push(q.y); });
+    });
+    var ey = zy || (ys.some(CFDI.fini) ? CFDI.etendue(ys, 0.04) : null), ex = zx || (xs.some(CFDI.fini) ? CFDI.etendue(xs, 0) : null);
+    specs.forEach(function (sp) {
+      if (ey) { sp.y.min = ey[0]; sp.y.max = ey[1]; }
+      if (ex && sp.x.min === undefined) { sp.x.min = ex[0]; sp.x.max = ex[1]; }
+    });
+    VUE.figure.sous = cond;
+    o.push('<p class="sous">' + [cond, E(G.note || '')].filter(Boolean).join(' · ') + '</p>' + legende(specs[0].series));
+    o.push('<div class="mosaique">' + specs.map(function (sp, i) {
+      var t = valeurDim(d, vals[i]);
+      return '<section class="vignette"><h4>' + t + '</h4>' + poser(sp, { F: F, titre: t }) + '</section>';
+    }).join('') + '</div>');
+    if (F.valeur_x) {
+      var lus = [];
+      specs.forEach(function (sp, i) { sp.lus.forEach(function (l) { lus.push(Object.assign({}, l, { nom: valeurDim(d, vals[i]) + (l.nom ? ' · ' + l.nom : '') })); }); });
+      if (lus.length) o.push('<h3>À ' + E(F.valeur_x[1]) + '</h3>' + tableauLu(F, lus, G.unite));
+    }
+    o.push('<p class="note">Une échelle verticale pour tous les panneaux.' + '</p>' + noteCoupe(F));
+    exporter = { nom: F.id + '_' + G.cle + '_' + d.col, texte: function (sep) {
+      return specs.map(function (sp, i) {
+        return '# ' + texteNu(valeurDim(d, vals[i])) + '\n' + CFDI.texteCourbes(F.x.col, sp.series.filter(function (t) { return !t.muette; }).map(function (t) { return { x: t.x, y: t.y, nom: texteNu(t.nom) }; }), sep);
+      }).join('\n');
+    } };
+    o.push(fichiersVus(F, G, par));
+    return o.join('');
+  }
+
+  /** « Toutes les grandeurs » d'une famille lue en x0 : une ligne par grandeur, une colonne par courbe. */
+  function tableauToutesLu(F, grandeurs, par, w) {
+    var lignes = grandeurs.map(function (x) {
+      return { G: x, lus: specCourbes(F, x, { par: par, ecart: etat.ecart, nominal: F.tirages && etat.nominal, compact: true, largeur: w, hauteur: 100 }).lus };
+    }).filter(function (l) { return l.lus.some(function (k) { return k.v !== null; }); });
+    if (!lignes.length) return '';
+    var noms = lignes[0].lus.map(function (k) { return k.nom; });
+    return '<h3>À ' + E(F.valeur_x[1]) + '</h3><div class="defile"><table class="liste lu-x0"><tr><th>Grandeur</th>' + noms.map(function (k) { return '<th>' + (k || '—') + '</th>'; }).join('') +
+      (noms.length > 1 ? '<th>Écart</th>' : '') + '</tr>' + lignes.map(function (l) {
+        var v = l.lus.map(function (k) { return k.v; }), u = l.G.unite && l.G.unite !== '-' ? ' ' + E(l.G.unite) : '';
+        return '<tr><td>' + l.G.symbole + '</td>' + v.map(function (x) { return '<td class="nombre">' + (x === null ? '<span class="discret">—</span>' : nb(x, 4) + u) + '</td>'; }).join('') +
+          (noms.length > 1 ? '<td class="nombre">' + (v[0] !== null && v[v.length - 1] !== null ? CFDI.texteEcart(v[0], v[v.length - 1]) : '') + '</td>' : '') + '</tr>';
+      }).join('') + '</table></div>' + (noms.length > 1 ? '<p class="note">Écart : dernière courbe par rapport à la première.</p>' : '');
   }
 
   function commandes(F, G) {
@@ -409,6 +542,15 @@
     F.dims.forEach(function (d) {
       var v = CFDI.valeurs(F.sources, d.col);
       if (v.length < 2) return;
+      if (G && etat.pan === d.col && par !== d.col) {
+        var montre = valeursPanneaux(F, d.col);
+        o.push(groupe(d.symbole + unite(d.unite) + ' · panneaux', v.map(function (x) {
+          var m = {}, suite = montre.indexOf(x) >= 0 ? montre.filter(function (y) { return y !== x; }) : montre.concat([x]).sort(function (a, b) { return a - b; });
+          m['v.' + d.col] = suite.length ? suite.join(',') : null;
+          return bouton(libelleValeur(d, x), m, montre.indexOf(x) >= 0, ajoutees[d.col + '=' + x] ? 'Calculé depuis le site' : '');
+        }).concat([bouton('un seul panneau', Object.assign({ pan: null }, cleV(d.col)), false, 'Fixer ' + d.col)])));
+        return;
+      }
       if (par === d.col) {
         var garde = etat['v.' + d.col] ? etat['v.' + d.col].split(',').map(Number) : v;
         o.push(groupe(d.symbole + unite(d.unite), v.map(function (x) {
@@ -419,7 +561,8 @@
       } else {
         var c = conditions(F, par)[d.col];
         o.push(groupe(d.symbole + unite(d.unite), v.map(function (x) { var m = {}; m[d.col] = x; return bouton(libelleValeur(d, x), { d: m }, x === c, ajoutees[d.col + '=' + x] ? 'Calculé depuis le site' : ''); })
-          .concat([bouton('superposer', { par: d.col, zy: null }, false, 'Une courbe par valeur')])));
+          .concat([bouton('superposer', Object.assign({ par: d.col, zy: null }, etat.pan === d.col ? { pan: null } : {}), false, 'Une courbe par valeur')])
+          .concat(G ? [bouton('panneaux', Object.assign({ pan: d.col, zy: null }, cleV(d.col)), false, 'Un graphique par valeur, côte à côte, même échelle')] : [])));
       }
     });
     if (CMP()) o = o.concat(groupesComparaison(F, true));
@@ -432,6 +575,11 @@
       o.push(groupe('Configuration', b));
     }
     if (F.tirages) o.push(groupe('Tirages', [bouton('Valeurs', { nominal: null, zy: null }, !etat.nominal), bouton('Écarts au nominal', { nominal: '1', zy: null }, !!etat.nominal)]));
+    o.push(commandeCoupe(F.x, 'cde', 'ca'));
+    if (rompue(F) || etat.pp === '1') {
+      o.push(groupe('Plages', [bouton('Toutes', { pp: null }, etat.pp !== '1'), bouton('Plage principale', { pp: '1', zy: null }, etat.pp === '1',
+        'De chaque courbe, le tronçon continu qui contient ' + texteNu(F.x.symbole) + ' = 0 ou en passe le plus près')]));
+    }
     o.push(choixPalette('courbes'));
     return '<div class="commandes">' + o.join('') + '</div>';
   }
@@ -451,7 +599,8 @@
   function vueCourbes(F) {
     var G = F.grandeurs.length === 1 ? F.grandeurs[0] : F.grandeurs.filter(function (x) { return x.cle === etat.g; })[0];
     var par = etat.par && F.dims.some(function (d) { return d.col === etat.par; }) ? etat.par : null;
-    var o = [enTete(F, G), commandes(F, G)], cond = texteConditions(F, par);
+    var dimPan = G && etat.pan !== par ? F.dims.filter(function (d) { return d.col === etat.pan && CFDI.valeurs(F.sources, d.col).length > 1; })[0] : null;
+    var o = [enTete(F, G), commandes(F, G)], cond = texteConditions(F, par, dimPan ? dimPan.col : null);
     VUE = { titre: F.titre + (G ? ' : ' + G.nom : etat.gg ? ' : ' + etat.gg : '') + (cond ? ' — ' + cond.replace(/<[^>]*>/g, '') : ''), section: F.section,
             epinglable: !!G, figure: { titre: G ? G.symbole + ' vs. ' + F.x.symbole : E(F.titre + (etat.gg ? ' : ' + etat.gg : '')), sous: cond } };
     o.push(panneauCalcul(F));
@@ -465,6 +614,7 @@
         return '<section class="vignette"><h4><a href="' + E(chaine(avec({ g: x.cle }))) + '">' + E(x.nom) + '</a></h4>' + poser(sp, { F: F, titre: E(x.nom) }) + '</section>';
       });
       o.push((cond ? '<p class="sous">' + cond + '</p>' : '') + (premiere ? legende(premiere.series) : '') + '<div class="mosaique">' + h.join('') + '</div>');
+      if (F.valeur_x && premiere && premiere.lus.length) o.push(tableauToutesLu(F, choisies.filter(function (x) { return !x.vide; }), par, w));
       if (nulles.length) {
         o.push('<p class="note">Sans courbe ici : ' + nulles.map(function (x) {
           return '<a href="' + E(chaine(avec({ g: x.cle, gg: null }))) + '">' + x.symbole + '</a> (' + E(x.vide) + ')';
@@ -479,6 +629,7 @@
       return o.join('');
     }
     var zx = zoom('zx'), zy = zoom('zy'), W = largeur(1100);
+    if (dimPan) return o.join('') + vuePanneaux(F, G, par, dimPan, cond, zx, zy);
     var spec = specCourbes(F, G, { par: par, ecart: etat.ecart, nominal: F.tirages && etat.nominal, largeur: W, hauteur: Math.round(Math.min(560, W * 0.52)), zx: zx, zy: zy,
                                    epingles: CFDI.epinglesDe(U, CFDI.cleVue(etat)) });
     var utiles = spec.series.filter(function (s) { return !s.muette; });
@@ -489,8 +640,9 @@
     }
     o.push('<p class="sous">' + [cond, E(G.note || '')].filter(Boolean).join(' · ') + '</p>' + legende(spec.series));
     o.push('<div class="boite">' + poser(spec, { F: F, zoom: true }) + '</div>');
+    if (F.valeur_x && spec.lus.length) o.push('<h3>À ' + E(F.valeur_x[1]) + '</h3>' + tableauLu(F, spec.lus, G.unite));
     o.push('<p class="note"><span class="ecran">Glisser sur la courbe pour zoomer' + (zx || zy ? ' · <a href="' + E(chaine(avec({ zx: null, zy: null }))) + '">revenir à la vue entière</a>' : '') + '</span>' +
-           (F.tirages && !etat.ecart ? '<span class="ecran"> · </span>Traits fins : un tirage chacun ; bande : moyenne ± 2 écarts-types des tirages.' : '') + '</p>');
+           (F.tirages && !etat.ecart ? '<span class="ecran"> · </span>Traits fins : un tirage chacun ; bande : moyenne ± 2 écarts-types des tirages.' : '') + '</p>' + noteCoupe(F));
     var nue = utiles.map(function (s) { return { x: s.x, y: s.y, nom: s.nom.replace(/<[^>]*>/g, '') }; });
     o.push(valeurs(F.x.col, F.x.symbole, utiles, nue, F.id + '_' + G.cle));
     o.push(fichiersVus(F, G, par));
@@ -555,16 +707,27 @@
       b = b.concat(groupesComparaison(F, true));
     } else if (ecartPossible(F)) b.push(groupe('Panneau d’écart', [bouton('Afficher', { ecart: ecart ? null : '1' }, ecart, nomConf(F.sources[1].conf) + ' − ' + nomConf(F.sources[0].conf))]));
     b.push('<div class="commande"><label class="nom-commande" for="iso">Iso-ligne à</label><input id="iso" data-hash="iso" type="text" inputmode="decimal" size="7" value="' + E(etat.iso || '') + '"> ' + E(G.unite === '-' ? '' : G.unite) + '</div>');
+    var champQ = isoQ(F, G);
+    b.push(commandeCoupe(F.x, 'cde', 'ca'));
+    b.push(commandeCoupe(F.y, 'cyde', 'cya'));
+    if (champQ) b.push(groupe('Pression dynamique', [bouton('Iso-q∞', { q: etat.q === '0' ? null : '0' }, etat.q !== '0', 'Lignes d’égale pression dynamique, en tirets')]));
     b.push(choixPalette('cartes'));
     o.push('<div class="commandes">' + b.join('') + '</div>' + (CMP() ? '<p class="sous">' + E(etatMasse().libelle) + '</p>' : ''));
 
-    var grilles = S.map(function (s) { return CFDI.grille(s, F.x.col, F.y.col, G.col, {}, 'Equilibre'); });
+    var kx = coupeDe('cde', 'ca') || [null, null], ky = coupeDe('cyde', 'cya') || [null, null];
+    var grilles = S.map(function (s) { return CFDI.couperGrille(CFDI.grille(s, F.x.col, F.y.col, G.col, {}, 'Equilibre'), kx[0], kx[1], ky[0], ky[1]); });
+    if (grilles.some(function (q) { return q.x.length < 2 || q.y.length < 2; })) {
+      o.push('<p class="alerte">La coupe ne laisse pas deux nœuds sur chaque axe : rien à tracer.</p>');
+      return o.join('');
+    }
     var z = [];
     grilles.forEach(function (q) { q.z.forEach(function (l) { z = z.concat(l); }); });
     var fin = z.filter(CFDI.fini), change = fin.some(function (v) { return v < 0; }) && fin.some(function (v) { return v > 0; });
     var signe = !!G.signe && change, N = CFDI.niveaux(z, signe), L = largeur(1500), np = S.length + (ecart ? S.length - 1 : 0);
     var cols = IMPRESSION ? Math.min(np, 2) : L > 1250 ? Math.min(np, 3) : L > 720 ? Math.min(np, 2) : 1, w = Math.min(620, Math.floor((L - 14 * (cols - 1)) / cols) - 14);
     var Q = grilles[0], cx = etat.cx === undefined ? Q.x[Math.floor(Q.x.length / 2)] : Number(etat.cx), cy = etat.cy === undefined ? Q.y[Math.floor(Q.y.length / 3)] : Number(etat.cy);
+    function borne(v, t) { return Math.max(t[0], Math.min(t[t.length - 1], v)); }
+    cx = borne(cx, Q.x); cy = borne(cy, Q.y);  /* une coupe peut laisser le curseur dehors */
     /* en comparaison, une limite (nz admissible, butée) est celle d'un modèle : i[2] */
     var remarquables = G.isos || [], accord = remarquables.every(function (i) { return i[0] === remarquables[0][0]; });
     if (!accord) remarquables = remarquables.filter(function (i) { return !i[2] || S.some(function (s) { return nomConf(s.conf) === i[2]; }); });
@@ -574,6 +737,7 @@
     var epingles = CFDI.epinglesDe(U, CFDI.cleVue(etat));
     function panneau(q, niv, sg, titre, iso2, lire) {
       var spec = { largeur: w, hauteur: Math.round(w * 0.78), G: q, niveaux: niv, signe: sg, palette: palette('cartes'), isos: iso2, curseur: { x: cx, y: cy }, epingles: epingles,
+                   champs: champQ && etat.q !== '0' && !/^Écart/.test(titre) ? [champQ] : [],
                    x: { titre: F.x.symbole + unite(F.x.unite) }, y: { titre: F.y.symbole + unite(F.y.unite) }, barre: titreAxe(G) };
       var c = CFDI.carte(spec);
       graphes.push({ carte: c, spec: spec, q: q, F: F, G: G, titre: E(titre) });
@@ -600,6 +764,7 @@
     })() : '') + '</div>');
     o.push('<p class="note">' + [F.manquant ? 'Pointillés : ' + E(F.manquant) : '', F.non_equilibre ? 'croisillons : ' + E(F.non_equilibre) : '',
       isos.length && remarquables.length ? 'trait épais : ' + CFDI.unique(remarquables.map(function (i) { return E(texteIso(i)); })).join(', ') : '',
+      champQ && etat.q !== '0' ? 'tirets : iso-pression dynamique q∞ (nz max = q∞·S·C<sub>z,max</sub>/(m·g<sub>0</sub>) : les iso-n<sub>z</sub> les suivent)' : ''
       ].filter(Boolean).join(' · ') + '</p><p class="note ecran">Cliquer sur une carte place le curseur des coupes.</p>');
 
     exporter = { nom: F.id + '_' + G.cle, texte: function (sep) {
@@ -623,16 +788,112 @@
     return o.join('');
   }
 
+  /** Les iso-q∞ d'une carte Mach × altitude, orientées comme elle ; null si la famille n'en porte pas. */
+  function isoQ(F, G) {
+    var Q = F.iso_q;
+    if (!Q || (Q.grandeurs.length && Q.grandeurs.indexOf(G.cle) < 0)) return null;
+    var ax = [F.x.col, F.y.col].join(',');
+    if (ax === 'mach,altitude') return { G: { x: Q.x, y: Q.y, z: Q.z }, niveaux: Q.niveaux, textes: Q.textes, classe: 'iso-q' };
+    if (ax !== 'altitude,mach') return null;
+    return { G: { x: Q.y, y: Q.x, z: Q.x.map(function (_, i) { return Q.y.map(function (_, j) { return Q.z[j][i]; }); }) }, niveaux: Q.niveaux, textes: Q.textes, classe: 'iso-q' };
+  }
+
+  /* ------------------------------------------- contrôle de l'équilibrage */
+
+  /**
+   * Cm(α) par braquage et ses zéros, CN(α) avec CN_eq, δm_eq(α) avec les braquages : trois graphiques sur le même α.
+   * Chaque zéro de Cm (α_k, δm) doit tomber sur δm_eq(α), et CN au zéro sur CN_eq(α) — sinon l'équilibrage se trompe.
+   */
+  function vueControle(F) {
+    var confs = F.sources.map(function (s) { return s.conf; }), conf = confs.indexOf(etat.conf) >= 0 ? etat.conf : confs[0];
+    var src = F.sources[confs.indexOf(conf)], machs = CFDI.valeurs([src], 'mach');
+    var mach = etat.d.mach !== undefined && machs.indexOf(Number(etat.d.mach)) >= 0 ? Number(etat.d.mach) : machs[0];
+    var o = [enTete(F)], b = [];
+    if (confs.length > 1) b.push(groupe('Configuration', confs.map(function (c) { return bouton(E(nomConf(c)), { conf: c }, c === conf); })));
+    if (machs.length > 1) b.push(groupe('M', machs.map(function (m) { return bouton(nb(m), { d: { mach: m } }, m === mach); })));
+    b.push(commandeCoupe(F.x, 'cde', 'ca'));
+    b.push(choixPalette('courbes'));
+    o.push('<div class="commandes">' + b.join('') + '</div>');
+    var titre = 'Contrôle de l’équilibrage — ' + nomConf(conf) + ' · M = ' + nb(mach);
+    VUE = { titre: titre, section: F.section, epinglable: false, figure: { titre: E(titre), sous: 'Les passages de C<sub>m</sub> par zéro (ronds) tombent sur C<sub>N,eq</sub> et δ<sub>m,eq</sub>' } };
+    var niveaux = CFDI.valeurs([src], 'dm'), teintes = CFDI.couleursPalette(palette('courbes'), niveaux);
+    function teinte(v) { return teintes ? teintes[niveaux.indexOf(v)] : CFDI.couleurDivergente(v / (Math.max.apply(null, niveaux.map(Math.abs)) || 1)); }
+    var k = coupeDe('cde', 'ca') || [null, null];
+    function coupee(c) { return CFDI.couper(c, k[0], k[1]); }
+    var eqS = (F.equilibre || []).filter(function (e) { return e.conf === conf; })[0], crS = (F.croisements || []).filter(function (e) { return e.conf === conf; })[0];
+    var eq = eqS ? coupee(CFDI.courbe(eqS, 'alpha', 'dm_eq', { mach: mach })) : { x: [], y: [] };
+    var cnEq = eqS ? coupee(CFDI.courbe(eqS, 'alpha', 'CN_eq', { mach: mach })) : { x: [], y: [] };
+    var etats = eqS ? CFDI.courbe(eqS, 'alpha', 'Equilibre', { mach: mach }) : { x: [], y: [] };
+    /* une valeur non tenue ne se trace pas : un trou dans la courbe */
+    var tenu = {};
+    etats.x.forEach(function (a, i) { tenu[a] = etats.y[i] === 'OUI'; });
+    [eq, cnEq].forEach(function (c) { c.y = c.y.map(function (v, i) { return tenu[c.x[i]] ? v : null; }); });
+    var zones = [], ax = etats.x;
+    ax.forEach(function (a, i) {
+      if (tenu[a] || (k[0] !== null && a < k[0]) || (k[1] !== null && a > k[1])) return;
+      zones.push({ x0: i > 0 ? (ax[i - 1] + a) / 2 : a, x1: i + 1 < ax.length ? (a + ax[i + 1]) / 2 : a, texte: '', classe: 'sans-equilibre' });
+    });
+    var crois = [];
+    if (crS) CFDI.lignes(crS, { mach: mach }).forEach(function (i) {
+      var a = crS.col.alpha[i];
+      if ((k[0] === null || a >= k[0] - 1e-9) && (k[1] === null || a <= k[1] + 1e-9)) crois.push({ alpha: a, dm: crS.col.dm[i], CN: crS.col.CN[i] });
+    });
+    var L = largeur(1100), W = Math.min(L, 980), H = Math.round(Math.min(300, W * 0.32)), xs = [];
+    var courbes = { Cm: [], CN: [] };
+    niveaux.forEach(function (v) {
+      ['Cm', 'CN'].forEach(function (col) {
+        var c = coupee(CFDI.courbe(src, 'alpha', col, { mach: mach, dm: v }));
+        xs = xs.concat(c.x);
+        courbes[col].push({ x: c.x, y: c.y, nom: 'δ<sub>m</sub> = ' + nb(v) + '°', couleur: teinte(v) });
+      });
+    });
+    /* l'axe des incidences est celui de l'équilibrage : un passage hors de sa grille n'aurait rien à rejoindre */
+    var ex = CFDI.etendue(eq.x.length ? eq.x : xs, 0);
+    crois = crois.filter(function (c) { return c.alpha >= ex[0] - 1e-9 && c.alpha <= ex[1] + 1e-9; });
+    var vl = crois.map(function (c) { return { v: c.alpha, couleur: teinte(c.dm) }; });
+    function spec(titreY, series, points, extra) {
+      return Object.assign({ largeur: W, hauteur: H, x: { titre: titreAxe(F.x), min: ex[0], max: ex[1] }, y: { titre: titreY }, series: series, points: points, zones: zones.slice(), vlignes: vl }, extra || {});
+    }
+    var butee = F.butee, zb = butee ? [{ y0: butee, y1: 1e6, texte: 'au-delà de la butée', classe: 'butee' }, { y0: -1e6, y1: -butee, texte: 'au-delà de la butée', classe: 'butee' }] : [];
+    var s1 = spec('Moment de tangage, C<sub>m</sub> (-)', courbes.Cm, crois.map(function (c) { return { x: c.alpha, y: 0, couleur: teinte(c.dm) }; }), { hlignes: [{ v: 0, texte: 'C<sub>m</sub> = 0'.replace(/<[^>]*>/g, '') }] });
+    var s2 = spec('Force normale, C<sub>N</sub> (-)', courbes.CN.concat([{ x: cnEq.x, y: cnEq.y, nom: 'équilibre calculé', couleur: '#111', largeur: 3.2 }]),
+                  crois.map(function (c) { return { x: c.alpha, y: c.CN, couleur: teinte(c.dm) }; }));
+    var ys = eq.y.filter(CFDI.fini).concat(niveaux), lim = Math.max.apply(null, ys.map(Math.abs).concat([butee ? 1.15 * butee : 1]));
+    var s3 = spec('Braquage d’équilibre, δ<sub>m,eq</sub> (°)', niveaux.map(function (v) {
+      return { x: [ex[0], ex[1]], y: [v, v], nom: '', couleur: teinte(v), tirets: '4 2', largeur: 0.8, muette: true };
+    }).concat([{ x: eq.x, y: eq.y, nom: 'équilibre calculé', couleur: '#111', largeur: 3.2 }]), crois.map(function (c) { return { x: c.alpha, y: c.dm, couleur: teinte(c.dm) }; }));
+    s3.zones = s3.zones.concat(zb); s3.y.min = -lim; s3.y.max = lim;
+    o.push('<p class="sous">' + VUE.figure.sous + '</p>' + legende(courbes.Cm.concat([{ nom: 'équilibre calculé', couleur: '#111' }])));
+    [s1, s2, s3].forEach(function (sp) { o.push('<div class="boite">' + poser(sp, { F: F }) + '</div>'); });
+    var multiples = {};
+    crois.forEach(function (c) { multiples[c.dm] = (multiples[c.dm] || 0) + 1; });
+    var plusieurs = Object.keys(multiples).filter(function (d) { return multiples[d] > 1; });
+    o.push('<p class="note">Grisé : incidences sans équilibre (hors butée, hors domaine' + (D.plage_principale ? ', hors de la plage principale' : '') + '). ' +
+      (plusieurs.length ? 'C<sub>m</sub> s’annule plusieurs fois à δ<sub>m</sub> = ' + plusieurs.map(function (d) { return nb(Number(d)) + '°'; }).join(', ') + ' : plusieurs incidences d’équilibre pour un même braquage.'
+        : 'Chaque courbe C<sub>m</sub>(α) s’annule au plus une fois.') + '</p>' + noteCoupe(F));
+    if (crois.length) {
+      o.push('<h3>Passages par C<sub>m</sub> = 0</h3><table class="liste"><tr><th>δ<sub>m</sub> (°)</th><th>α (°)</th><th>C<sub>N</sub></th></tr>' + crois.map(function (c) {
+        return '<tr><td class="nombre">' + nb(c.dm) + '</td><td class="nombre">' + nb(c.alpha, 4) + '</td><td class="nombre">' + nb(c.CN, 4) + '</td></tr>';
+      }).join('') + '</table>');
+    }
+    exporter = { nom: 'controle_equilibre_' + conf + '_M' + mach, texte: function (sep) {
+      return ['mach', 'dm', 'alpha', 'CN'].join(sep) + '\n' + crois.map(function (c) { return [mach, c.dm, c.alpha, c.CN].join(sep); }).join('\n') + '\n';
+    } };
+    return o.join('');
+  }
+
   /* ------------------------------------------------------ stabilité, pôles */
 
   function foyerA(F, conf, col, mach) {
     var s = F.sources.filter(function (x) { return x.conf === conf; })[0] || F.sources[0];
     return CFDI.lire(s.col.mach, s.col[col], mach);
   }
+  /* le foyer de route n'est dans les données que si la trajectoire consomme la force latérale et le lacet */
+  function route(F) { return F.sources.some(function (s) { return s.col.x_foyer_route !== undefined; }); }
   function marquesFoyer(F, mach) {
     var c = confsVues(F)[0] || F.sources[0].conf;
     return [{ x: foyerA(F, c, 'x_foyer', mach), genre: 'foyer', texte: 'Foyer en tangage', couleur: '#C0392B' },
-            { x: foyerA(F, c, 'x_foyer_route', mach), genre: 'foyer', texte: 'Foyer de route', couleur: '#7D3C98' }]
+            { x: route(F) ? foyerA(F, c, 'x_foyer_route', mach) : NaN, genre: 'foyer', texte: 'Foyer de route', couleur: '#7D3C98' }]
       .filter(function (m) { return CFDI.fini(m.x); });
   }
   function curseur(cle, titre, liste, valeur, u) {
@@ -652,23 +913,25 @@
     VUE = { titre: F.titre + (CMP() ? ' — ' + etatMasse().libelle : '') + ' — M = ' + nb(M), section: F.section };
     o.push(engin(marquesConf().concat(CMP() && S.length > 1 ? [] : marquesFoyer(F, M)), L));
     var vl = (D.configurations || []).map(function (c, i) { return { v: c.xg, texte: 'CDG ' + c.libelle, couleur: CFDI.COULEURS[i % 7] }; });
-    var series = [{ nom: 'Foyer en tangage', couleur: '#C0392B', x: s0.col.x_foyer, y: s0.col.mach }, { nom: 'Foyer de route', couleur: '#7D3C98', tirets: '7 4', x: s0.col.x_foyer_route, y: s0.col.mach }];
+    var R = route(F);
+    var series = [{ nom: 'Foyer en tangage', couleur: '#C0392B', x: s0.col.x_foyer, y: s0.col.mach }]
+      .concat(R ? [{ nom: 'Foyer de route', couleur: '#7D3C98', tirets: '7 4', x: s0.col.x_foyer_route, y: s0.col.mach }] : []);
     if (CMP()) {  /* un foyer par modèle : la couleur dit le modèle, le tireté la route */
       vl = marquesConf().map(function (m) { return { v: m.x, texte: m.texte, couleur: '#333' }; });
       series = [];
       S.forEach(function (s) {
         var coul = couleurConf(s.conf);
-        series.push({ nom: 'Foyer en tangage, ' + E(nomConf(s.conf)), couleur: coul, x: s.col.x_foyer, y: s.col.mach },
-                    { nom: 'Foyer de route, ' + E(nomConf(s.conf)), couleur: coul, tirets: '7 4', x: s.col.x_foyer_route, y: s.col.mach });
+        series.push({ nom: 'Foyer en tangage, ' + E(nomConf(s.conf)), couleur: coul, x: s.col.x_foyer, y: s.col.mach });
+        if (R) series.push({ nom: 'Foyer de route, ' + E(nomConf(s.conf)), couleur: coul, tirets: '7 4', x: s.col.x_foyer_route, y: s.col.mach });
       });
     }
-    var xs = CMP() ? [].concat.apply(vl.map(function (v) { return v.v; }), series.map(function (s) { return s.x; })) : s0.col.x_foyer.concat(s0.col.x_foyer_route, vl.map(function (v) { return v.v; })), e = CFDI.etendue(xs, 0.12);
+    var xs = CMP() ? [].concat.apply(vl.map(function (v) { return v.v; }), series.map(function (s) { return s.x; })) : s0.col.x_foyer.concat(R ? s0.col.x_foyer_route : [], vl.map(function (v) { return v.v; })), e = CFDI.etendue(xs, 0.12);
     o.push(legende(series) + '<div class="boite">' + poser({ largeur: L, hauteur: Math.round(Math.min(480, L * 0.45)), x: { titre: 'Position depuis le nez, x (m), nez à gauche', min: e[0], max: e[1], inverse: true },
       y: { titre: 'Nombre de Mach', min: machs[0], max: machs[machs.length - 1] }, series: series, vlignes: vl, hlignes: [{ v: M, texte: 'M = ' + nb(M) }] }, { muet: true }) + '</div>');
-    o.push('<table class="liste"><tr><th>À M = ' + nb(M) + '</th><th>CDG (m)</th><th>Foyer (m)</th><th>Marge statique (cal)</th><th>Foyer de route (m)</th><th>Marge de route (cal)</th></tr>' +
+    o.push('<table class="liste"><tr><th>À M = ' + nb(M) + '</th><th>CDG (m)</th><th>Foyer (m)</th><th>Marge statique (cal)</th>' + (R ? '<th>Foyer de route (m)</th><th>Marge de route (cal)</th>' : '') + '</tr>' +
       S.map(function (s) {
         function v(c) { return CFDI.lire(s.col.mach, s.col[c], M); }
-        return '<tr><th>' + E(nomConf(s.conf)) + '</th>' + ['x_g', 'x_foyer', 'marge', 'x_foyer_route', 'marge_route'].map(function (c) { return '<td class="nombre' + (c.indexOf('marge') === 0 && v(c) <= 0 ? ' mauvais' : '') + '">' + nb(v(c)) + '</td>'; }).join('') + '</tr>';
+        return '<tr><th>' + E(nomConf(s.conf)) + '</th>' + ['x_g', 'x_foyer', 'marge'].concat(R ? ['x_foyer_route', 'marge_route'] : []).map(function (c) { return '<td class="nombre' + (c.indexOf('marge') === 0 && v(c) <= 0 ? ' mauvais' : '') + '">' + nb(v(c)) + '</td>'; }).join('') + '</tr>';
       }).join('') + '</table><p class="note">Stable tant que le CDG est devant le foyer, vers le nez : marge positive.</p>');
     return o.join('');
   }
@@ -1099,7 +1362,7 @@
   function metaRapport() {
     return { titre: D.titre, sous_titre: D.sous_titre || '', date: D.date || '', modele: String(D.sous_titre || '').replace(/^modèle /, ''),
              generateur: 'cfd-validation · caracteriser.py · données du ' + (D.date || ''), sections: D.sections || [],
-             isometrie: D.isometrie || '' };
+             isometrie: D.isometrie || '', plans: D.plans || '' };
   }
 
   function contenuVue() {
@@ -1178,7 +1441,7 @@
   function decrireRapport() {
     var M = metaRapport(), G = Object.assign({}, U.rapport.garde);
     G.titre = G.titre || M.titre; G.date = G.date || M.date; G.modele = M.modele; G.generateur = M.generateur;
-    return { version: 1, garde: G, isometrie: M.isometrie, silhouette: D.silhouette || null,
+    return { version: 1, garde: G, isometrie: M.isometrie, plans: M.plans, silhouette: D.silhouette || null,
       sections: CFDI.groupesRapport(U.rapport.elements, M.sections).map(function (gr) {
         return { titre: gr.titre, legende: gr.legende, vues: gr.elements.map(function (x) {
           var v = U.vues[x.cle] || { commentaire: '', epingles: [] }, d = decrireVue(x.hash);
@@ -1282,7 +1545,8 @@
       VUE = { titre: '' };
       return enTete(F) + '<div class="commandes">' + groupesComparaison(F, false).join('') + '</div><p class="alerte">Rien à comparer ici pour ' + E(etatMasse().libelle) + '.</p>';
     }
-    return F.genre === 'carte' ? vueCarte(F) : F.genre === 'poles' ? vuePoles(F) : F.genre === 'diagramme' ? vueDiagramme(F) : vueCourbes(F);
+    return F.genre === 'carte' ? vueCarte(F) : F.genre === 'poles' ? vuePoles(F) : F.genre === 'diagramme' ? vueDiagramme(F) :
+      F.genre === 'controle' ? vueControle(F) : vueCourbes(F);
   }
 
   function telecharger(nom, texte, type) {

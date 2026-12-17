@@ -135,7 +135,7 @@ python caracteriser.py</pre>
    <tr><td><b>voir l'effet de PP1</b> (PP2, PP3)</td><td><code>pp1: [0, 0.5, 1]</code> dans <code>etude</code> ; à défaut, les valeurs des configurations</td></tr>
    <tr><td><b>choisir les <code>iDomai</code> exclus</b></td><td><code>modele: {hors_domaine: 9}</code>, ou <code>[9, 99]</code>, ou <code>[]</code>. Défaut : 0. La liste décide seule : 0 devient valide s'il n'y est pas</td></tr>
    <tr><td><b>brancher mon modèle</b></td><td><code>modele: {source: f.py:calcul_aero, lref: 0.2, sref: 0.0314}</code> ; colonnes dans <code>INTERFACE.md</code></td></tr>
-   <tr><td><b>d'autres couleurs</b></td><td><code>figures: {courbes: viridis, cartes: auto}</code>, ou vue par vue dans le site</td></tr>
+   <tr><td><b>couleurs, coupes</b></td><td><code>figures: {courbes: viridis, coupes: {alpha: [0, 10]}}</code>, ou vue par vue</td></tr>
    <tr><td><b>une valeur de Mach de plus</b></td><td>Site servi (<code>--servir</code>), « Calculer d'autres points »</td></tr>
    <tr><td><b>comparer des modèles</b></td><td><code>comparaison: {modeles: {V2: ../../MODELE_AERO_V2}}</code> → <code>SORTIE/COMPARAISON/</code>. <code>donnees: reference</code> : l'aérodynamique seule</td></tr></table></section>
   <section><h2>Lire les figures</h2><table>
@@ -151,8 +151,8 @@ python caracteriser.py</pre>
   <div><b><span>B</span>Coefficients</b>Les 13, en α, β, Mach ; cartes M × α ; effets de l'altitude et des PP.</div>
   <div><b><span>C</span>Gouvernes</b>Coefficients en δm, δn, δl ; polaires par braquage ; ΔCm(M, δm).</div>
   <div><b><span>D</span>Stabilité</b>Foyer, marges statique et de route, centre de poussée.</div>
-  <div><b><span>E</span>Équilibrage</b>Braquages d'équilibre, polaire équilibrée, gains, équilibre en dérapage.</div>
-  <div><b><span>F</span>Manœuvre</b>nz max sur M × Z, limites, vol en palier, polaires en nz.</div>
+  <div><b><span>E</span>Équilibrage</b>Braquages d'équilibre, polaire équilibrée, gains, dérapage, planches de contrôle.</div>
+  <div><b><span>F</span>Manœuvre</b>nz max sur M × Z et iso-q∞, palier, polaires en nz lues à nz = 1.</div>
   <div><b><span>G</span>Dynamique</b>Oscillations d'incidence et de lacet, roulis, pôles.</div>
   <div><b><span>H</span>Performances</b>Traînée et poussée, finesse max, Breguet, planée, Δv.</div>
   <div><b><span>I</span>Dispersions</b>Polaires avec le faisceau des tirages et la bande ± σ.</div>
@@ -206,7 +206,8 @@ python caracteriser.py</pre>
    <div><b><span>3</span>Resserrer</b>Réduire l'encadrement (regula falsi, variante Illinois). Un saut sans passage par zéro n'est pas une racine : essayer la suivante.</div>
    <div><b><span>4</span>Coupler</b>δn agit aussi sur Cl, δl sur Cn : Newton sur les trois ensemble, matrice des efficacités ∂C/∂δ mesurée au point.</div>
    <div><b><span>5</span>Vérifier</b>Rappeler le modèle à ces braquages. Équilibré <b>si et seulement si</b> |Cl|, |Cm| et |Cn| relus sont ≤ 10<sup>−6</sup>.</div></div>
-   <p class="note" style="margin-top:1.2mm">Si l'étape 5 échoue, les étapes 2 à 4 recommencent, quatre fois au plus, tant que le résidu baisse. Ensuite : « pas d'équilibre », avec le nom du moment resté non nul. Les grandeurs équilibrées (CN_eq, Cx_eq…) sont les <b>sorties du modèle</b> au point équilibré, pas des interpolations.</p></section>
+   <p class="note" style="margin-top:1.2mm">Si l'étape 5 échoue, les étapes 2 à 4 recommencent, quatre fois au plus, tant que le résidu baisse. Ensuite : « pas d'équilibre », avec le nom du moment resté non nul. Les grandeurs équilibrées (CN_eq, Cx_eq…) sont les <b>sorties du modèle</b> au point équilibré, pas des interpolations.</p>
+   <p class="note" style="margin-top:1.2mm"><b>Cm(α) passe plusieurs fois par zéro</b> (pitch-up, décrochage d'ailettes, transsonique, CDG près du foyer…) : plusieurs plages d'α équilibrées. Toutes sont gardées, les courbes s'interrompent entre elles, <code>RESUME.txt</code> les nomme, <code>08_CONTROLE/</code> montre chaque passage sur Cm, CN et δm_eq ; <code>plage_equilibre: principale</code> ne garde que la plage la plus proche de α = 0.</p></section>
 
   <section class="ex"><div><svg id="g1" viewBox="0 0 400 250"></svg></div><div><svg id="g2" viewBox="0 0 400 250"></svg></div>
    <div><h3>L'exemple, en chiffres</h3><table>
@@ -215,18 +216,19 @@ python caracteriser.py</pre>
     <tr><td>Changement de signe</td><td class="n">entre −13° et −12°</td></tr>
     <tr><td><b>Braquage d'équilibre</b></td><td class="n"><b>δm = −12,004°</b></td></tr>
     <tr><td>Cm relu à ce braquage</td><td class="n">&lt; 10<sup>−16</sup></td></tr>
-    <tr><td>CN équilibré</td><td class="n">0,263</td></tr>
+    <tr><td>CN équilibré (corps)</td><td class="n">0,263</td></tr>
+    <tr><td>Cz équilibré (axes aéro)</td><td class="n">0,244</td></tr>
     <tr><td>q·S / (m·g)</td><td class="n">8,25 g</td></tr>
-    <tr><td><b>Facteur de charge</b></td><td class="n"><b>nz = 2,17 g</b></td></tr>
+    <tr><td><b>Facteur de charge</b></td><td class="n"><b>nz = 2,01 g</b></td></tr>
     <tr><td>Butée −15° atteinte à</td><td class="n">α = 6,24°</td></tr>
-    <tr><td>nz max équilibré</td><td class="n">2,72 g</td></tr></table></div></section>
+    <tr><td>nz max équilibré</td><td class="n">2,52 g</td></tr></table></div></section>
 
   <section><h2>Ce qu'on en tire</h2><div class="trois">
-   <div><h3>Manœuvrabilité</h3><p><b>nz = q·S·CN_eq / (m·g)</b> : la force normale équilibrée, rapportée au poids.</p>
-    <p><b>nz max</b> : le plus grand nz des incidences équilibrées, dans les butées et dans le domaine du modèle. Il est toujours accompagné de ce qui l'arrête : butée, domaine, CN max, fin de la grille d'incidence, ou absence d'équilibre au-delà.</p></div>
+   <div><h3>Manœuvrabilité</h3><p><b>nz = q·S·Cz_eq / (m·g)</b> : la portance équilibrée, <b>en axes aérodynamiques</b> (Cz = CN·cos α − CA·sin α), rapportée au poids. nz max ≈ q·S·Cz<sub>max</sub>/(m·g) : ses iso-lignes suivent les iso-q∞.</p>
+    <p><b>nz max</b> : le plus grand nz des incidences équilibrées, dans les butées et dans le domaine du modèle. Il est toujours accompagné de ce qui l'arrête : butée, domaine, portance max, fin de la grille d'incidence, ou absence d'équilibre au-delà.</p></div>
    <div><h3>À la butée exacte</h3><p>La butée tombe entre deux incidences de la grille. Le point limite est interpolé là où max |δ| / butée = 1, toutes gouvernes confondues. Sinon nz max avancerait par marches, et les iso-lignes seraient en escalier.</p>
     <p>Avec le palier, c'est la seule interpolation de l'équilibrage : garder <code>alpha_equilibre</code> fin.</p></div>
-   <div><h3>Palier et altitude</h3><p><b>Vol en palier</b> : nz = 1, donc CN_eq = m·g / (q·S). On prend la plus petite incidence qui le donne, dans les butées. Sinon, le palier est inatteignable.</p>
+   <div><h3>Palier et altitude</h3><p><b>Vol en palier</b> : nz = 1, donc Cz_eq = m·g / (q·S). On prend la plus petite incidence qui le donne, dans les butées. Sinon, le palier est inatteignable.</p>
     <p><b>Altitude</b> : si les coefficients n'en dépendent pas (mesuré), un équilibre par Mach suffit et Z n'agit que par q. Sinon, il est refait à chaque altitude.</p></div></div></section>
 
   <section style="background:var(--fond);padding:2mm 4mm;border-left:1.4mm solid var(--bleu)"><p><b>À vérifier après un calcul</b>, dans les chiffres clés et dans <code>E_EQUILIBRE/points_equilibres_&lt;CONF&gt;.csv</code> : le nombre de points équilibrés, le plus grand |Cl|, |Cm|, |Cn| relu, et le moment qui bloque les autres points. Pour refaire la preuve à la main : reprendre <code>dl_eq</code>, <code>dm_eq</code>, <code>dn_eq</code> d'une ligne du CSV, appeler le modèle, lire Cl, Cm et Cn.</p></section>

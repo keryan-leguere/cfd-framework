@@ -18,7 +18,7 @@ import math
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
@@ -830,10 +830,13 @@ def test_palier_et_nz_max_quand_le_modele_depend_de_l_altitude(tmp_path: Path) -
     assert len(man) == len(q) and not man.duplicated(["mach", "altitude"]).any()
     ok = at.palier(c).query("Equilibre == 'OUI'")
     assert len(ok)
-    # au point de palier, la force normale équilibrée porte le poids
+    # au point de palier, la portance équilibrée (axes aérodynamiques, Cz et non CN) porte le poids
     r = ok.iloc[0]
     lu = at.equilibrer(c, [r["mach"]], [r["alpha_palier"]], altitudes=(r["altitude"],)).iloc[0]
-    assert lu["CN_eq"] * r["pdyn"] * at.aero.s_ref == pytest.approx(c.masse * 9.80665, rel=2e-3)
+    assert lu["Cz_eq"] * r["pdyn"] * at.aero.s_ref == pytest.approx(c.masse * 9.80665, rel=2e-3)
+    # Cz = CN·cos α − CA·sin α : ce n'est pas CN dès que α n'est plus petit
+    a = np.radians(lu["alpha"])
+    assert lu["Cz_eq"] == pytest.approx(lu["CN_eq"] * np.cos(a) - lu["CA_eq"] * np.sin(a), rel=1e-12)
     assert lu["dm_eq"] == pytest.approx(r["dm_palier"], abs=0.02)
 
 
@@ -1247,7 +1250,8 @@ def test_rapport_pdf_sans_navigateur(tmp_path: Path, capsys: pytest.CaptureFixtu
     vues: list[tuple[int, int, str]] = []
     n = rapport.ecrire(_description(auteur="A"), tmp_path / "R" / "RAPPORT.pdf", lambda *a: vues.append(a))
     octets = (tmp_path / "R" / "RAPPORT.pdf").read_bytes()
-    assert octets.startswith(b"%PDF") and len(re.findall(rb"/Type /Page\b", octets)) == n
+    # une page mise à jour (le sommaire et ses liens) a deux versions : compter comme un lecteur, la dernière
+    assert octets.startswith(b"%PDF") and sum(bool(re.match(rb"<< /Type /Page\b", o)) for o in _objets_pdf(octets).values()) == n
     # garde, sommaire, transition, la vue, puis la longue sur plusieurs pages ; la section vide n'a rien
     assert n >= 4 + 3 and vues == [(1, 2, "Vue"), (2, 2, "Longue")]
     assert {m.decode() for m in re.findall(rb"/MediaBox \[ ([^\]]*) \]", octets)} <= {"0 0 595.44 841.68"}
@@ -1280,3 +1284,324 @@ def test_serveur_dessine_et_ecrit_le_rapport(tmp_path: Path) -> None:
     finally:
         serveur.shutdown()
         serveur.server_close()
+
+
+# -- axes aérodynamiques, plages d'équilibre, coupes, iso-q∞, lecture à nz = 1 -------------
+
+
+def test_axes_aerodynamiques_a_la_main() -> None:
+    from carac.aero import axes_aerodynamiques
+
+    # α = β = 0 : les axes aérodynamiques sont les axes corps (Cx = CA, Cz = CN)
+    cx, cy, cz = axes_aerodynamiques(np.array([0.3]), np.array([0.1]), np.array([1.2]), np.array([0.0]), np.array([0.0]))
+    assert (cx[0], cy[0], cz[0]) == pytest.approx((0.3, 0.1, 1.2), abs=1e-15)
+    # α = 90° : la force normale devient une traînée, la force axiale une déportance
+    cx, _, cz = axes_aerodynamiques(np.array([0.3]), np.array([0.0]), np.array([1.2]), np.array([90.0]), np.array([0.0]))
+    assert (cx[0], cz[0]) == pytest.approx((1.2, -0.3), abs=1e-12)
+    # un cas quelconque : la norme est conservée (rotation) et Cz ne dépend pas de β
+    ca, cyc, cn, a, b = 0.4, -0.2, 0.9, 17.0, -8.0
+    x, y, z = axes_aerodynamiques(np.array([ca]), np.array([cyc]), np.array([cn]), np.array([a]), np.array([b]))
+    assert math.hypot(x[0], y[0], z[0]) == pytest.approx(math.hypot(ca, cyc, cn), rel=1e-14)
+    z0 = axes_aerodynamiques(np.array([ca]), np.array([cyc]), np.array([cn]), np.array([a]), np.array([0.0]))[2]
+    assert z[0] == pytest.approx(z0[0], rel=1e-15)
+    assert z[0] == pytest.approx(cn * math.cos(math.radians(a)) - ca * math.sin(math.radians(a)), rel=1e-15)
+
+
+def _eq_deux_plages() -> pd.DataFrame:
+    """Un point de vol, α de −4 à 32 : tenu de 0 à 12 et de 20 à 28, équilibré hors butée à 14 et 30."""
+    alpha = np.arange(-4.0, 33.0, 2.0)
+    tenu = ((alpha >= 0) & (alpha <= 12)) | ((alpha >= 20) & (alpha <= 28))
+    oui = tenu | np.isin(alpha, (14.0, 30.0))
+    return pd.DataFrame({
+        "mach": 0.8, "altitude": 0.0, "alpha": alpha, "dm_eq": np.where(oui, -alpha / 2, np.nan),
+        "CN_eq": np.where(oui, alpha / 10, np.nan), "alpha_eq": alpha, "Equilibre": np.where(oui, "OUI", "NON"),
+        "blocage": np.where(oui, "", "Cm"), "dans_butee": tenu, "dans_domaine": True})
+
+
+def test_plages_et_plage_principale() -> None:
+    eq = _eq_deux_plages()
+    pl = equilibre.plages(eq)
+    assert pl[["alpha_debut", "alpha_fin", "points", "plages"]].to_numpy().tolist() == [[0, 12, 7, 2], [20, 28, 5, 2]]
+    p = equilibre.plage_principale(eq)
+    ok = p[p["Equilibre"] == "OUI"]["alpha"].tolist()
+    # la plage qui contient 0, plus le nœud équilibré au-delà de la butée (14) qui situe la butée exacte
+    assert ok == [0, 2, 4, 6, 8, 10, 12, 14]
+    coupe = p[p["alpha"] == 24].iloc[0]
+    assert coupe["blocage"] == "hors de la plage principale" and np.isnan(coupe["dm_eq"]) and not coupe["dans_butee"]
+    assert coupe["alpha_eq"] == 24  # l'abscisse reste
+    assert equilibre.plages(p)["plages"].max() == 1
+    # sans plage contenant 0 : la plus proche
+    loin = eq[eq["alpha"] >= 16]
+    assert equilibre.plage_principale(loin).query("Equilibre == 'OUI'")["alpha"].min() == 20
+
+
+def test_rompre_coupe_entre_deux_plages_et_garde_les_entrees() -> None:
+    eq = _eq_deux_plages().assign(configuration="PLEIN", xcdg=-1.2, pp1=0.0)
+    ok, refus = eq[eq["Equilibre"] == "OUI"], eq[eq["Equilibre"] != "OUI"]
+    r = equilibre.rompre(ok.sample(frac=1.0, random_state=1), refus)
+    vides = r[r["alpha"].isna()]
+    assert len(vides) == 1 and len(r) == len(ok) + 1
+    # trié par α, la coupure entre 14 et 20
+    a = r["alpha"].to_numpy()
+    k = int(np.flatnonzero(np.isnan(a))[0])
+    assert a[k - 1] == 14 and a[k + 1] == 20 and np.all(np.diff(a[:k]) > 0) and np.all(np.diff(a[k + 1:]) > 0)
+    v = vides.iloc[0]
+    assert v["mach"] == 0.8 and v["configuration"] == "PLEIN" and v["xcdg"] == -1.2 and np.isnan(v["dm_eq"])
+    # sans refus entre deux points : rien n'est inséré
+    assert equilibre.rompre(ok[ok["alpha"] <= 12], refus)["alpha"].notna().all()
+
+
+def test_croisements_tous_les_zeros() -> None:
+    alpha = np.arange(0.0, 31.0, 1.0)
+    # Cm(α) non linéaire : zéros en 10 et 20 (pitch-up), un seul zéro (en 0) pour l'autre braquage
+    pol = pd.concat([pd.DataFrame({"mach": 0.9, "dm": 0.0, "alpha": alpha, "Cm": -(alpha - 10) * (alpha - 20) / 100,
+                                   "CN": alpha / 10}),
+                     pd.DataFrame({"mach": 0.9, "dm": 5.0, "alpha": alpha, "Cm": -alpha / 10, "CN": alpha / 10})])
+    k = equilibre.croisements(pol, "Cm", "dm", ("CN",))
+    a0 = k[k["dm"] == 0.0]
+    assert a0["alpha"].tolist() == [10.0, 20.0] and a0["sens"].tolist() == [1.0, -1.0]
+    assert a0["CN"].tolist() == pytest.approx([1.0, 2.0])
+    assert k[k["dm"] == 5.0]["alpha"].tolist() == [0.0]
+    # entre deux nœuds : interpolé linéairement
+    lin = pd.DataFrame({"mach": 0.9, "dm": 0.0, "alpha": [0.0, 4.0], "Cm": [1.0, -3.0], "CN": [0.0, 4.0]})
+    assert equilibre.croisements(lin)[["alpha", "CN"]].to_numpy().tolist() == [[1.0, 1.0]]
+    assert list(equilibre.croisements(lin[lin["alpha"] > 10]).columns) == ["mach", "dm", "alpha", "sens", "CN"]
+
+
+def test_figures_coupes_lues_et_verifiees(tmp_path: Path) -> None:
+    import yaml
+
+    chemin = tmp_path / "v.yaml"
+    chemin.write_text(yaml.safe_dump({
+        "nom": "T", "configurations": {"A": {"masse_kg": 10.0, "xg_mm": -500.0}},
+        "figures": {"coupes": {"alpha": [-2, 15], "mach": {"de": 0.5}, "dm": "rien", "beta": [3, 1]}},
+        "etude": {"plage_equilibre": "principale"}}), encoding="utf-8")
+    v = lire_vehicule(chemin)
+    assert v.coupes["alpha"] == (-2.0, 15.0) and v.coupes["mach"] == (0.5, None)
+    assert "dm" not in v.coupes and "beta" not in v.coupes  # illisible, bornes inversées : refusées avec un avertissement
+    textes = " ".join(m for _, m in v.avertissements)
+    assert "coupes.dm" in textes and "coupes.beta" in textes
+    assert v.grilles.plage_equilibre == "principale"
+
+
+def test_iso_pression_et_lecture_a_nz_1() -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from carac import habillage as hb
+
+    # niveaux 1-2-5 strictement dans l'étendue, en Pa
+    assert hb.niveaux_pression([1500.0, 30000.0, np.nan]) == [2000.0, 5000.0, 10000.0, 20000.0]
+    assert hb.niveaux_pression([np.nan]) == [] and hb.texte_pression(500.0) == "q = 0,5 kPa"
+    q = pd.DataFrame([(m, z, 0.7 * p * m * m) for m in (0.5, 1.0, 2.0) for z, p in ((0.0, 101325.0), (10000.0, 26500.0))],
+                     columns=["mach", "altitude", "pdyn"])
+    h = hb.IsoPression.depuis(q)
+    assert h.machs == (0.5, 1.0, 2.0) and h.altitudes == (0.0, 10000.0)
+    assert h.pdyn[1][2] == pytest.approx(0.7 * 26500.0 * 4)
+
+    class Ctx:
+        carto_sweep_key, y_key = "altitude", "nz_eq_max"
+        x_spec, carto_sweep_spec = {"col_name": "mach"}, {"col_name": "altitude"}
+
+    fig, ax = plt.subplots()
+    ax.set_xlim(0.5, 2.0), ax.set_ylim(0.0, 10000.0)
+    n = len(ax.collections)
+    h(fig, ax, Ctx())
+    assert len(ax.collections) > n and ax.get_xlim() == (0.5, 2.0)
+    plt.close(fig)
+
+    assert hb.premier_passage([0.0, 2.0], [10.0, 20.0], 1.0) == pytest.approx(15.0)
+    assert hb.premier_passage([0.0, 2.0, 0.5, 3.0], [0.0, 2.0, 10.0, 12.0], 1.0) == pytest.approx(1.0)
+    assert np.isnan(hb.premier_passage([0.0, np.nan, 2.0], [0.0, np.nan, 2.0], 1.0))
+
+    class Ctx2:
+        carto_sweep_key, sweep_key = None, "nz_eq"
+        y_spec: ClassVar[dict[str, str]] = {"unit": "°"}
+
+    fig, ax = plt.subplots()
+    ax.plot([0.0, 2.0], [0.0, -10.0], label="Plein")
+    ax.plot([0.0, 0.5], [0.0, -4.0], label="Vide")  # n'atteint pas nz = 1
+    ax.legend()
+    legende = ax.get_legend()
+    hb.ValeurA("nz_eq")(fig, ax, Ctx2())
+    assert ax.get_legend() is legende  # la légende des courbes reste celle de l'axe
+    cartouches = [a for a in ax.artists if a is not legende and hasattr(a, "get_texts")]
+    assert [t.get_text() for t in cartouches[0].get_texts()] == ["Plein : −5°"]
+    plt.close(fig)
+
+
+def _silhouette_boite() -> Any:
+    """Une maquette en boîtes : un corps de 2 m × 0,1 m et deux ailerons en croix au culot (FRD, nez en x = 0)."""
+    def boite(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float) -> np.ndarray:
+        s = np.array([[x, y, z] for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)])
+        faces = [(0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6), (0, 2, 6, 4), (1, 3, 7, 5)]
+        return np.array([t for a, b, c, d in faces for t in ((s[a], s[b], s[c]), (s[a], s[c], s[d]))])
+
+    f = np.concatenate([boite(-2.0, 0.0, -0.05, 0.05, -0.05, 0.05), boite(-2.0, -1.7, -0.3, 0.3, -0.01, 0.01),
+                        boite(-2.0, -1.7, -0.01, 0.01, -0.3, 0.3)])
+    return silhouette.Silhouette(triangles=f[:, :, [0, 2]], teintes=np.ones(len(f)), x_min=-2.0, x_max=0.0, z_min=-0.3,
+                                 z_max=0.3, diametre=0.1, envergure=0.6, fichier="boite.stl", facettes=f)
+
+
+def test_vues_projetees_et_mise_en_plan() -> None:
+    sil = _silhouette_boite()
+    # profil : nez à gauche (x écran = −x FRD), le haut en haut (−z)
+    t, _ = silhouette.projeter(sil.facettes, *silhouette.VUES["profil"])
+    assert (t[..., 0].min(), t[..., 0].max()) == pytest.approx((0.0, 2.0)) and t[..., 1].max() == pytest.approx(0.3)
+    # face, vue du nez : le côté droit (y > 0) de l'engin est à gauche de l'image
+    t, _ = silhouette.projeter(sil.facettes[[12]], *silhouette.VUES["face"])
+    assert t[0, :, 0] == pytest.approx(-sil.facettes[12][:, 1])
+    from carac.site import image_plans
+
+    assert image_plans(None) is None
+    u = image_plans(sil, [("plein", -1.2), ("vide", -1.1)], (0.1, 0.00785))
+    assert u is not None and u.startswith("data:image/png;base64,") and len(u) > 20000
+
+
+def test_rapport_garde_plans_iso_q_et_points(tmp_path: Path) -> None:
+    from carac import rapport, rendu
+    from carac.site import image_isometrique, image_plans
+
+    sil = _silhouette_boite()
+    d = _description(auteur="A")
+    d["isometrie"], d["plans"] = image_isometrique(sil), image_plans(sil, [("plein", -1.2)])
+    courbes, carte = _blocs()[1]["panneaux"][0], _blocs()[2]
+    courbes = {**courbes, "points": [{"x": 1.0, "y": 2.0, "couleur": "#0072B2", "forme": ""}]}
+    carte = {**carte, "champs": [{"grille": {"x": [0.5, 1, 2], "y": [-5, 5], "z": [[100, 400, 1600], [90, 360, 1440]]},
+                                  "niveaux": [200, 500, 1000], "textes": ["q = 0,2 kPa", "q = 0,5 kPa", "q = 1 kPa"]}]}
+    d["sections"][0]["vues"][0]["blocs"] = [{"genre": "mosaique", "panneaux": [courbes, courbes, courbes, courbes]}, carte]
+    n = rapport.ecrire(d, tmp_path / "RAPPORT.pdf")
+    assert n >= 4 and (tmp_path / "RAPPORT.pdf").read_bytes().startswith(b"%PDF")
+    # la carte seule : les tirets d'iso-q∞ sont des lignes de niveau de plus
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    rendu.tracer_carte(ax, carte)
+    nommes = [t.get_text() for t in ax.texts]
+    assert "q = 0,5 kPa" in nommes and "q = 1 kPa" in nommes
+    plt.close(fig)
+
+
+def test_pitch_up_deux_plages_plage_principale_de_bout_en_bout(tmp_path: Path) -> None:
+    """Un modèle externe à pitch-up : Cm(α) repasse par zéro, deux plages par point de vol, la principale gardée.
+
+    Régression : les plages écartées rangées dans ``DataFrame.attrs`` faisaient échouer ``pd.concat`` (rompre).
+    """
+    externe = DOSSIER / "EXEMPLE_EXTERNE"
+    source = (externe / "mon_modele.py").read_text(encoding="utf-8")
+    calcul = "    cm = cm0 - (z * cx - x * cz)"
+    assert source.count(calcul) == 1
+    bosse = ('    a_deg = df["alpha_deg"]\n'
+             '    cm0 = cm0 + 12.0 * (np.exp(-(((a_deg - 14.0) / 3.5) ** 2)) - np.exp(-(((a_deg + 14.0) / 3.5) ** 2)))\n')
+    (tmp_path / "mon_modele.py").write_text(source.replace(calcul, bosse + calcul).replace(
+        '(df["alpha_deg"].abs() <= 15.0)', '(df["alpha_deg"].abs() <= 30.0)'), encoding="utf-8")
+    yaml_ = (externe / "vehicule.yaml").read_text(encoding="utf-8")
+    # α fin (le mode rapide le grossit trop pour voir la seconde plage), peu de Mach pour rester court
+    for avant, apres in (("alpha: {de: -15.0, a: 15.0, pas: 1.0}", "alpha: {de: -30.0, a: 30.0, pas: 1.0}"),
+                         ("mach: {de: 0.4, a: 2.8, pas: 0.1}", "mach: [0.5, 0.6]"),
+                         ("altitude_carte: {de: 0.0, a: 10000.0, pas: 500.0}", "altitude_carte: [0.0, 5000.0]")):
+        assert yaml_.count(avant) == 1
+        yaml_ = yaml_.replace(avant, apres)
+    (tmp_path / "vehicule.yaml").write_text(yaml_ + "  plage_equilibre: principale\nfigures:\n  coupes:\n    alpha: [0, 16]\n",
+                                            encoding="utf-8")
+    sortie = tmp_path / "S"
+    assert _main()(["--vehicule", str(tmp_path / "vehicule.yaml"), "--sections", "E", "--sortie", str(sortie),
+                    "--sans-site", "--silencieux"]) == 0
+    plages = pd.read_csv(sortie / "E_EQUILIBRE" / "plages_equilibre_PLEIN.csv")
+    assert (plages["plages"] == 2).any()
+    pts = pd.read_csv(sortie / "E_EQUILIBRE" / "points_equilibres_PLEIN.csv")
+    assert (pts["blocage"] == "hors de la plage principale").any()
+    assert any((sortie / "E_EQUILIBRE" / "08_CONTROLE" / "PLEIN").glob("controle_M_*.svg"))
+
+
+@pytest.mark.parametrize("trajectoire, route", [("3DOF_TANGAGE", False), ("5DOF", True)])
+def test_foyer_de_route_seulement_si_la_trajectoire_consomme_le_lacet(tmp_path: Path, trajectoire: str, route: bool,
+                                                                     capsys: pytest.CaptureFixture[str]) -> None:
+    """Le foyer de route (CYβ, Cnβ) suppose une force latérale et un moment de lacet : absent en 3DOF."""
+    import yaml
+
+    d = yaml.safe_load((DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml").read_text(encoding="utf-8"))
+    d["trajectoire"] = trajectoire
+    d["modele"]["source"] = str(EXTERNE) + ":calcul_aero"
+    (tmp_path / "v.yaml").write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    assert _main()(["--vehicule", str(tmp_path / "v.yaml"), "--rapide", "--site-seul", "--sections", "D",
+                    "--sortie", str(tmp_path / "S")]) == 0
+    html = (tmp_path / "S" / "CARTE_IDENTITE.html").read_text(encoding="utf-8")
+    bloc = re.search(r'<script[^>]*id="donnees"[^>]*>(.*?)</script>', html, re.S)
+    assert bloc is not None
+    donnees = json.loads(bloc.group(1))
+    diagramme = next(f for f in donnees["familles"] if f["genre"] == "diagramme")
+    assert all(("x_foyer_route" in s["col"]) is route for s in diagramme["sources"])
+    point = json.dumps(donnees.get("point", {}))
+    assert ("marge_route" in point) is route
+    assert ("foyer en lacet" in " ".join(capsys.readouterr().out.split())) is route
+
+
+def _objets_pdf(octets: bytes) -> dict[int, bytes]:
+    """Les objets d'un PDF, la dernière version l'emportant (mise à jour incrémentale) : ce que fait un lecteur."""
+    return {int(n): corps for n, corps in re.findall(rb"(\d+) 0 obj\s*(.*?)\s*endobj", octets, re.S)}
+
+
+def test_rapport_pdf_volet_de_navigation_et_sommaire_cliquable(tmp_path: Path) -> None:
+    import warnings
+
+    from carac import rapport
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # « rapport PDF sans navigation » serait une erreur ici
+        n = rapport.ecrire(_description(auteur="A"), tmp_path / "R.pdf")
+    octets = (tmp_path / "R.pdf").read_bytes()
+    objets = _objets_pdf(octets)
+    assert octets.count(b"startxref") == 2 and re.search(rb"/Prev \d+", octets.split(b"trailer")[-1])
+    racine = int(re.search(rb"/Root (\d+) 0 R", octets.split(b"trailer")[-1]).group(1))  # type: ignore[union-attr]
+    catalogue = objets[racine]
+    assert b"/PageMode /UseOutlines" in catalogue
+    kids = re.search(rb"/Kids \[(.*?)\]", objets[int(re.search(rb"/Pages (\d+) 0 R", catalogue).group(1))]).group(1)  # type: ignore[union-attr]
+    pages = [int(k) for k in re.findall(rb"(\d+) 0 R", kids)]
+    assert len(pages) == n
+
+    def page_de(corps: bytes) -> int:
+        return pages.index(int(re.search(rb"/Dest \[(\d+) 0 R", corps).group(1))) + 1  # type: ignore[union-attr]
+
+    def titre(corps: bytes) -> str:
+        return bytes.fromhex(re.search(rb"/Title <FEFF([0-9A-F]*)>", corps).group(1).decode()).decode("utf-16-be")  # type: ignore[union-attr]
+
+    # le volet : garde, sommaire, la section et ses deux vues en dessous, dans l'ordre (/First puis /Next)
+    def niveau(premier: int) -> list[tuple[str, int, list[Any]]]:
+        sortie, k = [], premier
+        while True:
+            o = objets[k]
+            enfant = re.search(rb"/First (\d+) 0 R", o)
+            sortie.append((titre(o), page_de(o), niveau(int(enfant.group(1))) if enfant else []))
+            suivant = re.search(rb"/Next (\d+) 0 R", o)
+            if suivant is None:
+                return sortie
+            k = int(suivant.group(1))
+
+    racine_signets = objets[int(re.search(rb"/Outlines (\d+) 0 R", catalogue).group(1))]  # type: ignore[union-attr]
+    arbre = niveau(int(re.search(rb"/First (\d+) 0 R", racine_signets).group(1)))  # type: ignore[union-attr]
+    assert [(t, p) for t, p, _ in arbre] == [("Page de garde", 1), ("Sommaire", 2), ("1. Section A", 3)]
+    assert [(t, p) for t, p, _ in arbre[2][2]] == [("1.1 Vue", 4), ("1.2 Longue", 6)]
+    assert b"/Count 5" in racine_signets  # trois entrées et les deux vues, dépliées
+    # le sommaire (page 2) : une zone cliquable par ligne, vers la page qu'elle annonce, de haut en bas
+    annots = re.search(rb"/Annots \[(.*?)\]", objets[pages[1]]).group(1)  # type: ignore[union-attr]
+    liens = [objets[int(a)] for a in re.findall(rb"(\d+) 0 R", annots)]
+    assert all(b"/Subtype /Link" in o for o in liens)
+    assert [page_de(o) for o in liens] == [3, 4, 6]
+    hauts = [float(re.search(rb"/Rect \[[\d.]+ [\d.]+ [\d.]+ ([\d.]+)\]", o).group(1)) for o in liens]  # type: ignore[union-attr]
+    assert hauts == sorted(hauts, reverse=True) and all(0 < h < 842 for h in hauts)
+
+
+def test_navigation_pdf_refuse_une_structure_inconnue_sans_abimer_le_fichier(tmp_path: Path) -> None:
+    from carac import navigation_pdf as nav
+
+    f = tmp_path / "x.pdf"
+    f.write_bytes(b"%PDF-1.7\n1 0 obj\n<< /Type /XRef >>\nendobj\nstartxref\n9\n%%EOF\n")
+    avant = f.read_bytes()
+    with pytest.raises(nav.ErreurNavigation, match="flux"):
+        nav.ajouter(f, [nav.Signet("a", 1)])
+    assert f.read_bytes() == avant

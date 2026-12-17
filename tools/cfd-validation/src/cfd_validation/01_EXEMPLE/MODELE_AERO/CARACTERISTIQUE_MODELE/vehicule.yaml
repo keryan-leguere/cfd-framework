@@ -139,6 +139,9 @@ etude:
   #                                           # À garder fin si « alpha » est une liste courte : c'est lui
   #                                           # qui situe la butée et le nz max.
   tolerance_equilibre: 1.0e-6                 # |Cl|, |Cm|, |Cn| admis au point équilibré
+  # plage_equilibre: toutes                  # Cm(α) repasse par zéro : toutes les plages d'α équilibrées
+  #                                           # (défaut), ou « principale » : celle qui contient l'α le plus
+  #                                           # proche de 0 (les autres points : « hors de la plage principale »)
 
   # -- effets de l'altitude et de la propulsion sur les coefficients --
   altitude_reference: 0.0                     # m : toutes les figures qui ne balaient pas l'altitude
@@ -165,3 +168,6 @@ etude:
 # figures:
 #   courbes: viridis    # auto, franche, sobre, viridis, plasma, cividis, bleus, arc, froid_chaud, gris
 #   cartes: auto        # auto, spectral, viridis, plasma, gris
+#   coupes:             # bornes de l'abscisse ou de la condition, sur toutes les figures où elle paraît
+#     alpha: [0, 10]    # α et α_eq ; null pour ne pas borner un côté
+#     nz_eq: [0, null]

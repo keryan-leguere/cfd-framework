@@ -183,8 +183,12 @@ sur 127.0.0.1 (`carac/serveur.py`).
 | **Copier, enregistrer** (sous chaque vue) | **copier les valeurs** (à coller dans un tableur), **copier l'image**, CSV, PNG, SVG ; site servi : la même vue **au format cfd-plot**, à copier ou en PNG, SVG, PDF |
 | **Calculer d'autres points** (servi) | une valeur de condition de plus (un Mach à 0,87…), calculée sur toute la grille de la famille et ajoutée aux boutons (marquée `*`) ; ou une **courbe à entrées données** : les 19 entrées du modèle pré-remplies avec la vue, à modifier à la main |
 | **Notes** | sous chaque vue : un commentaire, des **épingles** posées sur un point du graphique, « Ajouter au rapport » ; page *Commentaires* : toutes les vues annotées, export et import JSON |
-| **Rapport PDF** | page de garde à remplir (avec la maquette en vue isométrique), sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles. Voir « Le rapport PDF » |
-| **Cartes** | un panneau par configuration, échelle commune, panneau d'écart, iso-ligne à la valeur voulue ; un clic place les deux **coupes** tracées dessous |
+| **Rapport PDF** | page de garde à remplir (avec la maquette en vue isométrique et sa **mise en plan cotée** : profil, face, dessus, longueur, diamètres, CDG, références), sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles. Voir « Le rapport PDF » |
+| **Panneaux** (courbes) | « panneaux » à côté de « superposer » : un panneau par valeur de la condition (quatre réparties par défaut, à cocher), **même échelle verticale** ; la vue part dans le rapport en mosaïque |
+| **Couper** (courbes, cartes, contrôle) | « Couper … de … à … » : la vue ne garde que cette plage de l'abscisse (et de l'ordonnée d'une carte) ; « Plages : toutes / plage principale » quand l'équilibre tient sur plusieurs plages d'incidence |
+| **À nz = 1** (polaires en facteur de charge) | chaque courbe marquée à nz = 1 et un tableau de ses valeurs par configuration, avec l'écart : le point où l'on compare deux configurations |
+| **Cartes** | un panneau par configuration, échelle commune, panneau d'écart, iso-ligne à la valeur voulue ; un clic place les deux **coupes** tracées dessous ; sur les cartes M × Z, **iso-q∞** en tirets (bouton pour les masquer) |
+| **Contrôle de l'équilibrage** | par configuration et par Mach, Cm, CN et δm_eq en fonction de α, l'un sous l'autre : chaque passage de Cm par zéro (rond) doit tomber sur la courbe d'équilibre ; tableau de tous les passages |
 | **Foyers et CDG**, **pôles** | curseur de Mach sur la silhouette et marges en tableau ; pôles par altitude, amortissement au survol |
 | **Dispersions** | faisceau des tirages et bande à ± 2 écarts-types, en valeur ou en **écart au nominal** |
 
@@ -197,7 +201,10 @@ sur 127.0.0.1 (`carac/serveur.py`).
 | **Imprimer depuis le navigateur** | celles du site | « Enregistrer au format PDF » du navigateur |
 
 Les deux premières voies redessinent chaque vue telle qu'elle est affichée : mêmes courbes, même zoom, mêmes
-couleurs, mêmes épingles. Elles sont à préférer sous Linux : certains Firefox y impriment une feuille blanche
+couleurs, mêmes épingles. Leur PDF s'ouvre avec le **volet de navigation** (page de garde, sommaire, chaque
+section et ses vues) et un **sommaire cliquable** : chaque ligne mène à sa page. Rien à installer : les signets
+et les liens sont ajoutés au fichier écrit par Matplotlib (`carac/navigation_pdf.py`). Imprimé depuis le
+navigateur, le sommaire est cliquable aussi ; le volet dépend alors du navigateur. Elles sont à préférer sous Linux : certains Firefox y impriment une feuille blanche
 (« received an invalid file descriptor »).
 
 ### Couleurs
@@ -236,9 +243,9 @@ avertissements, `MODELE.log` si le modèle est tu, et `RAPPORT.pdf` s'il a été
 | A | Identité | **carte d'identité** : silhouette cotée, CDG, foyer, géométrie, masses, chiffres clés ; **domaine du modèle** : `idomai` le long du Mach par configuration, bornes des paramètres |
 | B | Coefficients aérodynamiques | **les 13 coefficients** (et ceux déclarés en plus), avec Cz, Cx, finesse, vs α ; vs β à plusieurs incidences ; vs M (**CA0(M)**) avec zoom transsonique ; cartes M × α de chacun (avec panneau d'écart entre configurations) ; **effets de l'altitude et de PP1 à PP3**, en abscisse et en polaires |
 | C | Gouvernes | braquage en tangage : tous les coefficients et ΔCm vs δm (butées hachurées) ; braquage en lacet : tous vs δn, et en roulis vs δl si le modèle le prend ; **polaires en α repliées par δm** (une planche par Mach, une courbe par braquage tous les 5° dans la butée, seulement les grandeurs que δm fait varier — les autres sont nommées dans le bilan) ; carte M × δm de ΔCm |
-| D | Stabilité statique | CNα, Cmα, Cmq, Cmδm, CNδm, **foyer x_F(M)**, **marge statique** (calibres) ; stabilité de route : CYβ, Cnβ, Clβ, Cnδn, marge de route ; centre de poussée x_CP(α) ; **diagramme de stabilité** (foyers et CDG le long du corps, silhouette au-dessus). Silhouette avec CDG et foyer **en encart en haut à droite** des figures de moment et de stabilité |
-| E | Équilibrage | δl_eq, δm_eq, δn_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq vs α_eq (butées hachurées) ; les mêmes vs δm_eq ; nz_eq vs δm_eq par altitude ; **polaire équilibrée** Cz_eq(Cx_eq) avec iso-finesses ; carte M × α_eq des braquages avec l'iso-butée ; gains dα/dδm et dnz/dδm ; **équilibre en dérapage** vs β ; `points_equilibres_<CONF>.csv` |
-| F | Manœuvrabilité | **carte nz_eq max** (M × Z), nz admissible en trait blanc ; α_eq max et δm_eq max vs M ; nz_eq max vs M par altitude ; **vol en palier** : cartes α et δm requis ; **toutes les polaires équilibrées en fonction de nz_eq**, par Mach et altitude, arrêtées à la butée, trait vertical à nz = 1 |
+| D | Stabilité statique | CNα, Cmα, Cmq, Cmδm, CNδm, **foyer x_F(M)**, **marge statique** (calibres) ; stabilité de route : CYβ, Cnβ, Clβ, Cnδn, marge de route ; centre de poussée x_CP(α) ; **diagramme de stabilité** (foyers et CDG le long du corps, silhouette au-dessus ; le foyer de route, point d'application de la force latérale due au dérapage, seulement si la trajectoire consomme la force latérale et le lacet). Silhouette avec CDG et foyer **en encart en haut à droite** des figures de moment et de stabilité |
+| E | Équilibrage | δl_eq, δm_eq, δn_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq vs α_eq (butées hachurées) ; les mêmes vs δm_eq ; nz_eq vs δm_eq par altitude ; **polaire équilibrée** Cz_eq(Cx_eq) avec iso-finesses ; carte M × α_eq des braquages avec l'iso-butée ; gains dα/dδm et dnz/dδm ; **équilibre en dérapage** vs β ; **planches de contrôle** `08_CONTROLE/<CONF>/controle_M_<M>` (Cm, CN, δm_eq vs α, passages par zéro) ; `points_equilibres_<CONF>.csv`, `croisements_Cm_<CONF>.csv`, `plages_equilibre_<CONF>.csv` |
+| F | Manœuvrabilité | **carte nz_eq max** (M × Z), nz admissible en trait blanc, **iso-q∞ en tirets** (nz max ≈ q∞·S·Cz,max/(m·g₀) : les iso-nz les suivent) ; α_eq max et δm_eq max vs M ; nz_eq max vs M par altitude ; **vol en palier** : cartes α et δm requis ; **toutes les polaires équilibrées en fonction de nz_eq**, par Mach et altitude, arrêtées à la butée, trait vertical à nz = 1, **chaque courbe marquée à nz = 1 avec sa valeur dans un cartouche** à droite |
 | G | Stabilité dynamique | oscillation d'incidence (pulsation, amortissement, période ; CNq compris), oscillation de lacet (CYr compris), constante de temps de roulis vs M par altitude ; cartes M × Z ; **lieu des pôles** |
 | H | Performances | traînée D₀(M) contre la poussée ; carte d'excès de poussée ; finesse max équilibrée et son α ; **carte de portée de Breguet** ; distance de planée ; Δv de Tsiolkovski |
 | I | Dispersions | polaires CA, CN, Cm avec le faisceau des tirages et la bande ±σ de la loi (cfd-dispersion) |
@@ -280,6 +287,55 @@ modele:
 Un point exclu n'est jamais un équilibre, même si le modèle y rend des moments nuls : `Equilibre` vaut
 `HORS` dans `points_equilibres_<CONF>.csv`, la case est en pointillés sur les cartes, et `RESUME.txt` en
 donne le nombre. La même clé vaut pour toutes les sections.
+
+**Axes aérodynamiques.** Cx, Cy_aero et Cz sont calculés à partir de CA, CY et CN corps (FRD) :
+
+    Cx = CA·cos α·cos β − CY·sin β + CN·sin α·cos β
+    Cy_aero = CA·cos α·sin β + CY·cos β + CN·sin α·sin β
+    Cz = CN·cos α − CA·sin α
+
+Avec de l'incidence ou du dérapage, CA ≠ Cx et CN ≠ Cz. Le facteur de charge est donc pris **en axes
+aérodynamiques** : nz = q∞·S·Cz_eq/(m·g₀), de même que la portance des polaires et le vol en palier.
+
+### Plusieurs passages de Cm par zéro
+
+On attend une courbe Cm(α) par braquage qui ne coupe zéro **qu'une fois** : c'est l'α_eq de ce braquage.
+Un modèle réel peut la faire repasser par zéro, et cela a toujours une cause physique :
+
+- **Cm(α) non linéaire** : la portance tourbillonnaire du corps croît comme sin²α et avance le centre de
+  poussée aux fortes incidences ;
+- **décrochage des ailettes**, perte d'efficacité ou **masquage sous le vent** aux fortes incidences :
+  l'empennage ne rappelle plus, c'est le *pitch-up* ;
+- **déflexion** d'une aile ou d'un canard qui modifie l'incidence vue par l'empennage ;
+- **transsonique** : le déplacement des chocs déplace le centre de poussée ;
+- **perte d'efficacité des gouvernes** aux fortes incidences ;
+- **CDG près du foyer** : une marge statique faible amplifie la moindre non-linéarité ;
+- **interaction de jet** : le jet perturbe l'écoulement sur l'arrière-corps.
+
+Plusieurs passages font **plusieurs plages d'α équilibrables** (par exemple 0–10° puis 20–30°), séparées par
+une zone sans équilibre. Le script les trouve toutes :
+
+- `RESUME.txt` nomme les courbes à plusieurs zéros et les points de vol à plusieurs plages ;
+  `croisements_Cm_<CONF>.csv` donne chaque passage (α, CN, sens), `plages_equilibre_<CONF>.csv` chaque plage ;
+- les courbes d'équilibre sont **interrompues** entre deux plages au lieu de les relier ;
+- les planches `08_CONTROLE/` superposent Cm, CN et δm_eq en fonction de α : chaque rond (passage par zéro)
+  doit tomber sur la courbe d'équilibre ; c'est le contrôle visuel du résultat ;
+- `etude.plage_equilibre: principale` ne garde, à chaque point de vol, que la plage qui contient l'incidence
+  équilibrée **la plus proche de 0** : la seule qu'on rejoint depuis le vol à incidence nulle sans traverser
+  d'incidence non équilibrable. Les autres points sont marqués `hors de la plage principale`, et les cartes
+  les hachurent.
+
+**Couper les figures.** `figures.coupes` borne une grandeur sur **toutes** les figures où elle est abscisse ou
+condition, par exemple pour ne garder que la première plage :
+
+```yaml
+figures:
+  coupes:
+    alpha: [0, 10]      # α et α_eq
+    nz_eq: [0, null]    # null : pas de borne de ce côté
+```
+
+Une coupe qu'aucune figure n'utilise est signalée « sans effet ». Le site coupe aussi chaque vue (« Couper »).
 
 **Grandeurs « max dans la butée »** (nz_eq max, α_eq max, finesse max) : le point limite est
 interpolé **à la butée exacte**, entre les deux α de la grille qui l'encadrent. Sans cette

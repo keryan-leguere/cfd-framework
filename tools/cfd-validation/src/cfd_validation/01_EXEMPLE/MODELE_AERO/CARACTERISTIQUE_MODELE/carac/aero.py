@@ -5,8 +5,8 @@ forme standard (``Mach``, ``alpha_deg``, ``DM``…). ``NOMS`` est la **seule** t
 ``Aero.calculer`` le seul appel : changer de modèle ne touche à rien d'autre.
 
 Calculé ici, et non demandé au modèle : la vitesse et la pression dynamique (cfd-atm,
-atmosphère standard), et les axes aérodynamiques dans le plan d'incidence — portance ``Cz``,
-traînée ``Cx``, ``finesse``.
+atmosphère standard), et les coefficients du repère aérodynamique, α et β compris
+(``axes_aerodynamiques``) — traînée ``Cx``, force latérale ``Cy_aero``, portance ``Cz``, ``finesse``.
 """
 
 from __future__ import annotations
@@ -35,6 +35,29 @@ NOMS = {
     "ipropu": "iPropu", "pp1": "PP1", "pp2": "PP2", "pp3": "PP3",
 }
 ATMOSPHERE = AtmosphereModel.isa()
+
+
+def axes_aerodynamiques(ca: Any, cy: Any, cn: Any, alpha_deg: Any, beta_deg: Any) -> tuple[Any, Any, Any]:
+    """Les coefficients du **repère aérodynamique** à partir de ceux du repère corps : ``(Cx, Cy, Cz)``.
+
+    Repère corps FRD, efforts ``(−CA, CY, −CN)`` ; repère aérodynamique : x_a selon la vitesse
+    ``(cosα·cosβ, sinβ, sinα·cosβ)``, z_a = ``(−sinα, 0, cosα)`` dans le plan de symétrie, y_a = z_a × x_a.
+    Traînée ``Cx = −F·x_a`` (> 0 vers l'arrière), force latérale ``Cy = F·y_a``, portance ``Cz = −F·z_a``
+    (> 0 vers le haut) :
+
+        Cx = CA·cosα·cosβ − CY·sinβ + CN·sinα·cosβ
+        Cy = CA·cosα·sinβ + CY·cosβ + CN·sinα·sinβ
+        Cz = CN·cosα − CA·sinα
+
+    En incidence seule (β = 0) : ``Cx = CA·cosα + CN·sinα``, ``Cy = CY``. En incidence ou en dérapage,
+    ``Cx ≠ CA`` et ``Cz ≠ CN`` : c'est ``Cz`` qui fait le facteur de charge.
+    """
+    a, b = np.radians(alpha_deg), np.radians(beta_deg)
+    ca_, sa, cb, sb = np.cos(a), np.sin(a), np.cos(b), np.sin(b)
+    cx = ca * ca_ * cb - cy * sb + cn * sa * cb
+    cy_a = ca * ca_ * sb + cy * cb + cn * sa * sb
+    cz = cn * ca_ - ca * sa
+    return cx, cy_a, cz
 
 
 def atmosphere(altitude: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -137,9 +160,8 @@ class Aero:
         rho, son = atmosphere(sortie["altitude"].to_numpy(dtype=float))
         sortie["vitesse"] = sortie["mach"] * son
         sortie["pdyn"] = 0.5 * rho * sortie["vitesse"] ** 2
-        a = np.radians(sortie["alpha"])
-        sortie["Cz"] = sortie["CN"] * np.cos(a) - sortie["CA"] * np.sin(a)
-        sortie["Cx"] = sortie["CN"] * np.sin(a) + sortie["CA"] * np.cos(a)
+        sortie["Cx"], sortie["Cy_aero"], sortie["Cz"] = axes_aerodynamiques(
+            sortie["CA"], sortie["CY"], sortie["CN"], sortie["alpha"], sortie["beta"])
         sortie["finesse"] = sortie["Cz"] / sortie["Cx"].where(sortie["Cx"] != 0.0)
         if n_tirage is None:
             sortie.index = entrees.index

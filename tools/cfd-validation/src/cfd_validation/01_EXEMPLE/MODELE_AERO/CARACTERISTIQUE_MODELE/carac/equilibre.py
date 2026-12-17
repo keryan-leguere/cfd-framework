@@ -33,12 +33,20 @@ la butée **exacte** (``a_la_butee``) : avec le palier, la seule interpolation d
 équilibre par Mach suffit et l'altitude n'entre que par la pression dynamique. Sinon l'équilibre
 est refait à chaque altitude ; ``_par_altitude`` fait le lien entre les deux cas.
 
-**Facteur de charge** ``nz = q·S·CN_eq / (m·g0)`` : la force normale équilibrée rapportée au poids.
+**Facteur de charge** ``nz = Fz_a / (m·g0) = q·S·Cz_eq / (m·g0)`` : la **portance** équilibrée — l'effort
+aérodynamique selon z du repère aérodynamique (``aero.axes_aerodynamiques``) — rapportée au poids. Pas la force
+normale : ``Cz = CN·cosα − CA·sinα`` diffère de ``CN`` dès qu'il y a de l'incidence. La poussée n'y entre pas
+(facteur de charge aérodynamique).
 
 **nz max équilibré** : le plus grand ``nz_eq`` sur les α ≥ 0 équilibrés, dans les butées et dans le
 domaine du modèle. ``limite`` dit ce qui l'arrête.
 
-**Palier** : ``nz = 1``, soit ``CN_eq = m·g0 / (q·S)`` ; α et braquages interpolés sur la courbe équilibrée,
+**Plages d'équilibre** : à un Mach donné, Cm(α) peut recouper zéro plusieurs fois (``croisements``) et les
+incidences tenues former plusieurs plages, 0 à 10° puis 20 à 30° (``plages``). ``plage_principale`` ne garde
+que celle qui contient l'α tenu le plus proche de 0 : la seule qu'on rejoint sans traverser une zone non
+équilibrable. ``rompre`` coupe les courbes tracées en fonction d'un résultat (δm_eq, nz_eq…) entre deux plages.
+
+**Palier** : ``nz = 1``, soit ``Cz_eq = m·g0 / (q·S)`` ; α et braquages interpolés sur la courbe équilibrée,
 point à la butée compris. Inatteignable : ``Equilibre = NON``, la colonne que ``batch_carto`` hachure.
 """
 
@@ -248,7 +256,7 @@ def equilibrer(aero: Any, base: Mapping[str, Any], machs: Sequence[float] | np.n
         eq["alpha_eq"] = eq["alpha"]
         eq["Equilibre"] = np.where(ok, "OUI", np.where(dedans, "NON", "HORS"))
         eq["dans_butee"] = ok & (charge_des_gouvernes(eq, butees) <= 1.0 + 1e-9)
-        for c in ("CN", "CA", "CY", "Cz", "Cx", "finesse", *MOMENTS):
+        for c in ("CN", "CA", "CY", "Cz", "Cx", "Cy_aero", "finesse", *MOMENTS):
             eq[f"{c}_eq"] = eq[c].where(ok)
         blocs.append(eq)
     sortie = pd.concat(blocs, ignore_index=True)
@@ -288,21 +296,24 @@ def pression_dynamique(aero: Any, machs: np.ndarray, altitudes: np.ndarray) -> p
 
 
 def facteur_de_charge(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float) -> pd.DataFrame:
-    """``nz_eq`` aux altitudes de ``q`` : une ligne par (Mach, α, altitude)."""
+    """``nz_eq = q·S·Cz_eq/(m·g0)`` aux altitudes de ``q`` : une ligne par (Mach, α, altitude), dans l'ordre de ``eq``."""
     d = _par_altitude(eq, q)
-    d["nz_eq"] = d["pdyn"] * s_ref * d["CN_eq"] / (config.masse * G0)
+    d["nz_eq"] = d["pdyn"] * s_ref * d["Cz_eq"] / (config.masse * G0)
     return d
 
 
 def _groupes(eq: pd.DataFrame) -> tuple[list[str], Any]:
-    """Les clés d'une courbe équilibrée en α (Mach, et l'altitude si ``eq`` en a plusieurs), et ses groupes."""
+    """Les clés d'une courbe équilibrée en α (Mach, et l'altitude ou β si ``eq`` en a plusieurs), et ses groupes."""
     cles = ["mach", "altitude"] if eq["altitude"].nunique() > 1 else ["mach"]
+    if "beta" in eq and eq["beta"].nunique() > 1:
+        cles.append("beta")
     return cles, eq.groupby(cles, sort=True)
 
 
 def manoeuvrabilite(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float, nz_admissible: float | None,
                     butees: Mapping[str, float | None] | float | None = None) -> pd.DataFrame:
-    """nz max équilibré, son α et ses braquages, et ce qui le limite, par (Mach, altitude).
+    """nz max équilibré (la plus grande portance équilibrée ``Cz_eq``), son α et ses braquages, et ce qui le limite,
+    par (Mach, altitude).
 
     Limité par une butée, le point est pris à la butée exacte (``a_la_butee``) : sinon nz max
     avancerait par marches d'un pas d'α et les iso-lignes des cartes seraient en escalier.
@@ -312,32 +323,33 @@ def manoeuvrabilite(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float
     for valeurs, groupe in groupes:
         ici = dict(zip(cles, valeurs if isinstance(valeurs, tuple) else (valeurs,)))
         groupe = groupe[groupe["alpha"] >= 0.0].sort_values("alpha").reset_index(drop=True)
-        bon = (groupe["dans_butee"] & groupe["dans_domaine"] & np.isfinite(groupe["CN_eq"])).to_numpy()
+        bon = (groupe["dans_butee"] & groupe["dans_domaine"] & np.isfinite(groupe["Cz_eq"])).to_numpy()
         if not bon.any():
             # tout le Mach hors domaine du modèle (une table non couverte) n'est pas « non équilibrable »
             limite = "hors domaine" if not groupe["dans_domaine"].any() else "aucun équilibre"
-            lignes.append({**ici, "CN_eq_max": np.nan, "alpha_eq_max": np.nan, "limite": limite,
+            lignes.append({**ici, "Cz_eq_max": np.nan, "CN_eq_max": np.nan, "alpha_eq_max": np.nan, "limite": limite,
                            **{f"{g}_eq_max": np.nan for g in GOUVERNES}})
             continue
-        i = int(np.argmax(np.where(bon, groupe["CN_eq"].to_numpy(dtype=float), -np.inf)))
+        i = int(np.argmax(np.where(bon, groupe["Cz_eq"].to_numpy(dtype=float), -np.inf)))
         point: Mapping[str, Any] = groupe.iloc[i]
         bord = a_la_butee(groupe, butees)
-        if bord is not None and bord["CN_eq"] > point["CN_eq"]:
+        if bord is not None and bord["Cz_eq"] > point["Cz_eq"]:
             point, limite = bord, "butée"
         elif i + 1 == len(groupe):
             limite = "incidence max de l'étude"
         elif bon[i + 1]:
-            limite = "CN max"
+            limite = "portance max"
         else:
             suivant = groupe.iloc[i + 1]
             limite = ("domaine" if not suivant["dans_domaine"] else "butée" if suivant["Equilibre"] == "OUI"
                       else "aucun équilibre au-delà")
-        lignes.append({**ici, "CN_eq_max": float(point["CN_eq"]), "alpha_eq_max": float(point["alpha"]), "limite": limite,
+        lignes.append({**ici, "Cz_eq_max": float(point["Cz_eq"]), "CN_eq_max": float(point["CN_eq"]),
+                       "alpha_eq_max": float(point["alpha"]), "limite": limite,
                        **{f"{g}_eq_max": float(point[f"{g}_eq"]) if f"{g}_eq" in groupe else np.nan for g in GOUVERNES}})
     d = pd.DataFrame(lignes).merge(q, on=cles)
-    d["nz_eq_max"] = d["pdyn"] * s_ref * d["CN_eq_max"] / (config.masse * G0)
+    d["nz_eq_max"] = d["pdyn"] * s_ref * d["Cz_eq_max"] / (config.masse * G0)
     # « NON » = non équilibrable (hachuré par batch_carto) ; « HORS » = hors domaine, case « non calculée »
-    d["Equilibre"] = np.where(np.isfinite(d["CN_eq_max"]), "OUI",
+    d["Equilibre"] = np.where(np.isfinite(d["Cz_eq_max"]), "OUI",
                               np.where(d["limite"] == "hors domaine", "HORS", "NON"))
     d["configuration"] = config.nom
     if nz_admissible is not None:
@@ -398,7 +410,7 @@ def palier(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float,
            butees: Mapping[str, float | None] | float | None = None) -> pd.DataFrame:
     """Vol en palier (nz = 1) : α, braquages, Cx, finesse, traînée à chaque (Mach, altitude).
 
-    La plus petite incidence qui donne le CN requis, entre deux points atteignables voisins (le point
+    La plus petite incidence qui donne la portance requise ``Cz_requis = m·g0/(q·S)``, entre deux points atteignables voisins (le point
     à la butée exacte compris).
     """
     tenus = atteignable(eq, butees)
@@ -413,17 +425,17 @@ def palier(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float,
     lignes = []
     for p in q.sort_values(["mach", "altitude"]).itertuples():
         requis = config.masse * G0 / (p.pdyn * s_ref) if p.pdyn > 0.0 else np.inf
-        ligne = {"mach": p.mach, "altitude": p.altitude, "pdyn": p.pdyn, "vitesse": p.vitesse, "CN_requis": requis,
+        ligne = {"mach": p.mach, "altitude": p.altitude, "pdyn": p.pdyn, "vitesse": p.vitesse, "Cz_requis": requis,
                  **dict.fromkeys((*colonnes.values(), "finesse_palier", "trainee_palier"), np.nan)}
         cle = (p.mach, p.altitude)[: len(cles)]
         g = par_point.get(cle)
-        cn = g["CN_eq"].to_numpy(dtype=float) if g is not None else np.array([])
+        cz = g["Cz_eq"].to_numpy(dtype=float) if g is not None else np.array([])
         a = g["alpha"].to_numpy(dtype=float) if g is not None else np.array([])
-        encadre = [i for i in range(len(cn) - 1) if cn[i] <= requis <= cn[i + 1] and cn[i] < cn[i + 1]
+        encadre = [i for i in range(len(cz) - 1) if cz[i] <= requis <= cz[i + 1] and cz[i] < cz[i + 1]
                    and not np.any((refusees[cle] > a[i]) & (refusees[cle] < a[i + 1]))]
         if encadre and g is not None:
             i = min(encadre, key=lambda i, a=a: abs(a[i]))  # type: ignore[misc]
-            f = (requis - cn[i]) / (cn[i + 1] - cn[i])
+            f = (requis - cz[i]) / (cz[i + 1] - cz[i])
             for col, sortie in colonnes.items():
                 v0, v1 = float(g[col].iloc[i]), float(g[col].iloc[i + 1])
                 ligne[sortie] = v0 + f * (v1 - v0)
@@ -452,10 +464,148 @@ def gains(eq: pd.DataFrame, config: Any, q: pd.DataFrame, s_ref: float, *, alpha
         bas = min(g.index, key=abs)
         haut = min((a for a in g.index if a > bas), key=lambda a: abs(a - alpha_lin), default=bas)
         d_dm = float(g["dm_eq"][haut]) - float(g["dm_eq"][bas])
-        d_cn = float(g["CN_eq"][haut]) - float(g["CN_eq"][bas])
+        d_cz = float(g["Cz_eq"][haut]) - float(g["Cz_eq"][bas])
         lignes.append({**ici, "dalpha_ddm": (haut - bas) / d_dm if d_dm else np.nan,
-                       "dCN_ddm": d_cn / d_dm if d_dm else np.nan})
+                       "dCz_ddm": d_cz / d_dm if d_dm else np.nan})
     d = pd.DataFrame(lignes).merge(q, on=cles)
-    d["dnz_ddm"] = d["pdyn"] * s_ref * d["dCN_ddm"] / (config.masse * G0)
+    d["dnz_ddm"] = d["pdyn"] * s_ref * d["dCz_ddm"] / (config.masse * G0)
     d["configuration"] = config.nom
     return d
+
+
+# -- plusieurs plages d'équilibre --------------------------------------------------------
+
+
+def tenus(eq: pd.DataFrame) -> np.ndarray:
+    """Les points équilibrés que la fusée peut tenir : dans les butées et dans le domaine du modèle."""
+    return cast(np.ndarray, (eq["dans_butee"].astype(bool) & eq["dans_domaine"].astype(bool)).to_numpy())
+
+
+def _cle(valeurs: Any) -> tuple[Any, ...]:
+    return valeurs if isinstance(valeurs, tuple) else (valeurs,)
+
+
+def _series(rangs: np.ndarray) -> list[tuple[int, int]]:
+    """Les séries de ``True`` consécutifs d'un masque : ``[(début, fin inclusive), …]``."""
+    series, debut = [], None
+    for i, v in enumerate(rangs):
+        if v and debut is None:
+            debut = i
+        elif not v and debut is not None:
+            series.append((debut, i - 1))
+            debut = None
+    if debut is not None:
+        series.append((debut, len(rangs) - 1))
+    return series
+
+
+def plages(eq: pd.DataFrame) -> pd.DataFrame:
+    """Les plages d'incidences tenues (``tenus``), par (Mach[, altitude]) : une ligne par plage.
+
+    Colonnes : les clés, ``plage`` (1, 2… par α croissant), ``alpha_debut``, ``alpha_fin`` (nœuds de la grille
+    d'α, sans interpolation à la butée), ``points``, et ``plages`` (leur nombre à ce point de vol).
+    """
+    cles, groupes = _groupes(eq)
+    lignes = []
+    for valeurs, g in groupes:
+        g = g.sort_values("alpha")
+        a = g["alpha"].to_numpy(dtype=float)
+        runs = _series(tenus(g))
+        for k, (i, j) in enumerate(runs, start=1):
+            lignes.append({**dict(zip(cles, _cle(valeurs))), "plage": k, "alpha_debut": a[i], "alpha_fin": a[j],
+                           "points": j - i + 1, "plages": len(runs)})
+    return pd.DataFrame(lignes, columns=[*cles, "plage", "alpha_debut", "alpha_fin", "points", "plages"])
+
+
+def plage_principale(eq: pd.DataFrame) -> pd.DataFrame:
+    """``eq`` réduit à la **plage principale** de chaque point de vol : celle qui contient l'α tenu le plus proche de 0.
+
+    C'est la seule plage qu'une fusée rejoint depuis le vol à incidence nulle sans traverser d'incidence
+    qu'elle ne peut pas équilibrer. Ailleurs, un point équilibré devient ``Equilibre = NON`` (blocage « hors de
+    la plage principale ») et perd ses grandeurs « _eq » — sauf le premier nœud au-delà de chaque bout de la
+    plage quand il est équilibré hors butée : c'est lui qui situe la butée exacte (``a_la_butee``).
+    """
+    sortie = eq.copy()
+    colonnes_eq = [c for c in sortie.columns if c.endswith("_eq") and c != "alpha_eq"]
+    _, groupes = _groupes(sortie)
+    for _, g in groupes:
+        g = g.sort_values("alpha")
+        t = tenus(g)
+        if not t.any():
+            continue
+        a = g["alpha"].to_numpy(dtype=float)
+        runs = _series(t)
+        i, j = min(runs, key=lambda r: float(np.min(np.abs(a[r[0]:r[1] + 1]))))
+        garde = np.zeros(len(g), dtype=bool)
+        garde[i:j + 1] = True
+        ok = (g["Equilibre"] == "OUI").to_numpy()
+        for bord in (i - 1, j + 1):  # le nœud voisin, équilibré au-delà de la butée : il encadre la butée
+            if 0 <= bord < len(g) and ok[bord] and not t[bord]:
+                garde[bord] = True
+        coupes = g.index[ok & ~garde]
+        if len(coupes):
+            sortie.loc[coupes, colonnes_eq] = np.nan
+            sortie.loc[coupes, "Equilibre"] = "NON"
+            sortie.loc[coupes, "blocage"] = "hors de la plage principale"
+            sortie.loc[coupes, "dans_butee"] = False
+    return sortie
+
+
+def rompre(t: pd.DataFrame, refus: pd.DataFrame) -> pd.DataFrame:
+    """``t`` trié par α dans chaque point de vol, et **coupé** là où ``refus`` a un α entre deux de ses lignes.
+
+    La coupure est une ligne vide (NaN, sauf les clés du point de vol, la configuration et les entrées du modèle
+    constantes sur la courbe — la recette d'un recalcul depuis le site les lit) : une courbe tracée dans l'ordre
+    (``keep_order``) s'y interrompt au lieu de relier deux plages d'équilibre par-dessus une zone sans équilibre.
+    ``refus`` : les points du même calcul qui ne sont pas dans ``t`` (clés et ``alpha``).
+    """
+    from .aero import NOMS
+
+    gardees = {*NOMS} - {"alpha"}
+    if t.empty:
+        return t
+    cles = [c for c in ("mach", "altitude", "beta") if c in t.columns and c in refus.columns]
+    refuses = {_cle(k): g["alpha"].to_numpy(dtype=float) for k, g in refus.groupby(cles)} if len(refus) else {}
+    morceaux = []
+    for valeurs, g in t.groupby(cles, sort=False):
+        g = g.sort_values("alpha", kind="stable")
+        a, r = g["alpha"].to_numpy(dtype=float), refuses.get(_cle(valeurs), np.array([]))
+        coupe = [k for k in range(len(a) - 1) if np.any((r > a[k]) & (r < a[k + 1]))]
+        if not coupe:
+            morceaux.append(g)
+            continue
+        vide = {c: (g[c].iloc[0] if c in (*cles, "configuration") or (c in gardees and g[c].nunique(dropna=False) == 1)
+                    else np.nan) for c in g.columns}
+        debut = 0
+        for k in coupe:
+            morceaux += [g.iloc[debut:k + 1], pd.DataFrame([vide])]
+            debut = k + 1
+        morceaux.append(g.iloc[debut:])
+    return pd.concat(morceaux, ignore_index=True)
+
+
+def croisements(polaires: pd.DataFrame, moment: str = "Cm", gouverne: str = "dm",
+                colonnes: Sequence[str] = ("CN",)) -> pd.DataFrame:
+    """Les incidences où ``moment`` s'annule, braquage ``gouverne`` fixé : **chaque** passage par zéro.
+
+    ``polaires`` : (Mach[, altitude], braquage, α) → moment. Une ligne par passage : les clés, le braquage,
+    ``alpha`` (interpolé linéairement dans l'intervalle où le moment change de signe, ou le nœud où il est nul),
+    ``sens`` (+1 : le moment croît avec α, équilibre instable ; −1 : stable) et ``colonnes`` interpolées au même
+    point. Ce sont les incidences d'équilibre à ce braquage : elles tombent sur la courbe δm_eq(α).
+    """
+    cles = [c for c in ("mach", "altitude") if c in polaires.columns and polaires[c].nunique() > 1] or ["mach"]
+    lignes = []
+    for valeurs, g in polaires.groupby([*cles, gouverne], sort=True):
+        g = g.sort_values("alpha")
+        a, m = g["alpha"].to_numpy(dtype=float), g[moment].to_numpy(dtype=float)
+        autres = {c: g[c].to_numpy(dtype=float) for c in colonnes}
+        ici = dict(zip([*cles, gouverne], _cle(valeurs)))
+        for k in range(len(a)):
+            if m[k] == 0.0:
+                pente = (m[min(k + 1, len(a) - 1)] - m[max(k - 1, 0)])
+                lignes.append({**ici, "alpha": a[k], "sens": float(np.sign(pente)), **{c: v[k] for c, v in autres.items()}})
+            elif k + 1 < len(a) and np.isfinite(m[k]) and np.isfinite(m[k + 1]) and m[k] * m[k + 1] < 0.0:
+                f = m[k] / (m[k] - m[k + 1])
+                lignes.append({**ici, "alpha": a[k] + f * (a[k + 1] - a[k]), "sens": float(np.sign(m[k + 1] - m[k])),
+                               **{c: v[k] + f * (v[k + 1] - v[k]) for c, v in autres.items()}})
+    return pd.DataFrame(lignes, columns=[*cles, gouverne, "alpha", "sens", *colonnes])

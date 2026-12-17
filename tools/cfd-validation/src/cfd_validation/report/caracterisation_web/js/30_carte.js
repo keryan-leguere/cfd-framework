@@ -103,6 +103,7 @@
 
   /**
    * spec = { largeur, hauteur, G, niveaux, signe, palette, x: {titre}, y: {titre}, isos: [{ v, texte }],
+   *          champs: [{ G, niveaux, textes, classe }],   iso-lignes d'un AUTRE champ sur les mêmes axes (iso-q∞)
    *          curseur: { x, y }, zones: [{ x0, x1, texte }], hors: 'texte', epingles: [{ x, y, n, texte }] }
    */
   CFDI.carte = function (spec) {
@@ -131,8 +132,8 @@
       o.push('<path d="' + d + '" fill="' + c + '" stroke="' + c + '" stroke-width="0.7"/>');
     });
     var poses = [];
-    function tracer(niveau, classe, texte) {
-      CFDI.isolignes(G, niveau).forEach(function (l) {
+    function tracer(niveau, classe, texte, grille) {
+      CFDI.isolignes(grille || G, niveau).forEach(function (l) {
         var p = l.map(function (q) { return [r(ex(q[0])), r(ey(q[1]))]; }), s = 0;
         o.push('<path class="' + classe + '" d="M' + p.map(function (q) { return q.join(' '); }).join('L') + '"/>');
         for (var i = 1; i < p.length; i++) s += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
@@ -149,6 +150,9 @@
     }
     (spec.isos || []).forEach(function (i) { tracer(i.v, 'iso-remarquable', i.texte || CFDI.nb(i.v)); });
     N.slice(1, n).forEach(function (v) { tracer(v, 'iso', CFDI.nb(v)); });
+    (spec.champs || []).forEach(function (c) {
+      c.niveaux.forEach(function (v, k) { tracer(v, c.classe || 'iso-champ', (c.textes || [])[k] || CFDI.nb(v), c.G); });
+    });
     if (spec.curseur) {
       o.push('<line class="curseur" x1="' + r(ex(spec.curseur.x)) + '" y1="' + y1 + '" x2="' + r(ex(spec.curseur.x)) + '" y2="' + y0 + '"/>' +
              '<line class="curseur" x1="' + x0 + '" y1="' + r(ey(spec.curseur.y)) + '" x2="' + x1 + '" y2="' + r(ey(spec.curseur.y)) + '"/>');

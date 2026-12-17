@@ -27,7 +27,7 @@ PILOTES = {"alpha": "N", "beta": "Y", "dm": "m", "dn": "n", "dl": "l"}
 DEMANDE = {
     **{c: (e,) for e, c in EFFORTS.items()}, "CA0": ("A",),
     "Clp": ("l",), "CYr": ("Y", "n"), "Cmq": ("m",), "CNq": ("N", "m"), "Cnr": ("n",), "Cmap": ("m",), "Cnbp": ("n",),
-    "Cz": ("N",), "Cx": ("N",), "finesse": ("N",), "x_cp": ("N", "m"), "dCm_dm": ("m",),
+    "Cz": ("N",), "Cx": ("N",), "Cy_aero": ("Y",), "finesse": ("N",), "x_cp": ("N", "m"), "dCm_dm": ("m",),
     "CNa": ("N",), "Cma": ("m",), "x_foyer": ("N", "m"), "marge": ("N", "m"), "Cmdm": ("m",), "CNdm": ("N", "m"),
     "CYb": ("Y",), "Cnb": ("n",), "marge_route": ("Y", "n"), "x_foyer_route": ("Y", "n"), "Clb": ("Y", "l"),
     "Cndn": ("n",), "Cldl": ("l",),

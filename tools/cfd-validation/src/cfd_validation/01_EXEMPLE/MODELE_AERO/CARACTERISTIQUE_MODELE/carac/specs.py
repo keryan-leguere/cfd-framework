@@ -118,8 +118,9 @@ CNQ = Y("CNq", "Force normale due au tangage", r"$C_{N_q}$", "1/rad", carte=SIGN
 CNR = Y("Cnr", "Amortissement en lacet", r"$C_{n_r}$", "1/rad", carte=SIGNE)
 CMAP = Y("Cmap", "Amortissement temporel en tangage", r"$C_{m_{\dot\alpha}}$", "1/rad", carte=SIGNE)
 CNBP = Y("Cnbp", "Amortissement temporel en lacet", r"$C_{n_{\dot\beta}}$", "1/rad", carte=SIGNE)
-CZ_AERO = Y("Cz", "Coefficient de portance", r"$C_z$")
-CX_AERO = Y("Cx", "Coefficient de traînée", r"$C_x$")
+CZ_AERO = Y("Cz", "Coefficient de portance (axes aérodynamiques)", r"$C_z$")
+CX_AERO = Y("Cx", "Coefficient de traînée (axes aérodynamiques)", r"$C_x$")
+CY_AERO = Y("Cy_aero", "Force latérale (axes aérodynamiques)", r"$C_{y,a}$")
 FINESSE = Y("finesse", "Finesse", r"$f = C_z / C_x$")
 DCM_DM = Y("dCm_dm", "Incrément de moment de tangage du braquage", r"$\Delta C_m$", carte=SIGNE)
 XCP = Y("x_cp", "Position du centre de poussée", r"$x_{CP}$", "m")
@@ -127,12 +128,12 @@ XCP = Y("x_cp", "Position du centre de poussée", r"$x_{CP}$", "m")
 #: Tous les coefficients de la forme standard, dans l'ordre du modèle, puis ceux des axes aérodynamiques.
 COEFFICIENTS = {"CA": CA, "CN": CN, "CY": CY, "Cl": CL_ROULIS, "Cm": CM, "Cn": CNL,
                 "Clp": CLP, "CYr": CYR, "Cmq": CMQ_SEUL, "CNq": CNQ, "Cnr": CNR, "Cmap": CMAP, "Cnbp": CNBP}
-AXES_AERO = {"Cz": CZ_AERO, "Cx": CX_AERO, "finesse": FINESSE}
+AXES_AERO = {"Cz": CZ_AERO, "Cx": CX_AERO, "Cy_aero": CY_AERO, "finesse": FINESSE}
 #: Le groupe de chaque grandeur, pour ranger les boutons du site.
 GROUPES = {**dict.fromkeys(("CA", "CA0", "CN", "CY", "Cl", "Cm", "Cn"), "Coefficients statiques"),
            **dict.fromkeys(("Clp", "CYr", "Cmq", "CNq", "Cnr"), "Amortissements"),
            **dict.fromkeys(("Cmap", "Cnbp"), "Amortissements temporels"),
-           **dict.fromkeys(("Cz", "Cx", "finesse"), "Axes aérodynamiques"),
+           **dict.fromkeys(("Cz", "Cx", "Cy_aero", "finesse"), "Axes aérodynamiques"),
            **dict.fromkeys(("alpha_eq", "dl_eq", "dm_eq", "dn_eq", "CY_eq", "CA_eq", "CN_eq", "Cz_eq", "Cx_eq", "finesse_eq"), "Équilibre"),
            "dCm_dm": "Effet du braquage"}
 #: Le groupe des coefficients que ``modele.coefficients_en_plus`` ajoute.

@@ -54,7 +54,7 @@ DOSSIER_WEB = Path(__file__).resolve().parent / "caracterisation_web"
 SCRIPTS_COMMUNS = ("00_base.js", "20_echelle.js")
 SCRIPTS = ("10_donnees.js", "15_palettes.js", "20_courbes.js", "30_carte.js", "40_silhouette.js", "50_notes.js",
            "60_rapport.js", "70_calcul.js", "75_creer.js", "80_description.js", "90_main.js")
-GENRES = ("courbes", "carte", "poles", "diagramme")
+GENRES = ("courbes", "carte", "poles", "diagramme", "controle")
 
 
 def _propre(valeur: Any, cle: str = "") -> Any:
