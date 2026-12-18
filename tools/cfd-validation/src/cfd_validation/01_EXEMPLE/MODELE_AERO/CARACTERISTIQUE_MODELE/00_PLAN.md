@@ -306,3 +306,52 @@ PDF regardé ; A3, README, INTERFACE, 09_SITE_ANALYSE mis à jour.
 un défaut, corrigé et couvert par un test de bout en bout (`test_pitch_up_deux_plages_plage_principale_de_bout_en_bout`) :
 les plages écartées étaient rangées dans `DataFrame.attrs`, que `pd.concat` compare ; elles sont maintenant
 gardées par l'atelier.
+
+## 9. Point d'application, marge en incidence, points de vol, iso-lignes, Word (2026-12-18)
+
+Ordre de travail : 9.1 → 9.9 ; chaque point avec ses tests, puis contrôle visuel des figures, du site, du PDF et du Word.
+Règle inchangée : une clé absente de `vehicule.yaml` = comportement d'avant ; une donnée fausse = avertissement, jamais un arrêt.
+
+### 9.1 « rgb(…) is not a valid value for color »
+Le site décrit ses couleurs en CSS ; `rendu.py` ne les convertissait que pour les points et les cartes. Un seul
+convertisseur (`rgb()`, `rgba()`, `#rgb`, noms), appliqué à **toutes** les couleurs, repli gris si illisible.
+
+### 9.2 Pied de figure : point d'application et entrées constantes
+`carac/parametres.py` lit dans les tables de chaque famille les entrées du modèle qui ne bougent pas (19 entrées) et
+compose deux lignes en petit, sous le cadre (crochet `habillage.Pied`, courbes et cartes ; planches faites à la main) :
+« Moments réduits au CDG : x_G = −3 650 mm (Décollage)… » sur toute figure de moment, et « Entrées constantes : … ».
+Les mêmes textes vont au site, au PDF et au Word. Une table sans les 19 entrées (dérivées) les reçoit de l'atelier.
+
+### 9.3 Centre de poussée en calibres
+`mdx_cp = −(x_CP − x_G)/L_ref` (= −Cm/CN), positif quand la poussée s'applique derrière le CDG ; première grandeur
+de la famille, x_CP en m gardé à côté.
+
+### 9.4 Marge statique et foyer **en incidence**
+Avant : une différence centrée à α = 0 seulement (± 0,5°), une valeur par Mach, aucune moyenne. Elle reste la valeur
+de référence (domaine linéaire), désormais nommée « à α = 0 ». En plus :
+- locale : `−(∂Cm/∂α)/(∂CN/∂α)` à chaque α, braquage fixé (point neutre manche bloqué) → `x_F(α)`, marge(α), carte Mach × α ;
+- à l'équilibre : la même pente prise au point équilibré (δ maintenus) ;
+- bilan : marge à α = 0, minimum local et où, avertissement si elle s'annule en incidence.
+`etude.pas_derivee` (défaut 0,5°) : demi-largeur de la différence centrée. Pas de valeur où ∂CN/∂α ≈ 0.
+
+### 9.5 Points de vol d'une configuration
+`configurations.<C>.points_de_vol: [{nom, mach, altitude}]` → section J : polaires en α, en δm, équilibre en α, à ce
+point seulement ; table des chiffres clés. Repérés sur les cartes Mach × altitude (symbole et nom) et Mach × α (trait).
+
+### 9.6 Iso-lignes et échelle des cartes
+`figures.isolignes: {nz_eq_max: [2, 5]}` et `figures.echelles: {nz_eq_max: [0, 10]}`. Site : liste d'iso-lignes,
+bornes et nombre de bandes de l'échelle, « ajuster à la vue ».
+
+### 9.7 Rapport par section
+Le panier est rangé par section dès l'ajout ; ↑↓ dans la section, et sections déplaçables.
+
+### 9.8 Orthographe
+Hors ligne : correcteur du navigateur (`spellcheck`, `lang=fr`), correcteur de Word (langue fr-FR dans le document), et
+un relecteur intégré (typographie, accents et fautes courantes du domaine) qui **propose**, sans rien changer seul.
+
+### 9.9 Export Word
+`carac/word.py` : .docx écrit avec la bibliothèque standard (`zipfile`, XML) — ni python-docx ni wheel ; docx2python ne
+fait que lire. Styles Titre 1/2, Légende, Normal ; tableaux natifs ; figures 300 dpi ; légendes numérotées (champ SEQ) ;
+sommaire (champ TOC) ; en-tête et pied. `POST api/word`, `--rapport X.json --format docx`.
+
+État au 2026-12-18 : §9 fait en entier, testé (`tests/test_caracteristique_modele.py`, `tests/caracterisation_js/`).

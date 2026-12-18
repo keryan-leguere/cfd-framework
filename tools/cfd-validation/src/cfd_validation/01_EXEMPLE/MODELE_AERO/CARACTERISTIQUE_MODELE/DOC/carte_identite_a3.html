@@ -30,7 +30,7 @@ th { color: var(--gris); font-weight: 600; font-size: 8.7pt } td.n { white-space
 .matrice td, .matrice th { text-align: center; padding: .8mm .4mm } .matrice td:first-child, .matrice th:first-child { text-align: left; white-space: nowrap }
 .oui { color: var(--bleu); font-weight: 700 } .non { color: #aab3bd }
 .sorties { grid-column: 1 / -1 }
-.bandes { display: grid; grid-template-columns: repeat(9, 1fr); gap: 2.4mm } .bandes div { background: var(--fond); border-top: .8mm solid var(--bleu); padding: 1.5mm 1.9mm 1.7mm; font-size: 8.8pt; line-height: 1.3 } .bandes b { display: block; font-size: 10pt; color: var(--nuit); margin-bottom: .5mm; line-height: 1.15 } .bandes b span { color: var(--or); margin-right: .9mm }
+.bandes { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2.4mm } .bandes div { background: var(--fond); border-top: .8mm solid var(--bleu); padding: 1.5mm 1.9mm 1.7mm; font-size: 8.8pt; line-height: 1.3 } .bandes b { display: block; font-size: 10pt; color: var(--nuit); margin-bottom: .5mm; line-height: 1.15 } .bandes b span { color: var(--or); margin-right: .9mm }
 /* verso */
 #eq { display: flex; flex-direction: column; gap: 3mm; justify-content: space-between }
 .def { display: grid; grid-template-columns: 1.15fr 1fr; gap: 6mm; background: var(--fond); border-left: 1.4mm solid var(--or); padding: 2.6mm 4mm }
@@ -67,14 +67,14 @@ python caracteriser.py</pre>
    <tr><td class="k f">--servir</td><td>Sert le site en local : il peut alors appeler le modèle, et garde les notes dans <code>ANNOTATIONS.json</code>.</td></tr>
    <tr><td class="k f">--servir-seul</td><td>Pareil, sans rien recalculer.</td></tr>
    <tr><td class="k f">--silencieux</td><td>Ce que le modèle écrit va dans <code>MODELE.log</code> ; <code>--verbose</code> : à l'écran.</td></tr>
-   <tr><td class="k f">--rapport R.json</td><td>Le PDF d'un rapport composé dans un site ouvert comme fichier.</td></tr>
+   <tr><td class="k f">--rapport R.json</td><td>Le PDF d'un rapport composé dans un site ouvert comme fichier ; <code>--format docx</code> : Word.</td></tr>
    <tr><td class="k f">--formats svg</td><td>Formats des figures (défaut : svg et png).</td></tr>
    <tr><td class="k f">--jobs N</td><td>Processus de tracé (défaut : tous les cœurs).</td></tr>
    <tr><td class="k f">--tolerance T</td><td>Écart admis par le contrôle du modèle.</td></tr>
    <tr><td class="k f">--passer-outre</td><td>Continue malgré une faute de convention.</td></tr></table></section>
-  <section><h2>Le site et le rapport PDF</h2>
+  <section><h2>Le site et le rapport</h2>
    <p><code>SORTIE/CARTE_IDENTITE.html</code> s'ouvre d'un double-clic, sans réseau. Curseurs au point de vol, courbes superposées, écarts, cartes avec coupes, palettes ; copier ou enregistrer les valeurs et l'image. Servi (<code>--servir</code>) : <b>« Créer une figure »</b> dans chaque section.</p>
-   <p><b>Rapport</b> : sous chaque vue, commentaire, épingles et « Ajouter au rapport ». Puis page <b>Rapport PDF</b> : <b>« Créer le PDF »</b> l'écrit sans l'impression du navigateur, en figures cfd-plot.</p></section>
+   <p><b>Rapport</b> : sous chaque vue, commentaire, épingles et « Ajouter au rapport ». Puis page <b>Rapport</b>, rangé par section : <b>PDF ou Word</b>, en figures cfd-plot.</p></section>
  </div>
 
  <div class="col">
@@ -90,6 +90,7 @@ python caracteriser.py</pre>
     izz: 124.0
     ipropu: 1                  <i># propulsion allumée</i>
     pp1: 0.0                   <i># PP1 à PP3, transmis au modèle</i>
+    points_de_vol: [{nom: Montée, mach: 0.8, altitude: 1000}]
 
 <b>gouvernes:</b> {dm: 15, dn: 15, dl: 15}     <i># butées, °</i>
 <b>structure:</b> {nz_max: 3.0}               <i># g admissible</i>
@@ -97,8 +98,7 @@ python caracteriser.py</pre>
 <b>maquette:</b>  {fichier: fusee.stl, unite: mm, axe_nez: "-X"}
 
 <b>etude:</b>                         <i># plage régulière, ou vos valeurs</i>
-  mach:  {de: 0.3, a: 2.0, pas: 0.05}
-  alpha: [-10, -5, -2, 0, 2, 5, 10]</pre>
+  mach: {de: 0.3, a: 2.0, pas: 0.05}</pre>
    <p class="note" style="margin-top:1mm">Chaque section est facultative. S'il en manque une, le script le dit, saute les figures qui en dépendent et va au bout. Les avertissements sont repris dans <code>RESUME.txt</code>.</p></section>
   <section><h2>Les grilles de <span class="f" style="font-size:11pt">etude</span></h2><table>
    <tr><th>Clé</th><th>Ce qu'elle règle</th></tr>
@@ -135,7 +135,7 @@ python caracteriser.py</pre>
    <tr><td><b>voir l'effet de PP1</b> (PP2, PP3)</td><td><code>pp1: [0, 0.5, 1]</code> dans <code>etude</code> ; à défaut, les valeurs des configurations</td></tr>
    <tr><td><b>choisir les <code>iDomai</code> exclus</b></td><td><code>modele: {hors_domaine: 9}</code>, ou <code>[9, 99]</code>, ou <code>[]</code>. Défaut : 0. La liste décide seule : 0 devient valide s'il n'y est pas</td></tr>
    <tr><td><b>brancher mon modèle</b></td><td><code>modele: {source: f.py:calcul_aero, lref: 0.2, sref: 0.0314}</code> ; colonnes dans <code>INTERFACE.md</code></td></tr>
-   <tr><td><b>couleurs, coupes</b></td><td><code>figures: {courbes: viridis, coupes: {alpha: [0, 10]}}</code>, ou vue par vue</td></tr>
+   <tr><td><b>couleurs, iso-lignes</b></td><td><code>figures: {courbes: viridis, isolignes: {nz_eq_max: [1, 2]}}</code> ; aussi <code>coupes</code>, <code>echelles</code></td></tr>
    <tr><td><b>une valeur de Mach de plus</b></td><td>Site servi (<code>--servir</code>), « Calculer d'autres points »</td></tr>
    <tr><td><b>comparer des modèles</b></td><td><code>comparaison: {modeles: {V2: ../../MODELE_AERO_V2}}</code> → <code>SORTIE/COMPARAISON/</code>. <code>donnees: reference</code> : l'aérodynamique seule</td></tr></table></section>
   <section><h2>Lire les figures</h2><table>
@@ -150,12 +150,13 @@ python caracteriser.py</pre>
   <div><b><span>A</span>Identité</b>Silhouette cotée, masses, chiffres clés ; domaines le long du Mach.</div>
   <div><b><span>B</span>Coefficients</b>Les 13, en α, β, Mach ; cartes M × α ; effets de l'altitude et des PP.</div>
   <div><b><span>C</span>Gouvernes</b>Coefficients en δm, δn, δl ; polaires par braquage ; ΔCm(M, δm).</div>
-  <div><b><span>D</span>Stabilité</b>Foyer, marges statique et de route, centre de poussée.</div>
+  <div><b><span>D</span>Stabilité</b>Foyer, marges (à α = 0, selon α, route), −ΔX_CP.</div>
   <div><b><span>E</span>Équilibrage</b>Braquages d'équilibre, polaire équilibrée, gains, dérapage, planches de contrôle.</div>
   <div><b><span>F</span>Manœuvre</b>nz max sur M × Z et iso-q∞, palier, polaires en nz lues à nz = 1.</div>
   <div><b><span>G</span>Dynamique</b>Oscillations d'incidence et de lacet, roulis, pôles.</div>
-  <div><b><span>H</span>Performances</b>Traînée et poussée, finesse max, Breguet, planée, Δv.</div>
+  <div><b><span>H</span>Perfo.</b>Traînée et poussée, finesse max, Breguet, planée, Δv.</div>
   <div><b><span>I</span>Dispersions</b>Polaires avec le faisceau des tirages et la bande ± σ.</div>
+  <div><b><span>J</span>Points de vol</b>Polaires et équilibre de chaque configuration là où elle vole.</div>
  </div></section>
 </main></section>
 
@@ -179,7 +180,8 @@ python caracteriser.py</pre>
   <section><h2>Stabilité et modes</h2><table>
    <tr><td class="k">Dérivées</td><td>différences centrées de ± 0,5° autour de α = β = 0, braquages nuls</td></tr>
    <tr><td class="k">Foyer</td><td>x<sub>F</sub> = x<sub>G</sub> + L·Cmα / CNα</td></tr>
-   <tr><td class="k">Marge statique</td><td>(x<sub>G</sub> − x<sub>F</sub>) / L = −Cmα / CNα ; <b>positive : stable</b></td></tr>
+   <tr><td class="k">Marge statique</td><td>(x<sub>G</sub> − x<sub>F</sub>) / L = −Cmα / CNα ; <b>positive : stable</b>. À α = 0, sans moyenne ; locale MS(α) : mêmes pentes prises à α</td></tr>
+   <tr><td class="k">−ΔX<sub>CP</sub></td><td>−Cm / CN, en calibres ; positif : derrière le CDG</td></tr>
    <tr><td class="k">Marge de route</td><td>−Cnβ / CYβ, même lecture</td></tr>
    <tr><td class="k">Modes</td><td>matrice 2 × 2 en (α, q), puis (β, r) : ω<sub>n</sub>² = det A, ζ = −tr A / 2ω<sub>n</sub></td></tr>
    <tr><td class="k">Roulis</td><td>τ = −2V·Ixx / (q·S·L²·Clp)</td></tr></table></section>

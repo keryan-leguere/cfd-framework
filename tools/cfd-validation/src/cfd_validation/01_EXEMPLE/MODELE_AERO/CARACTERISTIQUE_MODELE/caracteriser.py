@@ -10,6 +10,7 @@
     python caracteriser.py --controler            # le modèle respecte-t-il la forme standard ? rien d'autre
     python caracteriser.py --site-seul --servir   # le site, servi en local : calculer depuis le navigateur
     python caracteriser.py --servir-seul          # sert la SORTIE déjà écrite, avec le modèle derrière
+    python caracteriser.py --rapport RAPPORT.json --format pdf docx   # en PDF, en Word (modifiable)
     python caracteriser.py --rapport RAPPORT.json # le PDF d'un rapport composé dans le site, en figures cfd-plot
     python caracteriser.py --silencieux           # sans ce que le modèle écrit à l'écran (gardé dans SORTIE/MODELE.log)
     python caracteriser.py --comparer V2=/chemin/MODELE_AERO_V2    # ce modèle face à un ou plusieurs autres
@@ -85,9 +86,9 @@ from rich.table import Table  # noqa: E402
 console = Console(highlight=False)
 
 #: Ordre de calcul : l'identité (A) en dernier, elle reprend les chiffres des autres.
-ORDRE = ("B", "C", "D", "E", "F", "G", "H", "I", "A")
+ORDRE = ("B", "C", "D", "E", "F", "G", "H", "I", "J", "A")
 METHODES = {"A": "identite", "B": "polaires", "C": "gouvernes", "D": "stabilite", "E": "equilibrage",
-            "F": "manoeuvrabilite", "G": "dynamique", "H": "performances", "I": "dispersions"}
+            "F": "manoeuvrabilite", "G": "dynamique", "H": "performances", "I": "dispersions", "J": "points_de_vol"}
 DOSSIERS = {d[0][0]: d[0] for d in SECTIONS}
 
 
@@ -103,7 +104,7 @@ def analyseur() -> argparse.ArgumentParser:
                    help=f"écart relatif admis par le contrôle de la forme standard (défaut : {contrat.TOLERANCE:g})")
     p.add_argument("--sortie", type=Path, default=ICI / "SORTIE", help="dossier des figures (défaut : SORTIE/)")
     p.add_argument("--sections", nargs="+", metavar="X", choices=list(METHODES), default=list(METHODES),
-                   help="sections à produire, parmi A … I (défaut : toutes)")
+                   help="sections à produire, parmi A … J (défaut : toutes)")
     p.add_argument("--rapide", action="store_true", help="grilles clairsemées, gouvernes aux braquages min, nul et max : un essai en une minute")
     p.add_argument("--jobs", type=int, default=-1, help="processus de tracé (−1 : tous les cœurs)")
     p.add_argument("--formats", nargs="+", default=["svg", "png"], help="formats des figures (svg, png, pdf…)")
@@ -117,6 +118,8 @@ def analyseur() -> argparse.ArgumentParser:
     p.add_argument("--servir-seul", action="store_true", help="sert la SORTIE déjà écrite, avec le modèle, sans rien recalculer")
     p.add_argument("--rapport", type=Path, metavar="JSON", default=None,
                    help="écrit le PDF d'un rapport composé dans le site (« Enregistrer la description »), sans modèle ni calcul")
+    p.add_argument("--format", nargs="+", choices=("pdf", "docx"), default=["pdf"], metavar="FORMAT",
+                   help="avec --rapport : pdf (défaut), docx (Word, modifiable), ou les deux : --format pdf docx")
     p.add_argument("--comparer", nargs="+", metavar="[NOM=]DOSSIER", default=None,
                    help="autres modèles à comparer à celui-ci : des dossiers MODELE_AERO (ou leur vehicule.yaml) ; "
                         "remplace comparaison.modeles de vehicule.yaml")
@@ -151,21 +154,27 @@ def silence_de(declare: Any, args: argparse.Namespace) -> Silence:
 
 
 def ecrire_rapport(args: argparse.Namespace, debut: float) -> int:
-    """``--rapport`` : la description enregistrée par le site → SORTIE/RAPPORT.pdf."""
+    """``--rapport`` : la description enregistrée par le site → SORTIE/RAPPORT.pdf, SORTIE/RAPPORT.docx."""
     import json
 
-    from carac import rapport
-    from carac.serveur import RAPPORT
+    from carac import rapport, word
+    from carac.serveur import RAPPORT, WORD
 
-    sortie = args.sortie / RAPPORT
+    ecrits = []
     try:
+        description = json.loads(args.rapport.read_text(encoding="utf-8"))
         with console.status("Rapport…") as etat:
-            pages = rapport.ecrire(json.loads(args.rapport.read_text(encoding="utf-8")), sortie,
-                                   lambda i, n, nom: etat.update(f"Vue {i}/{n} : {escape(nom)}"))
+            for module, nom_fichier, quoi in ((rapport, RAPPORT, "pages"), (word, WORD, "figures")):
+                if Path(nom_fichier).suffix[1:] not in args.format:
+                    continue
+                n = module.ecrire(description, args.sortie / nom_fichier,
+                                  lambda i, total, nom: etat.update(f"Vue {i}/{total} : {escape(nom)}"))
+                ecrits.append(f"{args.sortie / nom_fichier} : {n} {quoi}")
     except (OSError, UnicodeDecodeError, ValueError) as erreur:
         console.print(f"[red]{escape(str(args.rapport))} : {escape(str(erreur))}[/]")
         return 1
-    console.print(f"[green]✓[/] {sortie} : {pages} pages, {duree(time.time() - debut)}")
+    for ligne in ecrits:
+        console.print(f"[green]✓[/] {ligne}, {duree(time.time() - debut)}")
     return 0
 
 
@@ -285,6 +294,9 @@ def executer(args: argparse.Namespace, debut: float) -> int:
         console.print(tableau)
     for col in sorted(set(v.coupes) - set(atelier._coupes_vues)):
         avertir("figures", f"coupes.{col} : aucune figure des sections calculées n'a « {col} » pour axe ou condition, sans effet")
+    for reglage, vues in (("isolignes", atelier.isolignes_vues), ("echelles", atelier.echelles_vues)):
+        for cle in sorted(set(getattr(v, reglage)) - vues):
+            avertir("figures", f"{reglage}.{cle} : aucune carte des sections calculées ne montre « {cle} », sans effet")
 
     chiffres = [(k, val) for d in SECTIONS for k, val in atelier.bilans.get(d[0], _Vide()).chiffres]
     if chiffres:

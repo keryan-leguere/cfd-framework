@@ -7,6 +7,7 @@ Une vue est une liste de blocs, dans l'ordre de la page ::
 
     {"genre": "courbes",    "titre", "x", "y", "series", "bandes", "zones", "hlignes", "vlignes", "obliques", "points", "epingles"}
     {"genre": "carte",      "titre", "x", "y", "grille": {x, y, z, etat}, "niveaux", "couleurs", "isos", "curseur", "epingles", "barre",
+                            "points_vol": [{nom, x[, y]}], "deborde": [dessous, dessus],
                             "champs": [{grille: {x, y, z}, niveaux, textes}]   iso-lignes d'un autre champ (iso-q∞)}
     {"genre": "mosaique",   "panneaux": [courbes ou cartes]}
     {"genre": "silhouette", "image", "x0", "x1", "z0", "z1", "marques"}
@@ -41,6 +42,8 @@ LARGEUR = 6.0
 RAPPORTS = {"courbes": 0.60, "carte": 0.72}
 #: Une courbe d'au plus ce nombre de points porte ses marqueurs (``CFDI.POINTS_MARQUES``).
 POINTS_MARQUES = 15
+#: Corps du pied de figure (points) : point d'application des moments, entrées constantes.
+TAILLE_PIED = 7.0
 
 
 # -- textes --------------------------------------------------------------------------------
@@ -166,7 +169,7 @@ def tracer_courbes(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> Non
         ax.text(0.94 * bord, 0.94 * bord * o["pente"], f"{texte_nu(o['texte'])} ", fontsize=6.5, color="0.45", ha="right",
                 va="bottom", clip_on=True)
     for bande in b.get("bandes") or ():
-        ax.fill_between(_f(bande["x"]), _f(bande["bas"]), _f(bande["haut"]), color=bande["couleur"],
+        ax.fill_between(_f(bande["x"]), _f(bande["bas"]), _f(bande["haut"]), color=couleur_mpl(bande["couleur"]),
                         alpha=bande.get("opacite") or 0.15, lw=0, zorder=1.8)
     for h in b.get("hlignes") or ():
         if min(ylim) <= h["v"] <= max(ylim):
@@ -176,7 +179,7 @@ def tracer_courbes(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> Non
                             textcoords="offset points", ha="right", va="bottom", fontsize=7, color="0.3", zorder=3.5)
     for v in b.get("vlignes") or ():
         if min(xlim) <= v["v"] <= max(xlim):
-            couleur = v.get("couleur") or "0.3"
+            couleur = couleur_mpl(v.get("couleur"), "0.3")
             ax.axvline(v["v"], color=couleur, lw=0.8, ls=(0, (4, 2)), zorder=1.3)
             if v.get("texte") and not petit:
                 ax.annotate(texte_mpl(v["texte"]), (v["v"], 0.02), xycoords=ax.get_xaxis_transform(), xytext=(-3, 0),
@@ -188,7 +191,7 @@ def tracer_courbes(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> Non
         lw = base * float(s.get("largeur") or 2.0) / 2.0
         marques = not muette and int(np.sum(np.isfinite(x) & np.isfinite(y))) <= POINTS_MARQUES
         nom = texte_mpl(s.get("nom"))
-        options: dict[str, Any] = {"color": s["couleur"], "lw": lw, "ls": _trait(s.get("tirets"), lw),
+        options: dict[str, Any] = {"color": couleur_mpl(s["couleur"]), "lw": lw, "ls": _trait(s.get("tirets"), lw),
                                    "alpha": s.get("opacite") or 1.0, "zorder": 2.0 if muette else 3.0,
                                    "label": nom if nom and not muette else "_muette"}
         if muette:
@@ -198,7 +201,7 @@ def tracer_courbes(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> Non
             cp.plot_line(ax, x, y, marker="o" if marques else "", **({"ms": 3.4 if petit else 4.6, "clip_on": False} if marques else {}), **options)
     for p in b.get("points") or ():
         if p["x"] is not None and p["y"] is not None:
-            ax.plot([p["x"]], [p["y"]], "^" if p.get("forme") == "triangle" else "o", ms=4.0 if petit else 5.0, color=_rgb(p["couleur"]),
+            ax.plot([p["x"]], [p["y"]], "^" if p.get("forme") == "triangle" else "o", ms=4.0 if petit else 5.0, color=couleur_mpl(p["couleur"]),
                     mec="white", mew=0.4, zorder=4, label="_point")
     ax.set_xlim(*xlim)
     ax.set_ylim(*ylim)
@@ -208,10 +211,24 @@ def tracer_courbes(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> Non
     _epingles(ax, b.get("epingles") or ())
 
 
-def _rgb(couleur: str) -> Any:
-    """``rgb(12,55,105)`` ou ``#0072B2`` → une couleur de Matplotlib."""
-    m = re.match(r"rgb\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)\)", couleur)
-    return tuple(int(x) / 255.0 for x in m.groups()) if m else couleur
+def couleur_mpl(couleur: Any, defaut: Any = "0.3") -> Any:
+    """Une couleur CSS du site (``rgb(12, 55, 105)``, ``rgba(…)``, ``#07b``, un nom) → une couleur de Matplotlib.
+
+    Matplotlib refuse la notation ``rgb(…)``, que le site écrit pour toute teinte prise dans une palette continue.
+    Une couleur absente ou illisible devient ``defaut`` : une teinte ne vaut pas de perdre la figure.
+    """
+    from matplotlib.colors import is_color_like
+
+    texte = str(couleur or "").strip()
+    m = re.fullmatch(r"rgba?\(([^)]*)\)", texte, flags=re.IGNORECASE)
+    if m:
+        morceaux = [x for x in re.split(r"[\s,/]+", m.group(1).strip()) if x]
+        try:
+            v = [float(x[:-1]) / 100.0 if x.endswith("%") else float(x) / (255.0 if k < 3 else 1.0) for k, x in enumerate(morceaux)]
+        except ValueError:
+            return defaut
+        return tuple(min(1.0, max(0.0, x)) for x in v) if len(v) in (3, 4) else defaut
+    return texte if texte and is_color_like(texte) else defaut
 
 
 def tracer_carte(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> None:
@@ -221,7 +238,7 @@ def tracer_carte(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> None:
     from matplotlib.colors import BoundaryNorm, ListedColormap
     from matplotlib.patches import Rectangle
 
-    from .habillage import _effets_contour, _sommets
+    from .habillage import _effets_contour, _sommets, tracer_points_de_vol
 
     g = b["grille"]
     x, y = _f(g["x"]), _f(g["y"])
@@ -236,9 +253,12 @@ def tracer_carte(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> None:
                 ax.add_patch(Rectangle((x[i], y[j]), x[i + 1] - x[i], y[j + 1] - y[j], facecolor="#F1F2F5", edgecolor="0.65",
                                        hatch="xxxx", lw=0, zorder=0.6))
     if np.isfinite(z).any() and len(x) > 1 and len(y) > 1:
-        cmap = ListedColormap([_rgb(c) for c in b["couleurs"]])
-        cp.plot_contourf(ax, x, y, np.ma.masked_invalid(z), levels=niveaux, cmap=cmap, colorbar=False,
-                         norm=BoundaryNorm(niveaux, cmap.N))
+        cmap = ListedColormap([couleur_mpl(c) for c in b["couleurs"]])
+        # une échelle bornée par l'utilisateur : ce qui la dépasse prend la couleur du bord
+        peints = niveaux.copy()
+        peints[0], peints[-1] = min(niveaux[0], np.nanmin(z)), max(niveaux[-1], np.nanmax(z))
+        cp.plot_contourf(ax, x, y, np.ma.masked_invalid(z), levels=peints, cmap=cmap, colorbar=False,
+                         norm=BoundaryNorm(peints, cmap.N))
         dedans = [v for v in niveaux[1:-1] if np.nanmin(z) < v < np.nanmax(z)]
         if dedans:
             cs = ax.contour(x, y, np.ma.masked_invalid(z), levels=dedans, colors="0.1", linewidths=0.5, linestyles="-", zorder=3)
@@ -273,6 +293,7 @@ def tracer_carte(ax: Any, b: Mapping[str, Any], *, petit: bool = False) -> None:
             t.set_path_effects([pe.withStroke(linewidth=2.0, foreground="white")])
         ax.set_xlim(x[0], x[-1])
         ax.set_ylim(y[0], y[-1])
+    tracer_points_de_vol(ax, b.get("points_vol") or (), petit=petit)
     c = b.get("curseur")
     if c:
         ax.axvline(c["x"], color="0.1", lw=0.6, ls=(0, (1, 2)), zorder=4)
@@ -310,11 +331,11 @@ def tracer_silhouette(ax: Any, b: Mapping[str, Any]) -> None:
             places = [p + decale for p in places]
         for m, p in zip(lot, places):
             haut = (demi + 0.045 * (x1 - x0)) * (1 if dessus else -1)
-            couleur = m.get("couleur") or "#111111"
+            couleur = couleur_mpl(m.get("couleur"), "#111111")
             ax.plot([m["x"], p], [0, haut], color=couleur, lw=0.7, zorder=3.5)
             ax.text(p, haut, texte_nu(m["texte"]), ha="center", va="bottom" if dessus else "top", fontsize=8, color="0.1")
     for m in marques:
-        couleur = m.get("couleur") or "#111111"
+        couleur = couleur_mpl(m.get("couleur"), "#111111")
         if m["genre"] == "cdg":
             sh.symbole_cdg(ax, m["x"], 0.0, r)
         elif m["genre"] == "foyer":
@@ -367,7 +388,7 @@ class Planche:
         for s in utiles:
             vues.setdefault(str(s["nom"]), s)
         noms = [texte_mpl(n) for n in vues]
-        traits = [Line2D([], [], color=s["couleur"], lw=1.6, ls=_trait(s.get("tirets"), 1.6)) for s in vues.values()]
+        traits = [Line2D([], [], color=couleur_mpl(s["couleur"]), lw=1.6, ls=_trait(s.get("tirets"), 1.6)) for s in vues.values()]
         W, H = self.fig.get_size_inches()
         colonnes = max(1, min(len(noms), 5, int(self.largeur / (0.60 + 0.066 * taille / 8 * max(len(texte_nu(n)) for n in vues)))))
         leg = self.fig.legend(traits, noms, loc="upper center", ncol=colonnes, fontsize=taille, frameon=False, handlelength=2.6,
@@ -431,13 +452,20 @@ class Planche:
         from matplotlib.colors import BoundaryNorm, ListedColormap
 
         niveaux = np.asarray(b["niveaux"], dtype=float)
-        cmap = ListedColormap([_rgb(c) for c in b["couleurs"]])
+        cmap = ListedColormap([couleur_mpl(c) for c in b["couleurs"]])
         source = ScalarMappable(norm=BoundaryNorm(niveaux, cmap.N), cmap=cmap)
         source.set_array([])
         pas = -(-len(niveaux) // 12)
         cax = ax.inset_axes((1.03, 0.0, 0.035, 1.0)) if y is None else self._axes(x, y, largeur, 0.12)
+        cax._cfd_dans_un_autre = y is None
         cb = self.fig.colorbar(source, cax=cax, orientation="vertical" if y is None else "horizontal", ticks=niveaux[::pas])
-        cb.ax.set_xticklabels([nombre(v) for v in niveaux[::pas]]) if y is not None else cb.ax.set_yticklabels([nombre(v) for v in niveaux[::pas]])
+        textes = [nombre(v) for v in niveaux[::pas]]
+        dessous, dessus = b.get("deborde") or (False, False)
+        if dessous:
+            textes[0] = f"< {textes[0]}"
+        if dessus and (len(niveaux) - 1) % pas == 0:
+            textes[-1] = f"> {textes[-1]}"
+        cb.ax.set_xticklabels(textes) if y is not None else cb.ax.set_yticklabels(textes)
         cb.ax.minorticks_off()
         cb.ax.tick_params(labelsize=6.5 if y is None else 7.5, length=2)
         if y is not None:
@@ -568,19 +596,27 @@ class SansFigure(ValueError):
 # -- une figure seule --------------------------------------------------------------------------------
 
 
-def figure(vue: Mapping[str, Any]) -> Any:
-    """La vue entière (sans textes ni tableaux, sauf si elle n'a que cela) sur une figure cadrée au plus juste."""
+def figure_vide(largeur: float, haut: float = 60.0) -> Any:
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
+    fig = Figure(figsize=(largeur, haut), dpi=100)
+    FigureCanvasAgg(fig)
+    return fig
+
+
+def figure(vue: Mapping[str, Any], largeur: float | None = None) -> Any:
+    """La vue entière (sans textes ni tableaux) sur une figure cadrée au plus juste.
+
+    ``largeur`` (pouces) : celle de la page où la figure ira ; sans elle, une mosaïque s'élargit avec ses panneaux.
+    """
     blocs = [b for b in vue["blocs"] if b["genre"] not in ("texte", "tableau")]
     if not blocs:
         raise SansFigure("cette vue n'a pas de figure")
     panneaux = max((len(b["panneaux"]) for b in blocs if b["genre"] == "mosaique"), default=1)
-    largeur = LARGEUR if panneaux == 1 else 1.5 * LARGEUR if panneaux <= 4 else 2.0 * LARGEUR
+    largeur = largeur or (LARGEUR if panneaux == 1 else 1.5 * LARGEUR if panneaux <= 4 else 2.0 * LARGEUR)
     haut = 60.0
-    fig = Figure(figsize=(largeur, haut), dpi=100)
-    FigureCanvasAgg(fig)
+    fig = figure_vide(largeur, haut)
     p = Planche(fig, 0.06, largeur - 0.12, haut - 0.08)
     if vue.get("titre"):
         p.texte(vue["titre"], 11, gras=True, centre=True, apres=0.02)
@@ -588,10 +624,21 @@ def figure(vue: Mapping[str, Any]) -> Any:
         p.texte(vue["sous"], 9, couleur="0.4", centre=True, apres=0.05)
     for b in blocs:
         poser(p, b)
+    pied(p, vue)
     # la figure a la hauteur de son contenu : tout est redescendu d'autant
     utile = haut - p.y + 0.02
     _recadrer(fig, haut, utile)
     return fig
+
+
+def pied(p: Planche, vue: Mapping[str, Any]) -> None:
+    """Le point d'application des moments et les entrées constantes, en petit sous la figure."""
+    for ligne in vue.get("pied") or ():
+        p.texte(ligne, TAILLE_PIED, couleur="0.4", centre=True, apres=0.0)
+
+
+def hauteur_pied(p: Planche, vue: Mapping[str, Any]) -> float:
+    return sum(len(replier(x, TAILLE_PIED, p.largeur, titre=True)) for x in vue.get("pied") or ()) * 1.32 * TAILLE_PIED / 72
 
 
 def poser(p: Planche, b: Mapping[str, Any], place: float | None = None) -> None:
@@ -615,7 +662,7 @@ def _recadrer(fig: Any, haut: float, utile: float) -> None:
 
     # positions d'abord, taille ensuite : les axes gardent leurs pouces
     for ax in fig.axes:
-        if ax.get_axes_locator() is not None:  # un axe posé dans un autre (barre de couleurs) le suit
+        if getattr(ax, "_cfd_dans_un_autre", False):  # la barre au bord d'une carte suit sa carte
             continue
         q = ax.get_position()
         ax.set_position(Bbox.from_extents(q.x0, y(q.y0), q.x1, y(q.y1)))
@@ -627,13 +674,13 @@ def _recadrer(fig: Any, haut: float, utile: float) -> None:
     fig.set_size_inches(W, utile)
 
 
-def octets(vue: Mapping[str, Any], format_: str = "svg", dpi: int = 300) -> bytes:
+def octets(vue: Mapping[str, Any], format_: str = "svg", dpi: int = 300, *, largeur: float | None = None) -> bytes:
     """La figure d'une vue, en ``svg``, ``png`` ou ``pdf``."""
     if format_ not in ("svg", "png", "pdf"):
         raise ValueError(f"format {format_!r} inconnu (svg, png, pdf)")
     tampon = io.BytesIO()
     with style():
-        fig = figure(vue)
+        fig = figure(vue, largeur)
         metas = {"svg": {"Date": None}, "pdf": {"CreationDate": None}, "png": {"Software": None}}[format_]
         fig.savefig(tampon, format=format_, dpi=dpi, facecolor="white", bbox_inches=None, metadata=metas)
     return tampon.getvalue()

@@ -1605,3 +1605,248 @@ def test_navigation_pdf_refuse_une_structure_inconnue_sans_abimer_le_fichier(tmp
     with pytest.raises(nav.ErreurNavigation, match="flux"):
         nav.ajouter(f, [nav.Signet("a", 1)])
     assert f.read_bytes() == avant
+
+
+# -- pied des figures, marge selon l'incidence, points de vol, couleurs, échelles, Word ----------
+
+
+def test_couleurs_css_du_site_lues_par_matplotlib() -> None:
+    """Le site écrit ``rgb(12, 55, 105)`` dès qu'une teinte vient d'une palette continue : Matplotlib le refusait."""
+    from carac import rendu
+    from matplotlib.colors import is_color_like
+
+    assert rendu.couleur_mpl("rgb(255, 0, 51)") == pytest.approx((1.0, 0.0, 0.2))
+    assert rendu.couleur_mpl("rgba(0 0 0 / 50%)") == pytest.approx((0.0, 0.0, 0.0, 0.5))
+    assert rendu.couleur_mpl("#0072B2") == "#0072B2"
+    for faux in (None, "", "rgb(a, b, c)", "rgb(1,2)", "var(--x)"):
+        assert is_color_like(rendu.couleur_mpl(faux))
+    blocs = _blocs()
+    courbe = blocs[1]["panneaux"][0]
+    serie = courbe["series"][0]
+    courbe["series"] = [{**serie, "nom": f"c{k}", "couleur": f"rgb({k}, {2 * k}, {255 - k})"} for k in range(12)]
+    courbe["points"] = [{"x": 1.0, "y": 2.0, "couleur": "rgb(1, 2, 3)", "forme": ""}]
+    blocs[2]["couleurs"] = ["rgb(255, 255, 255)", "rgb(0, 114, 178)"]
+    assert rendu.octets({"titre": "t", "sous": "", "blocs": blocs}, "png").startswith(b"\x89PNG")
+
+
+def test_pied_lu_dans_les_tables() -> None:
+    from carac import parametres
+
+    base = {**{n: 0.0 for n in NOMS}, "mach": 0.8, "xcdg": -1.25, "ipropu": 1.0}
+    df = pd.DataFrame([{**base, "alpha": a} for a in (0.0, 2.0)])
+    p = parametres.pied({"A": {"df": df, "label": "Plein"}, "B": {"df": df.assign(xcdg=-1.5, ipropu=0.0), "label": "Vide"}},
+                        ["alpha"], ["Cm", "CN", "marge_locale"])
+    moment = parametres.lignes(p, "Cm")
+    assert moment[0].startswith("Moments réduits au CDG — Plein : (x ; y ; z) = (−1") and "Vide : " in moment[0]
+    assert moment[0].endswith("mm, depuis le nez, axes FRD")
+    assert "α = " not in moment[1] and "M = 0,8" in moment[1] and "Plein : iPropu = 1 · Vide : iPropu = 0" in moment[1]
+    assert parametres.lignes(p, "CN")[0].startswith("CDG — ")
+    assert parametres.lignes(p, "marge_locale")[0].startswith("Marges comptées depuis le CDG")
+    # à l'équilibre, les braquages calculés sont nommés, jamais donnés comme constants
+    e = parametres.pied({"A": {"df": df, "label": "Plein"}}, ["alpha"], ["nz_eq"], calculees=("alpha", "dl", "dm", "dn"))
+    textes = parametres.lignes(e, "nz_eq")
+    assert textes[0].startswith("Moments annulés au CDG") and textes[-1].endswith("δl, δm, δn") and "δm" not in textes[1]
+    assert parametres.lignes(None, "Cm") == []
+
+
+def test_pied_du_site_memes_entrees_que_python() -> None:
+    from carac import parametres
+
+    js = (DOSSIER.parents[2] / "report" / "caracterisation_web" / "js" / "25_pied.js").read_text(encoding="utf-8")
+    bloc = js[js.index("CFDI.ENTREES = "):js.index("var CDG")]
+    lues = re.findall(r"\['(\w+)', '([^']+)', '([^']*)'\]", bloc)
+    assert lues == [(k, s, u) for k, (s, u) in parametres.SYMBOLES.items()]
+    moments = re.search(r"CFDI\.MOMENTS = \[([^\]]*)\]", js)
+    assert moments is not None and set(re.findall(r"'(\w+)'", moments.group(1))) <= set(parametres.MOMENTS)
+
+
+class _Analytique:
+    """CN = a·α + b·α³, Cm = −(c·α + d·α³) : la marge se calcule à la main, et dépend de l'incidence."""
+
+    l_ref = 0.2
+    a, b, c, d = 0.1, 2e-4, 0.05, 3e-4
+
+    def calculer(self, df: pd.DataFrame) -> pd.DataFrame:
+        x = df["alpha"]
+        return df.assign(CN=self.a * x + self.b * x**3, Cm=-(self.c * x + self.d * x**3), dans_domaine=x.abs() <= 20.0)
+
+
+def test_marge_locale_et_centre_de_poussee_a_la_main() -> None:
+    m = _Analytique()
+    alpha = np.array([-10.0, 0.0, 5.0, 15.0])
+    points = pd.DataFrame({**{n: 0.0 for n in NOMS}, "mach": 0.8, "alpha": alpha}, index=[7, 3, 5, 1])
+    r = stabilite.marge_locale(m, points, -1.25, pas=0.01)
+    tangente = (m.c + 3 * m.d * alpha**2) / (m.a + 3 * m.b * alpha**2)
+    assert list(r.index) == [7, 3, 5, 1]
+    np.testing.assert_allclose(r["marge_locale"], tangente, rtol=1e-5)
+    np.testing.assert_allclose(r["x_foyer_local"], -1.25 - 0.2 * tangente, rtol=1e-6)
+    assert r["marge_locale"].iloc[1] == pytest.approx(m.c / m.a)  # à α = 0 : la marge statique ordinaire
+    # la sécante (centre de poussée), positive derrière le CDG, et sa position
+    s = m.calculer(points)
+    secante = stabilite.moins_delta_xcp(s)
+    assert math.isnan(secante.iloc[1])
+    assert secante.iloc[3] == pytest.approx((m.c + m.d * 225) / (m.a + m.b * 225))
+    x_cp = stabilite.centre_de_poussee(s, -1.25, 0.2)
+    assert secante.iloc[3] == pytest.approx(-(x_cp.iloc[3] + 1.25) / 0.2)
+    # au bord du domaine : la pente se prend du côté permis quand on donne les bornes, sinon elle manque
+    bord = points.iloc[[0]].assign(alpha=20.0)
+    assert math.isnan(stabilite.marge_locale(m, bord, -1.25)["marge_locale"].iloc[0])
+    assert np.isfinite(stabilite.marge_locale(m, bord, -1.25, bornes=(-20.0, 20.0))["marge_locale"].iloc[0])
+
+
+def test_marge_locale_non_definie_quand_la_portance_plafonne() -> None:
+    m = _Analytique()
+    m.b = -m.a / 300.0  # ∂CN/∂α = 0 à α = 10
+    points = pd.DataFrame({**{n: 0.0 for n in NOMS}, "mach": 0.8, "alpha": [0.0, 10.0]})
+    r = stabilite.marge_locale(m, points, 0.0)["marge_locale"]
+    assert np.isfinite(r.iloc[0]) and math.isnan(r.iloc[1])
+
+
+def _avec_points(tmp_path: Path, points: Any, **plus: Any) -> Path:
+    import yaml
+
+    d = yaml.safe_load((DOSSIER / "EXEMPLE_EXTERNE" / "vehicule.yaml").read_text(encoding="utf-8"))
+    d["modele"]["source"] = str(DOSSIER / "EXEMPLE_EXTERNE" / "mon_modele.py") + ":calcul_aero"
+    d["configurations"]["PLEIN"]["points_de_vol"] = points
+    d.update(plus)
+    f = tmp_path / "vehicule.yaml"
+    f.write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    return f
+
+
+@pytest.mark.parametrize(("ecrit", "lus", "dits"), [
+    ([{"nom": "Montée", "mach": 0.8, "altitude": 1000}], [("Montée", 0.8, 1000.0)], 0),
+    ([0.8, 1000], [("PV1", 0.8, 1000.0)], 0),
+    ([[0.8, 1000], [1.2, 0]], [("PV1", 0.8, 1000.0), ("PV2", 1.2, 0.0)], 0),
+    ({"mach": 0.8, "altitude": 0}, [("PV1", 0.8, 0.0)], 0),
+    ([[0.8, 0], [0.8, 0], "x", {"mach": 1}, {"mach": 0.9, "altitude": 0, "alt": 3}], [("PV1", 0.8, 0.0), ("PV5", 0.9, 0.0)], 4),
+    (None, [], 0),
+])
+def test_points_de_vol_lus(ecrit: Any, lus: list[Any], dits: int, tmp_path: Path) -> None:
+    v = lire_vehicule(_avec_points(tmp_path, ecrit))
+    assert [(p.nom, p.mach, p.altitude) for p in v.configurations["PLEIN"].points_de_vol] == lus
+    messages = [m for m in map(str, v.avertissements) if "points_de_vol" in m]
+    assert len(messages) >= dits and (dits or not messages)
+
+
+def test_points_de_vol_polaires_et_cartes(tmp_path: Path) -> None:
+    """Une famille par configuration, une condition « point » dans le site, et un avertissement pour un point mal placé."""
+    f = _avec_points(tmp_path, [{"nom": "Montée", "mach": 0.8123456789, "altitude": 1234.5678}, {"nom": "Hors", "mach": 7.0, "altitude": 0}])
+    assert _main()(["--vehicule", str(f), "--sortie", str(tmp_path / "S"), "--rapide", "--sections", "J", "--sans-cao"]) == 0
+    d = _donnees_site(tmp_path / "S" / "CARTE_IDENTITE.html")
+    familles = {x["id"]: x for x in d["familles"] if x["id"].startswith("J_")}
+    assert familles and all(k.endswith("_PLEIN") for k in familles)
+    inc = next(x for k, x in familles.items() if "01_INCIDENCE" in k)
+    point = next(x for x in inc["dims"] if x["col"] == "point")
+    assert len(point["noms"]) == 2 and point["noms"][0].startswith("Montée : M = 0,81")
+    assert "mach" not in inc["sources"][0]["col"] and set(inc["sources"][0]["col"]["point"]) <= {0, 1}
+    assert "Montée" in point["noms"][0] and any(p.stat().st_size for p in (tmp_path / "S" / "J_POINTS_DE_VOL").rglob("*.svg"))
+    resume = " ".join((tmp_path / "S" / "RESUME.txt").read_text(encoding="utf-8").split())
+    assert "Hors (M 7" in resume and "hors des cartes" in resume and "Montée (M" not in resume
+
+
+def _donnees_site(page: Path) -> dict[str, Any]:
+    texte = page.read_text(encoding="utf-8")
+    m = re.search(r"<script[^>]*application/json[^>]*>(.*?)</script>", texte, re.DOTALL)
+    assert m is not None
+    return dict(json.loads(m.group(1)))
+
+
+def test_nz_max_d_un_point_de_vol_est_celui_de_la_carte(tmp_path: Path) -> None:
+    """Le bilan d'un point va jusqu'à la butée exacte : même nz max que la manœuvrabilité, pas celui du dernier α de la grille."""
+    f = _avec_points(tmp_path, [{"nom": "P", "mach": 0.9, "altitude": 2000}])
+    at = _atelier(f, tmp_path)
+    c = at.confs[0]
+    e = at.equilibrer(c, [0.9], at.g.alphas_equilibre, altitudes=(2000.0,))
+    q = equilibre.pression_dynamique(at.aero, np.array([0.9]), np.array([2000.0]))
+    attendu = equilibre.manoeuvrabilite(e, c, q, at.aero.s_ref, at.v.nz_max, at.v.butees).iloc[0]
+    texte = str(next(v for k, v in at.points_de_vol().chiffres if str(k).startswith("P PLEIN")))
+    lu = re.search(r"nz max (-?[\d.]+) g", texte.replace(",", "."))
+    assert lu is not None and float(lu.group(1)) == pytest.approx(float(attendu["nz_eq_max"]), abs=0.02), texte
+
+
+def test_sans_point_de_vol_pas_de_section(tmp_path: Path) -> None:
+    f = _avec_points(tmp_path, None)
+    assert _main()(["--vehicule", str(f), "--sortie", str(tmp_path / "S"), "--rapide", "--sections", "J", "--sans-cao"]) == 0
+    assert not (tmp_path / "S" / "J_POINTS_DE_VOL").exists()
+
+
+def test_niveaux_bornes_par_le_yaml() -> None:
+    n = specs.niveaux_bornes(0.5, 4.0)[0]
+    assert n[0] == 0.5 and n[-1] == 4.0 and np.all(np.diff(n) > 0) and 4 <= len(n) <= 20
+
+
+def test_isolignes_et_echelles_du_yaml_sur_les_cartes(tmp_path: Path) -> None:
+    f = _avec_points(tmp_path, [0.8, 1000], figures={"isolignes": {"Cm": [0.123], "inconnue": [1]}, "echelles": {"CN": [-0.5, 0.5]}})
+    assert _main()(["--vehicule", str(f), "--sortie", str(tmp_path / "S"), "--rapide", "--sections", "B", "--sans-cao"]) == 0
+    d = _donnees_site(tmp_path / "S" / "CARTE_IDENTITE.html")
+    carte = next(x for x in d["familles"] if x["genre"] == "carte")
+    q = {x["cle"]: x for x in carte["grandeurs"]}
+    assert q["CN"]["echelle"] == [-0.5, 0.5] and "0.123" in json.dumps(carte)
+    assert "inconnue" in (tmp_path / "S" / "RESUME.txt").read_text(encoding="utf-8")
+
+
+def _xml_docx(chemin: Path) -> dict[str, Any]:
+    import zipfile
+    from xml.etree import ElementTree
+
+    with zipfile.ZipFile(chemin) as z:
+        assert z.testzip() is None
+        return {n: ElementTree.fromstring(z.read(n)) if n.endswith((".xml", ".rels")) else z.read(n) for n in z.namelist()}
+
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def test_rapport_word_complet_et_bien_forme(tmp_path: Path) -> None:
+    from carac import word
+
+    d = _description(auteur="A & B")
+    vue = d["sections"][0]["vues"][0]
+    vue["pied"] = ["Moments réduits au CDG — (x ; y ; z) = (−1 250 ; 0 ; 0) mm", "Entrées constantes — β = 0°"]
+    vue["blocs"].append({"genre": "tableau", "titre": "Valeurs", "entetes": ["Grandeur", "C<sub>m</sub>"], "lignes": [["Plein < vide", "−0,5"], ["x", "1 250"]]})
+    d["sections"][0]["vues"][1]["blocs"] = _blocs()[1:2]
+    vues: list[Any] = []
+    n = word.ecrire(d, tmp_path / "R" / "RAPPORT.docx", lambda *a: vues.append(a))
+    p = _xml_docx(tmp_path / "R" / "RAPPORT.docx")
+    doc = p["word/document.xml"]
+    assert len([k for k in p if k.startswith("word/media/")]) >= n >= 3 and vues
+    # tout lien interne existe, et chaque partie a son type
+    liens = {r.get("Id"): r.get("Target") for r in p["word/_rels/document.xml.rels"]}
+    utilises = {v for e in doc.iter() for k, v in e.attrib.items() if "officeDocument/2006/relationships" in k}
+    assert utilises <= set(liens) and all(f"word/{t}" in p for t in liens.values())
+    types = {x.get("PartName") for x in p["[Content_Types].xml"]} - {None}
+    assert {f"/{k}" for k in p if k.startswith("word/") and k.endswith(".xml")} <= types
+    # les styles employés sont définis : c'est eux que Word remplace par ceux du rapport d'accueil
+    definis = {s.get(W + "styleId") for s in p["word/styles.xml"].iter(W + "style")}
+    employes = {e.get(W + "val") for nom in ("pStyle", "rStyle", "tblStyle") for e in doc.iter(W + nom)}
+    assert {"Titre1", "Titre2"} <= employes <= definis
+    texte = "".join(t.text or "" for t in doc.iter(W + "t"))
+    for attendu in ("A & B", "Un & deux, 5 < 6", "Plein < vide", "Moments réduits au CDG", "Un commentaire.", "Deux lignes."):
+        assert attendu in texte
+    # chaque figure de la vue (mosaïque, carte) porte le point d'application : elles seront copiées une à une
+    assert texte.count("Moments réduits au CDG") == texte.count("Entrées constantes") == 2
+    champs = "".join(t.text or "" for t in doc.iter(W + "instrText"))
+    assert "TOC" in champs and champs.count("SEQ Figure") == n and "SEQ Tableau" in champs
+    signets = {b.get(W + "name") for b in doc.iter(W + "bookmarkStart")}
+    assert {h.get(W + "anchor") for h in doc.iter(W + "hyperlink")} <= signets
+    # une section vide n'a pas de titre ; deux écritures identiques donnent le même fichier
+    assert "Vide" not in [t.text for t in doc.iter(W + "t")]
+    word.ecrire(d, tmp_path / "bis.docx")
+    assert (tmp_path / "bis.docx").read_bytes() == (tmp_path / "R" / "RAPPORT.docx").read_bytes()
+
+
+def test_rapport_word_depuis_le_serveur_et_la_ligne_de_commande(tmp_path: Path) -> None:
+    d = _description()
+    d["sections"][0]["vues"] = d["sections"][0]["vues"][:1]
+    serveur, _ = _serveur(tmp_path)
+    try:
+        code, r = _http(serveur, "/api/word", d)
+        assert code == 200 and r["adresse"] == "RAPPORT.docx" and Path(r["fichier"]).is_file() and r["figures"] == 2
+        assert _http(serveur, "/api/word", {"version": 1})[0] == 400
+    finally:
+        serveur.shutdown()
+        serveur.server_close()
+    (tmp_path / "d.json").write_text(json.dumps(d), encoding="utf-8")
+    assert _main()(["--rapport", str(tmp_path / "d.json"), "--format", "docx", "--sortie", str(tmp_path / "S")]) == 0
+    assert (tmp_path / "S" / "RAPPORT.docx").is_file() and not (tmp_path / "S" / "RAPPORT.pdf").exists()

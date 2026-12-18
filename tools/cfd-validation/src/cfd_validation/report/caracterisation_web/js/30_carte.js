@@ -28,6 +28,49 @@
     return v;
   };
 
+  /**
+   * L'échelle d'une carte : { niveaux, signe, deborde: [dessous, dessus] }.
+   * o = { signe, bas, haut : bornes voulues (null : celles des valeurs), bandes : leur nombre,
+   *       isos : valeurs où la couleur doit changer }.
+   * Une borne voulue l'est exactement ; entre les bornes, les niveaux restent ronds. Des teintes opposées n'ont de
+   * sens que de part et d'autre de zéro, à égalité : une échelle bornée autrement redevient ordinaire.
+   */
+  CFDI.echelleCarte = function (valeurs, o) {
+    o = o || {};
+    var fin = valeurs.filter(CFDI.fini), N = CFDI.niveaux(valeurs, o.signe, o.bandes), signe = !!o.signe;
+    if (CFDI.fini(o.bas) || CFDI.fini(o.haut)) {
+      var a = CFDI.fini(o.bas) ? o.bas : N[0], b = CFDI.fini(o.haut) ? o.haut : N[N.length - 1];
+      if (a < b) {
+        var pas = CFDI.pasRond(a, b, o.bandes || 10), v = [a];
+        for (var i = Math.floor(a / pas) + 1; i * pas < b - 0.05 * pas; i++) if (i * pas > a + 0.05 * pas) v.push(Number((i * pas).toPrecision(12)));
+        N = v.concat([b]);
+        signe = signe && Math.abs(a + b) < 1e-9 * (b - a);
+      }
+    }
+    (o.isos || []).forEach(function (x) {
+      if (!(x > N[0] && x < N[N.length - 1])) return;
+      var ecart = (N[N.length - 1] - N[0]) / (N.length - 1);
+      /* un niveau rond collé à l'iso-ligne ferait une bande trop mince pour être vue */
+      N = N.filter(function (n, i) { return i === 0 || i === N.length - 1 || (o.isos || []).indexOf(n) >= 0 || Math.abs(n - x) > 0.35 * ecart; });
+      if (N.indexOf(x) < 0) N.push(x);
+      N.sort(function (p, q) { return p - q; });
+    });
+    return { niveaux: N, signe: signe, deborde: [fin.some(function (z) { return z < N[0]; }), fin.some(function (z) { return z > N[N.length - 1]; })] };
+  };
+
+  /** Les points de vol d'une configuration sur une carte : une étoile, ou un trait quand la carte n'a que le Mach. */
+  CFDI.pointsSurCarte = function (points, x, y) {
+    var axes = [x, y], o = [];
+    if (axes.indexOf('mach') < 0) return o;
+    if (axes.indexOf('altitude') >= 0) return (points || []).map(function (p) { return { nom: p.nom, x: p[x], y: p[y] }; });
+    if (x !== 'mach') return o;
+    (points || []).forEach(function (p) {
+      var d = o.filter(function (q) { return q.x === p.mach; })[0];
+      if (d) d.nom += ', ' + p.nom; else o.push({ nom: p.nom, x: p.mach });
+    });
+    return o;
+  };
+
   function triangles(G, f) {
     for (var j = 0; j + 1 < G.y.length; j++) {
       for (var i = 0; i + 1 < G.x.length; i++) {
@@ -104,6 +147,7 @@
   /**
    * spec = { largeur, hauteur, G, niveaux, signe, palette, x: {titre}, y: {titre}, isos: [{ v, texte }],
    *          champs: [{ G, niveaux, textes, classe }],   iso-lignes d'un AUTRE champ sur les mêmes axes (iso-q∞)
+   *          points: [{ nom, x[, y] }],   points de vol : étoile, ou trait vertical sans y
    *          curseur: { x, y }, zones: [{ x0, x1, texte }], hors: 'texte', epingles: [{ x, y, n, texte }] }
    */
   CFDI.carte = function (spec) {
@@ -125,7 +169,10 @@
       }
     }
     var n = N.length - 1;
-    CFDI.isobandes(G, N).forEach(function (polys, k) {
+    /* ce qui dépasse une échelle bornée prend la couleur du bord */
+    var peints = N.slice();
+    peints[0] = -Infinity; peints[n] = Infinity;
+    CFDI.isobandes(G, peints).forEach(function (polys, k) {
       if (!polys.length) return;
       var d = polys.map(function (p) { return 'M' + p.map(function (q) { return r(ex(q[0])) + ' ' + r(ey(q[1])); }).join('L') + 'Z'; }).join('');
       var c = CFDI.couleurBandePalette(spec.palette, N, k, spec.signe);
@@ -158,6 +205,18 @@
              '<line class="curseur" x1="' + x0 + '" y1="' + r(ey(spec.curseur.y)) + '" x2="' + x1 + '" y2="' + r(ey(spec.curseur.y)) + '"/>');
     }
     o.push('</g>');
+    (spec.points || []).forEach(function (p) {
+      var xx = ex(p.x), seul = !CFDI.fini(p.y), yy = seul ? y1 + 8 : ey(p.y);
+      if (xx < x0 - 0.5 || xx > x1 + 0.5 || yy < y1 - 0.5 || yy > y0 + 0.5) return;
+      if (seul) {
+        o.push('<line class="point-vol-fond" x1="' + r(xx) + '" y1="' + y1 + '" x2="' + r(xx) + '" y2="' + y0 + '"/><line class="point-vol-trait" x1="' + r(xx) + '" y1="' + y1 + '" x2="' + r(xx) + '" y2="' + y0 + '"/>' +
+               '<text class="point-vol-texte" transform="translate(' + r(xx - 5) + ' ' + r(yy) + ') rotate(-90)" text-anchor="end">' + E(p.nom) + '</text>');
+        return;
+      }
+      var d = [], gauche = xx > x0 + 0.66 * (x1 - x0), bas = yy < y1 + 24;
+      for (var k = 0; k < 10; k++) { var R = k % 2 ? 3.9 : 9.5, t = Math.PI * (k / 5 - 0.5); d.push(r(xx + R * Math.cos(t)) + ' ' + r(yy + R * Math.sin(t))); }
+      o.push('<path class="point-vol" d="M' + d.join('L') + 'Z"/><text class="point-vol-texte" x="' + r(xx + (gauche ? -9 : 9)) + '" y="' + r(yy + (bas ? 17 : -7)) + '" text-anchor="' + (gauche ? 'end' : 'start') + '">' + E(p.nom) + '</text>');
+    });
     o.push(CFDI.dessinEpingles(spec.epingles, ex, ey, { x0: x0, x1: x1, y0: y0, y1: y1 }));
     CFDI.graduations(G.x[0], G.x[G.x.length - 1], Math.max(3, Math.round((x1 - x0) / 75))).forEach(function (v) {
       o.push('<text class="graduation" x="' + r(ex(v)) + '" y="' + (y0 + 15) + '" text-anchor="middle">' + CFDI.nb(v, 6) + '</text>');
@@ -181,11 +240,11 @@
   };
 
   /** L'échelle de couleurs commune aux panneaux, en paliers. */
-  CFDI.echelleCouleurs = function (N, signe, titre, largeur, palette) {
+  CFDI.echelleCouleurs = function (N, signe, titre, largeur, palette, deborde) {
     var n = N.length - 1, L = largeur || 560, w = (L - 40) / n, o = ['<svg class="graphique" width="' + L + '" height="50" viewBox="0 0 ' + L + ' 50">'];
     for (var k = 0; k < n; k++) o.push('<rect x="' + r(20 + k * w) + '" y="18" width="' + r(w + 0.3) + '" height="12" fill="' + CFDI.couleurBandePalette(palette, N, k, signe) + '"/>');
     var saut = Math.ceil(46 / w);
-    N.forEach(function (v, i) { if (i % saut === 0) o.push('<text class="graduation" x="' + r(20 + i * w) + '" y="44" text-anchor="middle">' + CFDI.nb(v) + '</text>'); });
+    N.forEach(function (v, i) { if (i % saut === 0) o.push('<text class="graduation" x="' + r(20 + i * w) + '" y="44" text-anchor="middle">' + (i === 0 && deborde && deborde[0] ? '&lt; ' : i === n && deborde && deborde[1] ? '&gt; ' : '') + CFDI.nb(v) + '</text>'); });
     o.push('<text class="titre-axe" x="20" y="12">' + CFDI.libelleSvg(titre) + '</text></svg>');
     return o.join('');
   };

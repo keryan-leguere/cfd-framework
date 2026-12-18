@@ -52,8 +52,8 @@ __all__ = ["DOSSIER_WEB", "SCRIPTS", "ecrire_caracterisation", "rendre_caracteri
 DOSSIER_WEB = Path(__file__).resolve().parent / "caracterisation_web"
 #: Scripts repris de la page d'inspection, puis ceux du site (10 à 80 sans DOM, testés sous node).
 SCRIPTS_COMMUNS = ("00_base.js", "20_echelle.js")
-SCRIPTS = ("10_donnees.js", "15_palettes.js", "20_courbes.js", "30_carte.js", "40_silhouette.js", "50_notes.js",
-           "60_rapport.js", "70_calcul.js", "75_creer.js", "80_description.js", "90_main.js")
+SCRIPTS = ("10_donnees.js", "15_palettes.js", "20_courbes.js", "25_pied.js", "30_carte.js", "40_silhouette.js", "50_notes.js",
+           "55_orthographe.js", "60_rapport.js", "70_calcul.js", "75_creer.js", "80_description.js", "90_main.js")
 GENRES = ("courbes", "carte", "poles", "diagramme", "controle")
 
 

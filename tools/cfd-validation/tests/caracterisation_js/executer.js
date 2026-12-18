@@ -10,7 +10,7 @@ var path = require('path');
 var assert = require('assert');
 var REPORT = path.join(__dirname, '..', '..', 'src', 'cfd_validation', 'report');
 ['00_base', '20_echelle'].forEach(function (m) { require(path.join(REPORT, 'inspection_web', 'js', m + '.js')); });
-['10_donnees', '15_palettes', '20_courbes', '30_carte', '40_silhouette', '50_notes', '60_rapport', '70_calcul', '75_creer', '80_description'].forEach(function (m) { require(path.join(REPORT, 'caracterisation_web', 'js', m + '.js')); });
+['10_donnees', '15_palettes', '20_courbes', '25_pied', '30_carte', '40_silhouette', '50_notes', '55_orthographe', '60_rapport', '70_calcul', '75_creer', '80_description'].forEach(function (m) { require(path.join(REPORT, 'caracterisation_web', 'js', m + '.js')); });
 var CFDI = globalThis.CFDI;
 
 var tests = [];
@@ -444,6 +444,80 @@ test('carte : les iso-lignes d’un autre champ (iso-q∞) sont tracées et lég
   var b = CFDI.blocCarte({ G: G, niveaux: [0, 5, 10], signe: false, palette: 'c', x: { titre: 'x' }, y: { titre: 'y' },
                            champs: [{ G: Q, niveaux: [1000], textes: ['q = 1 kPa'] }] });
   assert.deepStrictEqual(b.champs[0].niveaux, [1000]); assert.deepStrictEqual(b.champs[0].grille.x, X);
+});
+
+/* ---------------------------------------------------------- 25_pied */
+test('pied : point d’application d’abord, entrées constantes ensuite ; une grandeur hors moment dit seulement le CDG', function () {
+  var p = { communes: 'Z = 0 m', equilibre: '', roles: { Cm: 'Moments réduits au CDG', CN: 'CDG' },
+            sources: [{ conf: 'A', nom: 'Plein', cdg: '(x ; y ; z) = (−1 ; 0 ; 0) mm', propres: 'iPropu = 1' }, { conf: 'B', nom: 'Vide', cdg: '(x ; y ; z) = (−2 ; 0 ; 0) mm', propres: 'iPropu = 0' }] };
+  var l = CFDI.pied(p, ['CN', 'Cm']);
+  assert.strictEqual(l[0], 'Moments réduits au CDG — Plein : (x ; y ; z) = (−1 ; 0 ; 0) mm · Vide : (x ; y ; z) = (−2 ; 0 ; 0) mm, depuis le nez, axes FRD');
+  assert.strictEqual(l[1], 'Entrées constantes — Z = 0 m · Plein : iPropu = 1 · Vide : iPropu = 0');
+  assert.strictEqual(CFDI.pied(p, 'CN', ['B'])[0], 'CDG — (x ; y ; z) = (−2 ; 0 ; 0) mm, depuis le nez, axes FRD');
+  assert.strictEqual(CFDI.pied(p, 'CN', ['B'])[1], 'Entrées constantes — Z = 0 m · iPropu = 0');
+  assert.deepStrictEqual(CFDI.pied(null, 'Cm'), []);
+});
+test('pied refait depuis les entrées d’une figure composée', function () {
+  var r = { mach: 0.8, altitude: 0, alpha: 1, beta: 0, dm: 0, xcdg: -1.25, ycdg: 0, zcdg: 0 };
+  var F = { x: { col: 'alpha' }, dims: [{ col: 'mach' }], grandeurs: [{ cle: 'Cm', col: 'Cm' }], sources: [{ conf: 'A', recette: r }, { conf: 'B', recette: Object.assign({}, r, { dm: 5 }) }] };
+  var l = CFDI.pied(CFDI.piedDeRecettes(F, function (c) { return c; }), 'Cm');
+  assert.strictEqual(l[0].replace(/\s/g, ' '), 'Moments réduits au CDG — (x ; y ; z) = (−1250 ; 0 ; 0) mm, depuis le nez, axes FRD'.replace('1250', CFDI.nb(1250, 5).replace(/\s/g, ' ')));
+  assert.strictEqual(l[1], 'Entrées constantes — Z = 0 m · β = 0° · A : δm = 0° · B : δm = 5°');
+  F.sources[0].recette = null;
+  assert.strictEqual(CFDI.piedDeRecettes(F, String), null);
+});
+
+/* ---------------------------------------------------------- échelle, iso-lignes et points sur les cartes */
+test('échelle d’une carte : bornes imposées tenues, débordement dit, iso-ligne parmi les niveaux', function () {
+  var v = [0, 1, 2, 3, 7, null], e = CFDI.echelleCarte(v, { bas: 0.5, haut: 4, isos: [1.23, 9] });
+  assert.strictEqual(e.niveaux[0], 0.5); assert.strictEqual(e.niveaux[e.niveaux.length - 1], 4);
+  assert.ok(e.niveaux.indexOf(1.23) > 0 && e.niveaux.indexOf(9) < 0);
+  assert.ok(e.niveaux.every(function (n, i) { return !i || n > e.niveaux[i - 1]; }));
+  assert.deepStrictEqual(e.deborde, [true, true]);
+  var libre = CFDI.echelleCarte(v, {});
+  assert.deepStrictEqual(libre.niveaux, CFDI.niveaux(v, false)); assert.deepStrictEqual(libre.deborde, [false, false]);
+  assert.deepStrictEqual(CFDI.echelleCarte(v, { bas: 4, haut: 1 }).niveaux, libre.niveaux);
+  assert.strictEqual(CFDI.echelleCarte([-2, 3], { signe: true, bas: -1, haut: 3 }).signe, false);
+  assert.strictEqual(CFDI.echelleCarte([-2, 3], { signe: true, bas: -3, haut: 3 }).signe, true);
+});
+test('points de vol : étoile sur M × Z, trait de Mach sur M × α, rien ailleurs', function () {
+  var P = [{ nom: 'a', mach: 0.8, altitude: 1000 }, { nom: 'b', mach: 0.8, altitude: 5000 }];
+  assert.deepStrictEqual(CFDI.pointsSurCarte(P, 'mach', 'altitude')[1], { nom: 'b', x: 0.8, y: 5000 });
+  assert.deepStrictEqual(CFDI.pointsSurCarte(P, 'mach', 'alpha'), [{ nom: 'a, b', x: 0.8 }]);
+  assert.deepStrictEqual(CFDI.pointsSurCarte(P, 'alpha', 'beta'), []);
+  assert.deepStrictEqual(CFDI.pointsSurCarte(undefined, 'mach', 'altitude'), []);
+});
+
+/* ---------------------------------------------------------- rapport rangé par section */
+var SECTIONS = [{ cle: 'A', titre: 'Un', legende: 'l' }, { cle: 'B', titre: 'Deux' }, { cle: 'C', titre: 'Trois' }];
+function cles(u) { return CFDI.groupesRapport(u.rapport.elements, SECTIONS, u.rapport.sections).map(function (x) { return x.cle + ':' + x.elements.map(function (e) { return e.cle; }).join(''); }).join(' '); }
+test('rapport : ajouté dans le désordre, rangé par section ; réordonné à la main, puis remis en ordre', function () {
+  var u = CFDI.etatVide(), rang = function (x) { return x.r; };
+  [['z', '', 99], ['c', 'C', 30], ['b', 'A', 2], ['a', 'A', 1], ['k', 'B', 10]].forEach(function (t) { CFDI.basculerRapport(u, { cle: t[0], section: t[1], r: t[2] }, rang); });
+  assert.strictEqual(cles(u), 'A:ab B:k C:c :z');
+  CFDI.deplacerSection(u, SECTIONS, 'C', -1); assert.strictEqual(cles(u), 'A:ab C:c B:k :z');
+  CFDI.deplacerSection(u, SECTIONS, 'A', -1); assert.strictEqual(cles(u), 'A:ab C:c B:k :z');
+  var i = u.rapport.elements.map(function (x) { return x.cle; }).indexOf('a');
+  CFDI.deplacerRapport(u, i, 1); assert.strictEqual(cles(u), 'A:ba C:c B:k :z');
+  CFDI.changerSection(u, u.rapport.elements.map(function (x) { return x.cle; }).indexOf('k'), 'C');
+  assert.ok(/^A:ba C:(ck|kc) :z$/.test(cles(u)));
+  CFDI.rangerRapport(u, rang); assert.strictEqual(cles(u).slice(0, 4), 'A:ab'); assert.deepStrictEqual(u.rapport.sections, []);
+  assert.strictEqual(CFDI.basculerRapport(u, { cle: 'a', section: 'A' }, rang), false);
+  var relu = CFDI.lireEtatUtilisateur(JSON.stringify(u));
+  assert.strictEqual(cles(relu), cles(u));
+});
+
+/* ---------------------------------------------------------- 55_orthographe */
+test('orthographe : accents, doublons, typographie ; rien sur un texte juste, ni sur ce qui est refusé', function () {
+  assert.strictEqual(CFDI.toutCorriger('La stabilite est est bonne...'), 'La stabilité est bonne…');
+  var juste = 'Le foyer recule de 0,12 cal entre M = 0,8 et M = 1,2\u202f; la marge reste positive.';
+  assert.deepStrictEqual(CFDI.corrections(juste), []);
+  ['CNα', 'C_m', 'http://x.y:80', 'dm_eq', 'nous nous équilibrons', 'a) b)', '12:30'].forEach(function (t) { assert.strictEqual(CFDI.toutCorriger(t), t); });
+  var c = CFDI.corrections('La stabilite')[0];
+  assert.deepStrictEqual(CFDI.corrections('La stabilite', [CFDI.cleCorrection(c)]), []);
+  assert.strictEqual(CFDI.corriger('La stabilite', c), 'La stabilité');
+  var t = 'a  stabilite .', une = CFDI.toutCorriger(t);
+  assert.strictEqual(CFDI.toutCorriger(une), une);
 });
 
 var rates = 0;

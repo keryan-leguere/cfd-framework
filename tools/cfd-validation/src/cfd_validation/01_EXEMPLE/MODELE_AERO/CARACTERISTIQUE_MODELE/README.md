@@ -107,6 +107,12 @@ Cm : δm, Cn : δn, Cl : δl).
 Sans CN ni Cm, pas d'équilibrage, de manœuvrabilité ni de finesse équilibrée. Les sections réduites ou
 sautées sont nommées dans le bilan (« Sans objet en 3DOF_TANGAGE : … »).
 
+### Sous chaque figure
+
+Deux lignes en petit, lues dans les tables tracées : le **CDG** où les moments sont réduits, par configuration, puis
+**toutes les entrées constantes** (Z, β, braquages, rotations, propulsion…). Les entrées que l'équilibrage calcule
+sont nommées à part. Le site, le PDF et le Word portent les mêmes lignes.
+
 ### Choisir ses incidences, ses braquages, ses Mach
 
 Chaque grille de `etude` s'écrit `{de: -20, a: 20, pas: 0.5}`, **ou en liste** : celle du calcul, par
@@ -134,10 +140,37 @@ etude:
 | `effet_altitude` | `auto` (si le modèle en dépend), `oui`, `non` | `auto` |
 | `pp1`, `pp2`, `pp3` | valeurs balayées des paramètres propulsifs | celles des configurations |
 | `alpha_effets` | incidences des courbes en altitude et en PP | 0, 5, 10 |
+| `pas_derivee` | demi-largeur (°) des différences centrées : dérivées et marge locale | 0,5 |
 | `mach_dispersions`, `n_tirage`, `graine` | section I | 0,8 et 1,5 ; 50 ; 2026 |
 
 Une courbe d'au plus 15 points porte les marqueurs par défaut de cfd-plot, sur les figures et dans le
 site. `--rapide` garde telle quelle toute liste d'au plus 9 valeurs.
+
+### Points de vol d'une configuration
+
+```yaml
+configurations:
+  VIDE:
+    points_de_vol:
+      - {nom: "Extinction", mach: 1.5, altitude: 3000}   # altitude en m
+      - [0.85, 8000]                                     # sans nom : PV2
+```
+
+La section J sort alors, pour cette configuration et à ces seuls points, ses polaires en incidence, par braquage et en
+dérapage, et son équilibre ; le résumé donne marge à α = 0, incidence et braquage à nz = 1, nz max. Les points sont
+repérés **sur les cartes** : une étoile et son nom sur les cartes Mach × altitude, un trait vertical sur les cartes
+Mach × α. Un point hors du domaine du modèle, ou hors des grilles des cartes, est signalé dans les avertissements.
+
+### Iso-lignes et échelle des cartes
+
+```yaml
+figures:
+  isolignes: {nz_eq_max: [1, 2, 5], marge_locale: [1]}   # traits épais, étiquetés de leur valeur
+  echelles: {nz_eq_max: [0, 10]}                         # bornes de l'échelle de couleurs
+```
+
+Au-delà des bornes, la carte prend la couleur du bord, et la barre le dit (« > 10 »). Le site propose les mêmes
+réglages sur chaque carte : iso-lignes, « couleurs calées dessus », bornes, « ajuster aux valeurs montrées », bandes.
 
 ### Altitude et paramètres propulsifs
 
@@ -183,29 +216,44 @@ sur 127.0.0.1 (`carac/serveur.py`).
 | **Copier, enregistrer** (sous chaque vue) | **copier les valeurs** (à coller dans un tableur), **copier l'image**, CSV, PNG, SVG ; site servi : la même vue **au format cfd-plot**, à copier ou en PNG, SVG, PDF |
 | **Calculer d'autres points** (servi) | une valeur de condition de plus (un Mach à 0,87…), calculée sur toute la grille de la famille et ajoutée aux boutons (marquée `*`) ; ou une **courbe à entrées données** : les 19 entrées du modèle pré-remplies avec la vue, à modifier à la main |
 | **Notes** | sous chaque vue : un commentaire, des **épingles** posées sur un point du graphique, « Ajouter au rapport » ; page *Commentaires* : toutes les vues annotées, export et import JSON |
-| **Rapport PDF** | page de garde à remplir (avec la maquette en vue isométrique et sa **mise en plan cotée** : profil, face, dessus, longueur, diamètres, CDG, références), sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles. Voir « Le rapport PDF » |
+| **Rapport** | PDF ou Word : page de garde à remplir (avec la maquette en vue isométrique et sa **mise en plan cotée** : profil, face, dessus, longueur, diamètres, CDG, références), sommaire, une page de transition par section, une vue par page avec son commentaire et ses épingles. Voir « Le rapport : PDF ou Word » |
 | **Panneaux** (courbes) | « panneaux » à côté de « superposer » : un panneau par valeur de la condition (quatre réparties par défaut, à cocher), **même échelle verticale** ; la vue part dans le rapport en mosaïque |
 | **Couper** (courbes, cartes, contrôle) | « Couper … de … à … » : la vue ne garde que cette plage de l'abscisse (et de l'ordonnée d'une carte) ; « Plages : toutes / plage principale » quand l'équilibre tient sur plusieurs plages d'incidence |
 | **À nz = 1** (polaires en facteur de charge) | chaque courbe marquée à nz = 1 et un tableau de ses valeurs par configuration, avec l'écart : le point où l'on compare deux configurations |
-| **Cartes** | un panneau par configuration, échelle commune, panneau d'écart, iso-ligne à la valeur voulue ; un clic place les deux **coupes** tracées dessous ; sur les cartes M × Z, **iso-q∞** en tirets (bouton pour les masquer) |
+| **Cartes** | un panneau par configuration, échelle commune, panneau d'écart, iso-lignes aux valeurs voulues et échelle de couleurs réglable, **points de vol** de la configuration en étoiles ; un clic place les deux **coupes** tracées dessous ; sur les cartes M × Z, **iso-q∞** en tirets (bouton pour les masquer) |
 | **Contrôle de l'équilibrage** | par configuration et par Mach, Cm, CN et δm_eq en fonction de α, l'un sous l'autre : chaque passage de Cm par zéro (rond) doit tomber sur la courbe d'équilibre ; tableau de tous les passages |
 | **Foyers et CDG**, **pôles** | curseur de Mach sur la silhouette et marges en tableau ; pôles par altitude, amortissement au survol |
 | **Dispersions** | faisceau des tirages et bande à ± 2 écarts-types, en valeur ou en **écart au nominal** |
 
-### Le rapport PDF
+### Le rapport : PDF ou Word
+
+Une vue ajoutée se range d'elle-même dans sa section, à sa place dans le menu. Les flèches déplacent une vue dans sa
+section ou une section entière ; une liste la change de section ; « Ajouter ses vues » prend une section d'un coup ;
+« Reprendre l'ordre du site » annule les déplacements.
 
 | | Figures | Comment |
 |:--|:--|:--|
+| **Créer le document Word** (site servi) | **cfd-plot** | écrit `SORTIE/RAPPORT.docx`, fait pour le copier-coller : styles de titre, légendes numérotées, tableaux natifs, figures à 300 ppp |
 | **Créer le PDF** (site servi) | **cfd-plot** | `caracteriser.py` écrit `SORTIE/RAPPORT.pdf` lui-même ; le navigateur n'imprime rien |
-| **Enregistrer la description** (site ouvert comme fichier) | **cfd-plot** | donne `RAPPORT.json`, puis `python caracteriser.py --rapport RAPPORT.json` : ni modèle, ni calcul |
+| **Enregistrer la description** (site ouvert comme fichier) | **cfd-plot** | donne `RAPPORT.json`, puis `python caracteriser.py --rapport RAPPORT.json --format pdf docx` : ni modèle, ni calcul |
 | **Imprimer depuis le navigateur** | celles du site | « Enregistrer au format PDF » du navigateur |
 
-Les deux premières voies redessinent chaque vue telle qu'elle est affichée : mêmes courbes, même zoom, mêmes
-couleurs, mêmes épingles. Leur PDF s'ouvre avec le **volet de navigation** (page de garde, sommaire, chaque
+Les trois premières voies redessinent chaque vue telle qu'elle est affichée : mêmes courbes, même zoom, mêmes
+couleurs, mêmes épingles. Le PDF s'ouvre avec le **volet de navigation** (page de garde, sommaire, chaque
 section et ses vues) et un **sommaire cliquable** : chaque ligne mène à sa page. Rien à installer : les signets
 et les liens sont ajoutés au fichier écrit par Matplotlib (`carac/navigation_pdf.py`). Imprimé depuis le
-navigateur, le sommaire est cliquable aussi ; le volet dépend alors du navigateur. Elles sont à préférer sous Linux : certains Firefox y impriment une feuille blanche
+navigateur, le sommaire est cliquable aussi ; le volet dépend alors du navigateur. Les trois premières sont à préférer sous Linux : certains Firefox y impriment une feuille blanche
 (« received an invalid file descriptor »).
+
+**Word.** Rien à installer : `carac/word.py` écrit le .docx avec la bibliothèque standard de Python. À l'ouverture,
+Word propose de mettre à jour les champs : accepter remplit les numéros de page du sommaire. Collé dans un autre
+document avec « Utiliser les styles de destination », le texte prend les styles Titre 1, Titre 2 et Légende de
+celui-ci, et les figures sont renumérotées à la mise à jour des champs (Ctrl+A, F9).
+
+**Orthographe.** Sous un commentaire et sur la page Rapport, le site propose des corrections : typographie, mots
+doublés, accents et fautes courantes du domaine. Ce n'est pas un dictionnaire : le soulignement rouge du navigateur
+(dictionnaire français à activer) et le correcteur de Word, qui reçoit un texte déclaré en français, font le reste.
+Rien n'est changé sans un clic.
 
 ### Couleurs
 
@@ -243,12 +291,13 @@ avertissements, `MODELE.log` si le modèle est tu, et `RAPPORT.pdf` s'il a été
 | A | Identité | **carte d'identité** : silhouette cotée, CDG, foyer, géométrie, masses, chiffres clés ; **domaine du modèle** : `idomai` le long du Mach par configuration, bornes des paramètres |
 | B | Coefficients aérodynamiques | **les 13 coefficients** (et ceux déclarés en plus), avec Cz, Cx, finesse, vs α ; vs β à plusieurs incidences ; vs M (**CA0(M)**) avec zoom transsonique ; cartes M × α de chacun (avec panneau d'écart entre configurations) ; **effets de l'altitude et de PP1 à PP3**, en abscisse et en polaires |
 | C | Gouvernes | braquage en tangage : tous les coefficients et ΔCm vs δm (butées hachurées) ; braquage en lacet : tous vs δn, et en roulis vs δl si le modèle le prend ; **polaires en α repliées par δm** (une planche par Mach, une courbe par braquage tous les 5° dans la butée, seulement les grandeurs que δm fait varier — les autres sont nommées dans le bilan) ; carte M × δm de ΔCm |
-| D | Stabilité statique | CNα, Cmα, Cmq, Cmδm, CNδm, **foyer x_F(M)**, **marge statique** (calibres) ; stabilité de route : CYβ, Cnβ, Clβ, Cnδn, marge de route ; centre de poussée x_CP(α) ; **diagramme de stabilité** (foyers et CDG le long du corps, silhouette au-dessus ; le foyer de route, point d'application de la force latérale due au dérapage, seulement si la trajectoire consomme la force latérale et le lacet). Silhouette avec CDG et foyer **en encart en haut à droite** des figures de moment et de stabilité |
+| D | Stabilité statique | CNα, Cmα, Cmq, Cmδm, CNδm, **foyer x_F(M)**, **marge statique** (calibres) ; stabilité de route : CYβ, Cnβ, Clβ, Cnδn, marge de route ; **centre de poussée derrière le CDG** −ΔX_CP = −(x_CP − x_G)/L (calibres, positif quand l'effort s'applique derrière) et x_CP ; **marge et foyer selon l'incidence**, carte Mach × α de la marge locale ; **diagramme de stabilité** (foyers et CDG le long du corps, silhouette au-dessus ; le foyer de route, point d'application de la force latérale due au dérapage, seulement si la trajectoire consomme la force latérale et le lacet). Silhouette avec CDG et foyer **en encart en haut à droite** des figures de moment et de stabilité |
 | E | Équilibrage | δl_eq, δm_eq, δn_eq, CN_eq, Cz_eq, Cx_eq, finesse_eq vs α_eq (butées hachurées) ; les mêmes vs δm_eq ; nz_eq vs δm_eq par altitude ; **polaire équilibrée** Cz_eq(Cx_eq) avec iso-finesses ; carte M × α_eq des braquages avec l'iso-butée ; gains dα/dδm et dnz/dδm ; **équilibre en dérapage** vs β ; **planches de contrôle** `08_CONTROLE/<CONF>/controle_M_<M>` (Cm, CN, δm_eq vs α, passages par zéro) ; `points_equilibres_<CONF>.csv`, `croisements_Cm_<CONF>.csv`, `plages_equilibre_<CONF>.csv` |
 | F | Manœuvrabilité | **carte nz_eq max** (M × Z), nz admissible en trait blanc, **iso-q∞ en tirets** (nz max ≈ q∞·S·Cz,max/(m·g₀) : les iso-nz les suivent) ; α_eq max et δm_eq max vs M ; nz_eq max vs M par altitude ; **vol en palier** : cartes α et δm requis ; **toutes les polaires équilibrées en fonction de nz_eq**, par Mach et altitude, arrêtées à la butée, trait vertical à nz = 1, **chaque courbe marquée à nz = 1 avec sa valeur dans un cartouche** à droite |
 | G | Stabilité dynamique | oscillation d'incidence (pulsation, amortissement, période ; CNq compris), oscillation de lacet (CYr compris), constante de temps de roulis vs M par altitude ; cartes M × Z ; **lieu des pôles** |
 | H | Performances | traînée D₀(M) contre la poussée ; carte d'excès de poussée ; finesse max équilibrée et son α ; **carte de portée de Breguet** ; distance de planée ; Δv de Tsiolkovski |
 | I | Dispersions | polaires CA, CN, Cm avec le faisceau des tirages et la bande ±σ de la loi (cfd-dispersion) |
+| J | Points de vol | par configuration, à ses `points_de_vol` seulement : polaires en α, par δm, en β ; équilibre en α |
 
 **Lecture des cartes**
 
@@ -258,6 +307,23 @@ avertissements, `MODELE.log` si le modèle est tu, et `RAPPORT.pdf` s'il a été
 - Une case vide dit toujours pourquoi elle l'est : pointillés pour « hors domaine du modèle »
   (`idomai` 0, ou ceux de `hors_domaine`), croisillons pour « non équilibrable » ou « palier inatteignable ». Le
   sous-titre rappelle la légende.
+
+## La marge statique dépend de l'incidence
+
+La marge « à α = 0 » vient d'une différence centrée à ± 0,5° autour de α = β = 0 : **une seule pente, jamais une
+moyenne**. Elle vaut dans le domaine linéaire. Dès que Cm(CN) se courbe (portance du fuselage, tourbillons,
+transsonique), la marge et le foyer changent avec α. Trois lectures sont données :
+
+| Grandeur | Définition | Ce qu'elle dit |
+|:--|:--|:--|
+| marge à α = 0 | −Cmα/CNα en α = 0 | la référence, une valeur par Mach |
+| marge locale MS(α) | −(∂Cm/∂α)/(∂CN/∂α) à l'incidence α, braquages tenus | la raideur autour d'un vol à α ; foyer x_F(α) = x_G − L·MS(α) |
+| −ΔX_CP | −Cm/CN | où s'applique l'effort total ; se confond avec la marge quand α → 0 (engin symétrique, braquages nuls) |
+
+La marge **à l'équilibre** (section E) est la marge locale prise au point équilibré, braquages d'équilibre compris :
+c'est celle qui compte en manœuvre. Le bilan donne la plus faible marge locale et son incidence, et avertit si elle
+s'annule. Pas de valeur là où ∂CN/∂α est presque nul : le rapport n'a plus de sens. Un modèle bruité ou à gros pas
+de table demande un `etude.pas_derivee` plus large.
 
 ## L'équilibrage
 
@@ -414,15 +480,18 @@ carac/
   performances.py   traînée, finesse max, Δv, Breguet, planée
   specs.py          dictionnaires batch_plot / batch_carto, niveaux ronds
   entete.py         titres, sous-titres et légendes en français (crochet batch_plot)
-  habillage.py      crochets picklables : domaines, butées, iso-finesses, encart CAO, iso-lignes
+  habillage.py      crochets picklables : domaines, butées, iso-finesses, encart CAO, iso-lignes, pied, points de vol
+  parametres.py     le pied des figures : CDG et entrées constantes, lus dans les tables
   silhouette.py     CAO → silhouette de profil et vue isométrique (cfd-trajcast), symboles CDG et foyer
   planches.py       planches dessinées à la main : identité, domaine, diagramme, pôles
   figures.py        l'atelier : une méthode par section
   comparaison.py    d'autres modèles à côté de la référence : chargement, conversion, écarts, site
   site.py           les mêmes tables → le site (silhouette, point de vol, familles, figures par condition)
-  serveur.py        les sites servis en local : api/etat, api/calcul (le modèle), api/annotations, api/figure, api/rapport
+  serveur.py        les sites servis en local : api/etat, api/calcul (le modèle), api/annotations, api/figure, api/rapport, api/word
   rendu.py          une vue du site redessinée par cfd-plot
   rapport.py        le rapport PDF : garde, sommaire, transitions, une vue par page
+  word.py           le même rapport en .docx (bibliothèque standard seule)
+  navigation_pdf.py signets et liens du PDF
   silence.py        ce que le modèle écrit, jusqu'aux descripteurs, envoyé au journal
   avancement.py     phases, temps restant, répétition avec un modèle fictif
 ```

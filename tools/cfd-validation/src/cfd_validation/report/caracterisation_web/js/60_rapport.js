@@ -21,9 +21,18 @@
     }).join('');
   };
 
-  /** Les éléments rangés par section, dans l'ordre des sections du site (les autres à la fin). */
-  CFDI.groupesRapport = function (elements, sections) {
-    var ordre = (sections || []).map(function (s) { return s.cle; }), groupes = {}, cles = [];
+  /**
+   * Les éléments rangés par section, dans l'ordre `choisi` par l'utilisateur ; une section qui n'y est pas encore se
+   * place d'après l'ordre du site (les vues générales à la fin).
+   */
+  CFDI.groupesRapport = function (elements, sections, choisi) {
+    var site = (sections || []).map(function (s) { return s.cle; }), ordre = (choisi || []).slice(), groupes = {}, cles = [];
+    site.forEach(function (k, i) {
+      if (ordre.indexOf(k) >= 0) return;
+      var j = -1;
+      for (var p = i - 1; p >= 0 && j < 0; p--) j = ordre.indexOf(site[p]);
+      ordre.splice(j + 1, 0, k);
+    });
     elements.forEach(function (x) {
       var k = x.section || '';
       if (!groupes[k]) { groupes[k] = []; cles.push(k); }
@@ -40,7 +49,7 @@
   };
 
   CFDI.documentRapport = function (u, meta, rendre) {
-    var G = u.rapport.garde, o = [], groupes = CFDI.groupesRapport(u.rapport.elements, meta.sections), n = 0;
+    var G = u.rapport.garde, o = [], groupes = CFDI.groupesRapport(u.rapport.elements, meta.sections, u.rapport.sections), n = 0;
     var titre = G.titre || meta.titre, sous = G.sous_titre || '';
     // le titre par défaut commence par le genre du document, écrit au-dessus : ne pas le dire deux fois
     var court = titre.replace(/^Carte d['’]identité aérodynamique\s*:\s*/, '');

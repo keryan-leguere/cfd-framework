@@ -29,6 +29,7 @@
       genre: 'carte', titre: titre || '', x: { titre: spec.x.titre }, y: { titre: spec.y.titre }, barre: spec.barre || '',
       grille: { x: spec.G.x, y: spec.G.y, z: spec.G.z, etat: spec.G.etat }, niveaux: N,
       couleurs: N.slice(1).map(function (_, k) { return CFDI.couleurBandePalette(spec.palette, N, k, spec.signe); }),
+      deborde: spec.deborde || [false, false], points_vol: spec.points || [],
       isos: spec.isos || [], epingles: spec.epingles || [],
       champs: (spec.champs || []).map(function (c) { return { grille: { x: c.G.x, y: c.G.y, z: c.G.z }, niveaux: c.niveaux, textes: c.textes || [] }; })
     };
@@ -51,7 +52,7 @@
 
   /**
    * Une image de toute la vue : titre, conditions, légende et graphiques, en un seul SVG.
-   * v = { titre, sous, legende: [{ nom, couleur, tirets }], dessins: [{ svg, titre }], largeur }
+   * v = { titre, sous, legende: [{ nom, couleur, tirets }], dessins: [{ svg, titre }], pied: [lignes], largeur }
    */
   CFDI.planche = function (v) {
     var L = v.largeur || 1100, y = 14, o = [], marge = 14;
@@ -86,6 +87,15 @@
       large = Math.max(large, x + w + marge);
       x += w + 12;
       rang.push(d);
+    });
+    /* le pied, replié à la largeur de l'image */
+    y += haut + 4; haut = 0;
+    (v.pied || []).forEach(function (t) {
+      var ligne = '', place = Math.floor((L - 2 * marge) / 5.6);
+      t.split(' ').forEach(function (mot) {
+        if (ligne && (ligne + ' ' + mot).length > place) { y += 14; texte(marge, y, CFDI.echapper(ligne), 11, false, '#5d6679'); ligne = mot; } else ligne += (ligne ? ' ' : '') + mot;
+      });
+      y += 14; texte(marge, y, CFDI.echapper(ligne), 11, false, '#5d6679');
     });
     var H = Math.ceil(y + haut + 10);
     large = Math.ceil(large);

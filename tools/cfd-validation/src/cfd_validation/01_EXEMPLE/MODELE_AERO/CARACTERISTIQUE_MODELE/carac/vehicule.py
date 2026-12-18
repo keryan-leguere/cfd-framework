@@ -47,6 +47,15 @@ class Avertissements:
 
 
 @dataclass(frozen=True)
+class PointDeVol:
+    """Un point de vol (Mach, altitude en m) d'une configuration ; ``nom`` : ce qui est écrit sur les cartes."""
+
+    nom: str
+    mach: float
+    altitude: float
+
+
+@dataclass(frozen=True)
 class Configuration:
     """Un état de masse : masse, CDG (mm, axes FRD depuis le nez), inerties."""
 
@@ -63,6 +72,8 @@ class Configuration:
     pp1: float = 0.0
     pp2: float = 0.0
     pp3: float = 0.0
+    #: où cette configuration vole : ses polaires y sont sorties (section J), ses cartes les montrent
+    points_de_vol: tuple[PointDeVol, ...] = ()
 
     @property
     def xg(self) -> float:
@@ -147,6 +158,8 @@ class Grilles:
     mach_dispersions: tuple[float, ...] | None = None
     #: ``toutes`` les plages d'incidence équilibrables, ou la ``principale`` seule (celle qui part de α ≈ 0)
     plage_equilibre: str = "toutes"
+    #: demi-largeur (°) des différences centrées : dérivées de stabilité, marge statique locale
+    pas_derivee: float = 0.5
 
     def braquages(self, gouverne: str) -> np.ndarray:
         """La grille de braquage de ``dm``, ``dn`` ou ``dl``."""
@@ -201,6 +214,10 @@ class Vehicule:
     palettes: Mapping[str, str] = field(default_factory=lambda: dict(PALETTES_DEFAUT))
     #: ``figures.coupes`` : par colonne, ses bornes (``None`` : pas de borne) ; figures et site seulement
     coupes: Mapping[str, tuple[float | None, float | None]] = field(default_factory=dict)
+    #: ``figures.isolignes`` : par grandeur de carte, les iso-lignes à ajouter
+    isolignes: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
+    #: ``figures.echelles`` : par grandeur de carte, les bornes de l'échelle de couleurs
+    echelles: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     @property
     def butee_dm(self) -> float | None:
@@ -211,7 +228,7 @@ class Vehicule:
 
 
 CLES_CONFIGURATION = {"libelle", "masse", "xg_mm", "yg_mm", "zg_mm", "ipropu", "ixx", "iyy", "izz",
-                      "pp1", "pp2", "pp3", "PP1", "PP2", "PP3"}
+                      "pp1", "pp2", "pp3", "PP1", "PP2", "PP3", "points_de_vol"}
 GRILLES_DEFAUT: dict[str, Any] = {
     "mach": {"de": 0.3, "a": 2.0, "pas": 0.05},
     "mach_polaires": [0.5, 0.8, 1.1, 1.5],
@@ -226,7 +243,7 @@ GRILLES_DEFAUT: dict[str, Any] = {
 #: Les autres clés de ``etude``, toutes facultatives et sans avertissement quand elles manquent.
 ETUDE_FACULTATIVES = ("alpha_derapage", "braquage_dn", "braquage_dl", "braquage_polaires", "alpha_braquage", "beta_braquage",
                       "alpha_lacet", "alpha_equilibre", "tolerance_equilibre", "altitude_reference", "effet_altitude",
-                      "alpha_effets", "pp1", "pp2", "pp3", "mach_dispersions", "plage_equilibre")
+                      "alpha_effets", "pp1", "pp2", "pp3", "mach_dispersions", "plage_equilibre", "pas_derivee")
 
 
 def lire_vehicule(chemin: Path) -> Vehicule:
@@ -263,6 +280,8 @@ def lire_vehicule(chemin: Path) -> Vehicule:
         comparaison=contenu.get("comparaison"),
         palettes=_palettes(contenu.get("figures"), av),
         coupes=_coupes(contenu.get("figures"), av),
+        isolignes=_isolignes(contenu.get("figures"), av),
+        echelles=_echelles(contenu.get("figures"), av),
     )
 
 
@@ -277,11 +296,11 @@ def _palettes(bloc: Any, av: Avertissements) -> dict[str, str]:
         av.ajouter("figures", f"section ignorée : un dictionnaire est attendu ({', '.join(lu)})")
         return lu
     for cle, valeur in bloc.items():
-        if cle == "coupes":
-            continue  # _coupes
+        if cle in ("coupes", "isolignes", "echelles"):
+            continue  # _coupes, _isolignes, _echelles
         connues = {"courbes": COURBES, "cartes": CARTES}.get(str(cle))
         if connues is None:
-            av.ajouter("figures", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(lu)}, coupes)")
+            av.ajouter("figures", f"clé « {cle} » inconnue, ignorée (connues : {', '.join(lu)}, coupes, isolignes, echelles)")
         elif valeur is not None and str(valeur) not in connues:
             av.ajouter("figures", f"{cle} : palette « {valeur} » inconnue, ignorée (connues : {', '.join(connues)})")
         elif valeur is not None:
@@ -319,6 +338,78 @@ def _coupes(bloc: Any, av: Avertissements) -> dict[str, tuple[float | None, floa
             continue
         coupes[str(colonne)] = (bas, haut)
     return coupes
+
+
+def _par_grandeur(bloc: Any, cle: str, attendu: str, av: Avertissements) -> dict[str, Any]:
+    if not isinstance(bloc, Mapping) or bloc.get(cle) is None:
+        return {}
+    if not isinstance(bloc[cle], Mapping):
+        av.ajouter("figures", f"{cle} ignorées : un dictionnaire {{grandeur: {attendu}}} est attendu")
+        return {}
+    return {str(k): v for k, v in bloc[cle].items() if v is not None}
+
+
+def _finis(valeurs: Any) -> list[float] | None:
+    """Des nombres finis, ou ``None`` si l'un d'eux n'en est pas un."""
+    try:
+        lus = [float(v) for v in (valeurs if isinstance(valeurs, (list, tuple)) else [valeurs]) if not isinstance(v, bool)]
+    except (TypeError, ValueError):
+        return None
+    return lus if lus and all(math.isfinite(v) for v in lus) else None
+
+
+def _isolignes(bloc: Any, av: Avertissements) -> dict[str, tuple[float, ...]]:
+    """``figures.isolignes: {nz_eq_max: [2, 5], marge_locale: 1}`` → ``{grandeur: (valeurs triées)}``."""
+    sortie = {}
+    for cle, spec in _par_grandeur(bloc, "isolignes", "[valeurs]", av).items():
+        valeurs = _finis(spec)
+        if valeurs is None:
+            av.ajouter("figures", f"isolignes.{cle} ignorées : une liste de nombres est attendue, lu {spec!r}")
+        else:
+            sortie[cle] = tuple(sorted(set(valeurs)))
+    return sortie
+
+
+def _echelles(bloc: Any, av: Avertissements) -> dict[str, tuple[float, float]]:
+    """``figures.echelles: {nz_eq_max: [0, 10]}`` → ``{grandeur: (bas, haut)}`` : l'échelle de couleurs de ses cartes."""
+    sortie = {}
+    for cle, spec in _par_grandeur(bloc, "echelles", "[bas, haut]", av).items():
+        valeurs = _finis(spec)
+        if valeurs is None or len(valeurs) != 2 or valeurs[0] >= valeurs[1]:
+            av.ajouter("figures", f"echelles.{cle} ignorée : [bas, haut] attendu, deux nombres croissants, lu {spec!r}")
+        else:
+            sortie[cle] = (valeurs[0], valeurs[1])
+    return sortie
+
+
+def _points_de_vol(section: str, spec: Any, av: Avertissements) -> tuple[PointDeVol, ...]:
+    """``[{nom, mach, altitude}]``, ``[[0.8, 3000]]`` ou un seul point ; un point illisible est dit et laissé de côté."""
+    if spec is None:
+        return ()
+    liste = spec if isinstance(spec, (list, tuple)) else [spec]
+    if len(liste) == 2 and all(isinstance(v, (int, float)) for v in liste):
+        liste = [liste]  # points_de_vol: [0.8, 3000]
+    points: list[PointDeVol] = []
+    for k, p in enumerate(liste, 1):
+        ou = f"points_de_vol n° {k}"
+        if isinstance(p, (list, tuple)) and len(p) == 2:
+            p = {"mach": p[0], "altitude": p[1]}
+        if not isinstance(p, Mapping):
+            av.ajouter(section, f"{ou} : {{mach, altitude, nom}} ou [mach, altitude] attendu, lu {p!r} : ignoré")
+            continue
+        inconnues = sorted(set(map(str, p)) - {"nom", "mach", "altitude"})
+        if inconnues:
+            av.ajouter(section, f"{ou} : clé(s) {', '.join(inconnues)} inconnue(s), ignorée(s)")
+        mach = _nombre(section, f"{ou} : mach", p.get("mach"), av, positif=True)
+        altitude = _nombre(section, f"{ou} : altitude", p.get("altitude"), av)
+        if mach is None or altitude is None:
+            av.ajouter(section, f"{ou} ignoré : mach et altitude (m) sont indispensables")
+            continue
+        if any(q.mach == mach and q.altitude == altitude for q in points):
+            av.ajouter(section, f"{ou} : même Mach et même altitude qu'un autre, ignoré")
+            continue
+        points.append(PointDeVol(str(p.get("nom") or f"PV{k}"), mach, altitude))
+    return tuple(points)
 
 
 def _trajectoire(spec: Any, av: Avertissements) -> Trajectoire:
@@ -430,7 +521,7 @@ def _configurations(bloc: Any, av: Avertissements) -> dict[str, Configuration]:
             valeurs = {k: _nombre(s, k, v, av, positif=True) for k, v in inerties.items()}
         configs[str(nom)] = Configuration(
             nom=str(nom), libelle=str(c.get("libelle") or nom), masse=masse, xg_mm=xg, yg_mm=yg, zg_mm=zg,
-            ipropu=int(ipropu), **valeurs, **pp,
+            ipropu=int(ipropu), **valeurs, **pp, points_de_vol=_points_de_vol(s, c.get("points_de_vol"), av),
         )
     return configs
 
@@ -577,5 +668,5 @@ def _grilles(bloc: Any, av: Avertissements) -> Grilles:
         alpha_effets=liste("alpha_effets", (0.0, 5.0, 10.0)),
         pp=tuple((k, liste(k, ())) for k in ("pp1", "pp2", "pp3") if k in bloc),
         mach_dispersions=liste("mach_dispersions", None),
-        plage_equilibre=plage_eq,
+        plage_equilibre=plage_eq, pas_derivee=nombre("pas_derivee", 0.5, positif=True),
     )

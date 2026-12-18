@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from . import dynamique as dy
+from . import entete as en
 from . import equilibre as eqm
 from . import habillage as hb
 from . import performances as pf
@@ -50,7 +51,20 @@ TITRES = {
     "03_POLES": "Lieu des pôles", "01_TRAINEE": "Traînée et poussée", "02_EXCES_DE_POUSSEE": "Excès de poussée",
     "03_FINESSE_MAX": "Finesse maximale", "04_BREGUET": "Portée de Breguet", "05_PLANEE": "Distance de planée",
     "01_POLAIRES": "Polaires dispersées",
+    "05_MARGE_EN_INCIDENCE": "Marge et foyer en incidence", "06_CARTES_MARGE": "Carte de la marge locale",
+    "09_MARGE_A_L_EQUILIBRE": "Marge à l'équilibre",
 }
+#: Familles propres à une configuration, section J : ``01_INCIDENCE_PLEIN`` → « Polaires en incidence — PLEIN ».
+TITRES_POINTS = {"01_INCIDENCE_": "Polaires en incidence", "02_BRAQUAGE_": "Polaires par braquage",
+                 "03_DERAPAGE_": "Polaires en dérapage", "04_EQUILIBRE_": "Équilibre en incidence"}
+
+
+def titre_famille(section: str, cle: str) -> str:
+    if section == "J_POINTS_DE_VOL":
+        for debut, titre in TITRES_POINTS.items():
+            if cle.startswith(debut):
+                return f"{titre} — {cle[len(debut):]}"
+    return TITRES.get(f"{section}/{cle}") or TITRES.get(cle) or cle
 
 
 def _axe(cle: str, spec: dict[str, Any]) -> dict[str, Any]:
@@ -73,6 +87,49 @@ def _recette(tables: dict[str, pd.DataFrame]) -> dict[str, dict[str, float]] | N
             return None
         recette[nom] = {k: float(t[k].iloc[0]) for k in NOMS if t[k].nunique(dropna=False) == 1}
     return recette
+
+
+def _par_point(f: dict[str, Any], nommes: Sequence[tuple[str, float, float]]) -> dict[str, Any]:
+    """Une famille de points de vol : une seule condition, ``point``, à la place du Mach **et** de l'altitude.
+
+    Les points ne sont pas un produit Mach × altitude : deux conditions séparées offriraient des couples
+    jamais calculés. Les points d'une autre source (comparaison) que la liste ne nomme pas viennent à la fin.
+    """
+    points = list(nommes)
+
+    def rang(mach: float, altitude: float) -> int:
+        for i, (_, m, z) in enumerate(points):
+            if (m, z) == (mach, altitude):
+                return i
+        points.append(("", mach, altitude))
+        return len(points) - 1
+
+    def table(s: dict[str, Any]) -> dict[str, Any]:
+        col = dict(s["col"])
+        col["point"] = [rang(m, z) for m, z in zip(col.pop("mach"), col.pop("altitude"))]
+        return {**{k: v for k, v in s.items() if k != "recette"}, "col": col}
+
+    def fichier(x: dict[str, Any]) -> dict[str, Any]:
+        cond = dict(x["cond"])
+        dits = {k: cond.pop(k) for k in ("mach", "altitude") if k in cond}
+        # les dossiers arrondissent au centième, et taisent une condition qui ne varie pas
+        tenus = [i for i, (_, m, z) in enumerate(points)
+                 if dits and all(round({"mach": m, "altitude": z}[k], 2) == round(v, 2) for k, v in dits.items())]
+        if len(tenus) == 1:
+            cond["point"] = tenus[0]
+        return {**x, "cond": cond}
+
+    g = dict(f)
+    for k in ("sources", "tirages"):
+        if k in f:
+            g[k] = [table(s) for s in f[k]]
+    g.pop("recette", None)
+    if "fichiers" in f:
+        g["fichiers"] = {cle: [fichier(x) for x in liste] for cle, liste in f["fichiers"].items()}
+    noms = [f"{nom} : " * bool(nom) + en.conditions({"mach": m, "altitude": z}) for nom, m, z in points]
+    g["dims"] = [{"col": "point", "symbole": "Point de vol", "unite": "-", "noms": noms},
+                 *(d for d in f["dims"] if d["col"] not in ("mach", "altitude"))]
+    return g
 
 
 def _memes(a: dict[str, pd.DataFrame], b: dict[str, pd.DataFrame]) -> bool:
@@ -111,6 +168,8 @@ class Registre:
         for f in self.familles:
             if f["id"].startswith(base) and f["genre"] == genre and _memes(f["_tables"], tables):
                 f["grandeurs"] += grandeurs
+                if f.get("pied") and extra.get("pied"):
+                    f["pied"]["roles"].update(extra["pied"]["roles"])
                 for s in f["sources"]:
                     s["col"].update({c: tables[s["conf"]][c] for c in colonnes if c in tables[s["conf"]]})
                 self.derniere = f
@@ -119,7 +178,7 @@ class Registre:
         cle = sous if rang == 1 else f"{sous}_{rang}"
         famille: dict[str, Any] = {
             "id": base if rang == 1 else f"{base}_{rang}", "section": section,
-            "titre": TITRES.get(f"{section}/{cle}") or TITRES.get(cle) or sous, "genre": genre,
+            "titre": titre_famille(section, cle), "genre": genre,
             "x": _axe(cle_x, spec_x), "grandeurs": grandeurs, "dims": dims, "fichiers": {}, "_fichiers": {},
             "sources": [{"conf": n, "col": {c: t[c] for c in colonnes if c in t}} for n, t in tables.items()],
             "_tables": tables, **extra,
@@ -160,7 +219,8 @@ class Registre:
     @staticmethod
     def _grandeur(cle: str, spec: dict[str, Any], crochets: Sequence[Any], notes: dict[str, str], vide: str) -> dict[str, Any]:
         reperes = [list(r) for h in crochets if isinstance(h, hb.Reperes) for k, rs in h.hlignes if k == cle for r in rs]
-        isos = [[h.valeur, h.libelle] for h in crochets if isinstance(h, hb.IsoCarte) and h.colonne == spec["col_name"]]
+        isos = [[h.valeur, h.libelle] for h in crochets if isinstance(h, hb.IsoCarte) and h.colonne == spec["col_name"]
+                and (not h.y_keys or cle in h.y_keys)]
         return {"cle": cle, **_axe(cle, spec), "note": notes.get(cle, ""), "reperes": reperes, "isos": isos,
                 "signe": spec.get("CARTO", {}).get("cmap") == sp.SIGNE["cmap"], "groupe": sp.GROUPES.get(cle) or (sp.GROUPE_EN_PLUS if str(spec.get("y_save_name", "")).endswith("_en_plus") else ""),
                 "vide": vide}
@@ -198,6 +258,8 @@ class Registre:
             if dossier_site is not None:
                 g["fichiers"] = {cle: [{**x, "chemin": Path(os.path.relpath(x["chemin"], dossier_site.resolve())).as_posix()}
                                        for x in liste] for cle, liste in f["_fichiers"].items()}
+            if f.get("_points"):
+                g = _par_point(g, f["_points"])
             sorties.append(g)
         return sorties
 
@@ -387,6 +449,9 @@ def tables_point(at: Any) -> dict[str, Any] | None:
         der[c.nom] = at.derivees(c, zs)
         p = a.calculer(a.plan({k: x for k, x in at.base(c).items() if k != "altitude"}, mach=g.mach, alpha=g.alpha, altitude=zs))
         p["x_cp"] = st.centre_de_poussee(p, c.xg, at.aero.l_ref)
+        p["mdx_cp"] = st.moins_delta_xcp(p)
+        if t.tangage:
+            p = at.marges(p, c)
         pol[c.nom] = p
         if t.tangage:
             eq[c.nom] = at.equilibre(c, zs)
@@ -406,7 +471,10 @@ def tables_point(at: Any) -> dict[str, Any] | None:
         _q("q", i("pdyn", "Pression dynamique", r"$q_\infty$", "Pa"), vol), _q("q", i("vitesse", "Vitesse", "$V$", "m/s"), vol),
         *(_q("pol", s, amort if sp.GROUPES.get(k, "").startswith("Amortissements") else aero, alpha_pol, k)
           for k, s in t.garder({**at.coefficients, **sp.AXES_AERO}).items()),
-        _q("pol", sp.XCP, aero, "D_STABILITE/03_CENTRE_DE_POUSSEE"),
+        _q("pol", sp.MDX_CP, stab, "D_STABILITE/03_CENTRE_DE_POUSSEE", "mdx_cp", positif=True),
+        _q("pol", sp.XCP, stab, "D_STABILITE/03_CENTRE_DE_POUSSEE", "x_cp"),
+        _q("pol", sp.MARGE_LOCALE, stab, "D_STABILITE/05_MARGE_EN_INCIDENCE", "marge_locale", positif=True),
+        _q("pol", sp.X_FOYER_LOCAL, stab, "D_STABILITE/05_MARGE_EN_INCIDENCE", "x_foyer_local"),
         _q("der", sp.CNA, stab, d, "CNa"), _q("der", sp.CMA, stab, d, "Cma"), _q("der", sp.X_FOYER, stab, d, "x_foyer"),
         _q("der", sp.MARGE, stab, d, "marge", positif=True),
         *([_q("der", sp.MARGE_ROUTE, stab, "D_STABILITE/02_ROUTE", "marge_route", positif=True)] if t.montre("marge_route") else []),
@@ -472,7 +540,8 @@ def ecrire_site(at: Any, chemin: Path, sections: Sequence[tuple[str, str, str]],
         "identite": [{"titre": t, "lignes": lignes} for t, lignes in blocs_identite(at)],
         "chiffres": [{"section": s, "libelle": k, "valeur": x} for s, b in at.bilans.items() for k, x in b.chiffres],
         "avertissements": [list(m) for m in at.v.avertissements],
-        "configurations": [{"nom": c.nom, "libelle": c.libelle, "xg": c.xg} for c in at.confs],
+        "configurations": [{"nom": c.nom, "libelle": c.libelle, "xg": c.xg,
+                            "points": [{"nom": p.nom, "mach": p.mach, "altitude": p.altitude} for p in c.points_de_vol]} for c in at.confs],
         "domaines": {"mach": dom.machs, "idomai": dom.idomai, "noms": dict(dom.noms), "hors": dom.hors},
         "palettes": {"defaut": dict(at.v.palettes)},
         "plage_principale": at.g.plage_equilibre == "principale",

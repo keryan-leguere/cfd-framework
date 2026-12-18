@@ -71,6 +71,10 @@ configurations:
     izz: 124.0
     ipropu: 1              # propulsion allumée dans cet état
     # pp1: 0.0             # paramètres propulsifs PP1 à PP3 de cet état, transmis tels quels au modèle
+    # Où cette configuration vole : ses polaires y sont sorties (section J), ses cartes Mach × altitude et
+    # Mach × α les montrent. « nom » est ce qui s'y lit ; [0.8, 1000] suffit aussi. Facultatif.
+    points_de_vol:
+      - {nom: "Montée", mach: 0.8, altitude: 1000.0}     # altitude en m
   VIDE:
     libelle: "Fin de combustion (vide)"
     masse: 54.35
@@ -81,6 +85,9 @@ configurations:
     iyy: 106.0
     izz: 106.0
     ipropu: 0
+    points_de_vol:
+      - {nom: "Extinction", mach: 1.5, altitude: 3000.0}
+      - {nom: "Croisière", mach: 0.85, altitude: 8000.0}
 
 # Butées des gouvernes (°, symétriques) : au-delà, le braquage d'équilibre n'est pas atteignable.
 gouvernes:
@@ -143,6 +150,10 @@ etude:
   #                                           # (défaut), ou « principale » : celle qui contient l'α le plus
   #                                           # proche de 0 (les autres points : « hors de la plage principale »)
 
+  # pas_derivee: 0.5                         # °, demi-largeur des différences centrées des dérivées et de la
+  #                                           # marge statique locale ; l'élargir (1, 2) lisse un modèle bruité
+  #                                           # ou des tables à gros pas
+
   # -- effets de l'altitude et de la propulsion sur les coefficients --
   altitude_reference: 0.0                     # m : toutes les figures qui ne balaient pas l'altitude
   effet_altitude: auto                        # auto : figures si le modèle en dépend ; oui : toujours ; non : jamais
@@ -171,3 +182,8 @@ etude:
 #   coupes:             # bornes de l'abscisse ou de la condition, sur toutes les figures où elle paraît
 #     alpha: [0, 10]    # α et α_eq ; null pour ne pas borner un côté
 #     nz_eq: [0, null]
+#   isolignes:          # iso-lignes ajoutées aux cartes d'une grandeur, étiquetées de leur valeur
+#     nz_eq_max: [1, 2, 5]
+#     marge_locale: [1, 2]
+#   echelles:           # bornes de l'échelle de couleurs d'une carte ; au-delà : la couleur du bord, dite « > » ou « < »
+#     nz_eq_max: [0, 10]

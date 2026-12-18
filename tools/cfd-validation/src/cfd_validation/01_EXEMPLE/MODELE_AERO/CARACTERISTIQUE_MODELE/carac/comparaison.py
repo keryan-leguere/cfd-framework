@@ -42,7 +42,7 @@ SITE = "COMPARAISON.html"
 DONNEES = ("propres", "reference")
 CARTE_IDENTITE = "CARACTERISTIQUE_MODELE"
 #: Sections comparées ; A (l'identité) est remplacée par la liste de ce qui diffère.
-SECTIONS = "BCDEFGHI"
+SECTIONS = "BCDEFGHIJ"
 #: En dessous, en fraction de la plus grande valeur, deux modèles sont dits identiques.
 IDENTIQUE = 1e-9
 #: Un écart plus petit n'est que l'arrondi d'une valeur nulle (toutes les grandeurs sont bien au-dessus).
@@ -475,7 +475,9 @@ class Comparaison:
             cdg[nom] = c.xg
             sources[nom] = {"label": nom, "df": df.assign(**dict.fromkeys(absentes, np.nan)) if absentes else df,
                             "color": sp.COULEURS[rang[nom] % 6], "linestyle": sp.TRAITS[rang[nom] % 6], "marker": "",
-                            "masse": f"{c.masse:g}", "CDG": en.nombre(c.xg_mm)}
+                            "masse": f"{c.masse:g}", "CDG": en.nombre(c.xg_mm),
+                            "entrees": t["sources"][conf].get("entrees") or {},
+                            "points_de_vol": tuple((p.nom, p.mach, p.altitude) for p in c.points_de_vol)}
         section, sous, x, fp = (premiere[k] for k in ("section", "sous", "x", "fp"))
         options = dict(premiere["options"])
         if "notes" in options:
@@ -485,7 +487,8 @@ class Comparaison:
             if len(set(textes.values())) > 1:
                 options[cle] = " ; ".join(f"{t} ({n})" for n, t in textes.items())
         if premiere["genre"] in ("poles", "diagramme"):
-            at.site.ajouter(premiere["genre"], section, sous, sources, y, x, fp)
+            at.site.ajouter(premiere["genre"], section, sous, sources, y, x, fp,
+                            pied=at._pied(section, sources, [next(iter(x)), *(fp or {})], y))
             return []
         crochets = adapter_crochets({n: t["crochets"] for n, t in traces.items()}, conf, list(self.reference.v.configurations), cdg)
         if premiere["genre"] == "carte":
@@ -497,7 +500,7 @@ class Comparaison:
         for q in famille["grandeurs"]:  # chaque iso-ligne remarquable au modèle dont c'est la limite
             siennes = [[h.valeur, h.libelle, h.tables[0][0]] for h in crochets if isinstance(h, hb.IsoCarte) and h.colonne == q["col"]]
             if q["cle"] in y and siennes:
-                q["isos"] = siennes
+                q["isos"] = siennes + [i for i in q["isos"] if not any(i[:2] == s[:2] for s in siennes)]
         if not self._chiffrable(premiere):
             famille["sans_ecart"] = True
         return self._mesurer(conf, premiere, sources, y, famille)
@@ -698,7 +701,8 @@ class Comparaison:
 
     def configurations_du_site(self) -> list[dict[str, Any]]:
         return [{"nom": nom_source(c, m.nom), "libelle": f"{m.nom} · {self.reference.v.configurations[c].libelle}", "etat": c, "modele": m.nom,
-                 "xg": m.v.configurations[c].xg} for c in self.confs for m in self.modeles if c in m.v.configurations]
+                 "xg": m.v.configurations[c].xg,
+                 "points": [{"nom": p.nom, "mach": p.mach, "altitude": p.altitude} for p in m.v.configurations[c].points_de_vol]} for c in self.confs for m in self.modeles if c in m.v.configurations]
 
     def ecrire_site(self, sections: Sequence[tuple[str, str, str]], *, date: str | None = None) -> Path:
         from cfd_validation import ecrire_caracterisation

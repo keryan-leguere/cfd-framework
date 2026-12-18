@@ -33,6 +33,7 @@ import numpy as np
 import pandas as pd
 
 from .aero import NOMS, Aero
+from .stabilite import moins_delta_xcp
 
 #: Points au plus par requête de calcul (le site en demande quelques centaines).
 MAX_POINTS = 20_000
@@ -40,6 +41,7 @@ MAX_POINTS = 20_000
 MAX_CORPS = 200_000_000
 ANNOTATIONS = "ANNOTATIONS.json"
 RAPPORT = "RAPPORT.pdf"
+WORD = "RAPPORT.docx"
 TYPES = {"svg": "image/svg+xml", "png": "image/png", "pdf": "application/pdf"}
 
 #: Libellé et unité de chaque entrée, dans les noms courts de ``carac/``.
@@ -58,7 +60,7 @@ _VERROU = threading.Lock()
 #: Un tracé à la fois : le style de Matplotlib est global.
 _VERROU_TRACE = threading.Lock()
 #: Colonnes calculées ici et non par le modèle, et ce qu'elles demandent.
-DERIVEES = ("x_cp", "dCm_dm")
+DERIVEES = ("x_cp", "mdx_cp", "dCm_dm")
 
 
 class ErreurRequete(ValueError):
@@ -155,6 +157,8 @@ class Calculateur:
             if "dCm_dm" in colonnes:
                 reference = aero.calculer(df.assign(dm=0.0))
                 s["dCm_dm"] = s["Cm"] - reference["Cm"].to_numpy()
+        if "mdx_cp" in colonnes:
+            s["mdx_cp"] = moins_delta_xcp(s)
         if "x_cp" in colonnes:
             with np.errstate(divide="ignore", invalid="ignore"):
                 x = s["xcdg"] + aero.l_ref * s["Cm"] / s["CN"]
@@ -250,6 +254,8 @@ class _Gestionnaire(SimpleHTTPRequestHandler):
                 self._envoyer(200, image, TYPES[format_])
             elif chemin == "/api/rapport":
                 self._repondre(200, self._rapport(corps, dossier))
+            elif chemin == "/api/word":
+                self._repondre(200, self._word(corps, dossier))
             else:
                 self._repondre(404, {"erreur": f"adresse inconnue : {chemin}"})
         except (ErreurRequete, json.JSONDecodeError, UnicodeDecodeError) as erreur:
@@ -268,6 +274,18 @@ class _Gestionnaire(SimpleHTTPRequestHandler):
                 raise ErreurRequete(str(erreur)) from erreur
         self.journal(f"rapport : {pages} pages dans {dossier / RAPPORT}")
         return {"fichier": str(dossier / RAPPORT), "adresse": RAPPORT, "pages": pages}
+
+
+    def _word(self, corps: Any, dossier: Path) -> dict[str, Any]:
+        from . import rapport, word
+
+        with _VERROU_TRACE:
+            try:
+                figures = word.ecrire(corps, dossier / WORD, lambda i, n, nom: self.journal(f"Word : vue {i}/{n}, {nom}"))
+            except rapport.ErreurRapport as erreur:
+                raise ErreurRequete(str(erreur)) from erreur
+        self.journal(f"Word : {figures} figures dans {dossier / WORD}")
+        return {"fichier": str(dossier / WORD), "adresse": WORD, "figures": figures}
 
 
 def figure(vue: Any) -> tuple[str, bytes]:

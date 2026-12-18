@@ -32,7 +32,7 @@ class ErreurRapport(ValueError):
 
 def verifier(description: Any) -> None:
     if not isinstance(description, Mapping) or description.get("version") != 1:
-        raise ErreurRapport("description de rapport attendue : le fichier RAPPORT.json enregistré depuis la page « Rapport PDF » du site")
+        raise ErreurRapport("description de rapport attendue : le fichier RAPPORT.json enregistré depuis la page « Rapport » du site")
     if not isinstance(description.get("garde"), Mapping) or not isinstance(description.get("sections"), list):
         raise ErreurRapport("description de rapport incomplète : « garde » et « sections » sont attendues")
     if not any(s.get("vues") for s in description["sections"]):
@@ -220,16 +220,16 @@ def _vue(doc: _Document, repere: str, section: str, vue: Mapping[str, Any], silh
         doc.ecrire(fig, pied)
         fig, p = _page_suite(doc, f"{entete} (suite)")
 
-    blocs = [avec_image(b, silhouette) for b in vue["blocs"]]
+    blocs = [avec_image(b, silhouette) for b in blocs_et_pied(vue)]
     for k, b in enumerate(blocs):
         if b["genre"] == "texte":
-            taille, gras = {"titre": (11.5, True), "sous-titre": (10, True), "note": (8, False)}.get(b.get("style", ""), (9, False))
+            taille, gras = {"titre": (11.5, True), "sous-titre": (10, True), "note": (8, False), "pied": (7, False)}.get(b.get("style", ""), (9, False))
             h = 1.32 * taille / 72 * len(rd.replier(b["texte"], taille, p.largeur, gras=gras, titre=gras))
             # un titre ne reste pas seul en bas de page
             if p.y - h - (0.9 if gras and k + 1 < len(blocs) else 0.0) < BAS:
                 tourner()
             p.y -= 0.08 if gras else 0.0
-            p.texte(b["texte"], taille, gras=gras, titre=gras, couleur="0.42" if b.get("style") == "note" else "0.1", apres=0.05)
+            p.texte(b["texte"], taille, gras=gras, titre=gras, couleur="0.42" if b.get("style") in ("note", "pied") else "0.1", apres=0.01 if b.get("style") == "pied" else 0.05)
         elif b["genre"] == "tableau":
             debut = 0
             while debut < len(b["lignes"]):
@@ -240,7 +240,7 @@ def _vue(doc: _Document, repere: str, section: str, vue: Mapping[str, Any], silh
                     tourner()
                 debut = suite
         else:
-            for morceau in _decouper(p, b):
+            for morceau in decouper(p, b):
                 if p.y - rd.hauteur(p, morceau) < BAS and p.y < HAUT - 1.2:
                     tourner()
                 rd.poser(p, morceau, p.y - BAS)
@@ -281,16 +281,25 @@ def avec_image(b: Mapping[str, Any], silhouette: Any) -> Mapping[str, Any]:
     return {**b, "image": silhouette["image"]} if b["genre"] == "silhouette" and silhouette else b
 
 
-def _decouper(p: rd.Planche, b: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """Une mosaïque trop haute pour une page, en morceaux de rangées entières."""
+def decouper(p: rd.Planche, b: Mapping[str, Any], place: float = HAUT - BAS - 0.6) -> list[Mapping[str, Any]]:
+    """Une mosaïque plus haute que ``place`` (pouces), en morceaux de rangées entières."""
     panneaux = b["panneaux"] if b["genre"] == "mosaique" else []
-    if len(panneaux) < 2 or rd.hauteur(p, b) <= HAUT - BAS - 0.6:
+    if len(panneaux) < 2 or rd.hauteur(p, b) <= place:
         return [b]
     colonnes = rd.colonnes_de(panneaux, p.largeur)
     n = colonnes
-    while n + colonnes < len(panneaux) and rd.hauteur(p, {**b, "panneaux": panneaux[:n + colonnes]}) <= HAUT - BAS - 0.6:
+    while n + colonnes < len(panneaux) and rd.hauteur(p, {**b, "panneaux": panneaux[:n + colonnes]}) <= place:
         n += colonnes
     return [{**b, "panneaux": panneaux[k:k + n], "colonnes": colonnes} for k in range(0, len(panneaux), n)]
+
+
+def blocs_et_pied(vue: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Les blocs d'une vue, son pied (CDG, entrées constantes) inséré sous le dernier graphique."""
+    blocs = list(vue["blocs"])
+    rangs = [k for k, b in enumerate(blocs) if b["genre"] not in ("texte", "tableau")]
+    if rangs and vue.get("pied"):
+        blocs[rangs[-1] + 1:rangs[-1] + 1] = [{"genre": "texte", "style": "pied", "texte": x} for x in vue["pied"]]
+    return blocs
 
 
 def _naviguer(chemin: Path, sections: Sequence[Mapping[str, Any]], pages: Mapping[tuple[int, int], int], sommaire: int,

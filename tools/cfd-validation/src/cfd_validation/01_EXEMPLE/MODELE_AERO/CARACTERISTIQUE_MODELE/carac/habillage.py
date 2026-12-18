@@ -12,6 +12,7 @@ garde son pool de processus (``n_jobs``) — un lambda l'en priverait.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -458,6 +459,59 @@ class IsoPression:
 
 
 @dataclass(frozen=True)
+class PointsDeVol:
+    """Les points de vol déclarés (``configurations.<C>.points_de_vol``), sur le panneau de leur configuration.
+
+    Carte Mach × altitude : une étoile jaune cernée de noir, et son nom. Autre carte en Mach : un trait vertical au
+    Mach du point. ``points`` : par source, ``((nom, mach, altitude), …)``. Un point hors de la carte n'est pas tracé.
+    """
+
+    points: tuple[tuple[str, tuple[tuple[str, float, float], ...]], ...]
+
+    def __call__(self, fig: Any, ax: Any, context: Any) -> None:
+        if context.carto_sweep_key is None or context.carto_source is None:
+            return
+        siens = dict(self.points).get(context.carto_source, ())
+        cols = context.x_spec["col_name"], context.carto_sweep_spec["col_name"]
+        if not siens or "mach" not in cols:
+            return
+        if set(cols) == {"mach", "altitude"}:
+            tracer_points_de_vol(ax, [{"nom": nom, "x": m if cols[0] == "mach" else z, "y": z if cols[0] == "mach" else m} for nom, m, z in siens])
+        elif cols[0] == "mach":
+            par_mach: dict[float, list[str]] = {}
+            for nom, mach, _ in siens:
+                par_mach.setdefault(mach, []).append(nom)
+            tracer_points_de_vol(ax, [{"nom": ", ".join(noms), "x": mach} for mach, noms in par_mach.items()])
+
+
+def tracer_points_de_vol(ax: Any, points: Sequence[Mapping[str, Any]], *, petit: bool = False) -> None:
+    """Les points de vol d'une carte : une étoile en (x, y), un trait vertical quand ``y`` n'est pas donné."""
+    import matplotlib.patheffects as pe
+
+    xlim, ylim = ax.get_xlim(), ax.get_ylim()
+    halo = [pe.withStroke(linewidth=2.4, foreground="white")]
+    taille = 7.0 if petit else 8.0
+    for p in points:
+        nom, x, y = p["nom"], p["x"], p.get("y")
+        if not min(xlim) <= x <= max(xlim) or (y is not None and not min(ylim) <= y <= max(ylim)):
+            continue
+        if y is None:
+            ax.axvline(x, color="black", lw=1.4, ls=(0, (6, 2)), zorder=8, path_effects=[pe.withStroke(linewidth=3.0, foreground="#FFD400")])
+            ax.annotate(nom, (x, 0.98), xycoords=ax.get_xaxis_transform(), xytext=(-3, 0), textcoords="offset points",
+                        rotation=90, ha="right", va="top", fontsize=taille, fontweight="bold", color="black", zorder=9, path_effects=halo)
+            continue
+        ax.plot([x], [y], "*", ms=11 if petit else 14, mfc="#FFD400", mec="black", mew=1.0, zorder=9, clip_on=False, label="_point_de_vol")
+        # le nom du côté où il y a de la place
+        gauche = x > (xlim[0] + 2 * xlim[1]) / 3
+        haut = y < (ylim[0] + 5 * ylim[1]) / 6
+        ax.annotate(nom, (x, y), xytext=(-7 if gauche else 7, 6 if haut else -6), textcoords="offset points",
+                    ha="right" if gauche else "left", va="bottom" if haut else "top", fontsize=taille, fontweight="bold",
+                    color="black", zorder=9, path_effects=halo)
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
+
+
+@dataclass(frozen=True)
 class SousTitreCarte:
     """Le sous-titre d'une carte en gris fin, comme sur les autres figures.
 
@@ -487,6 +541,41 @@ class SousTitreCarte:
             color="0.4", fontfamily="TeX Gyre Heros"))
         fig._cfd_sous_titre = True
 
+
+
+@dataclass(frozen=True)
+class Pied:
+    """Sous le cadre, en petit : le point d'application des moments et les entrées constantes (``carac.parametres``).
+
+    ``lignes`` : ``((y_key, (ligne, …)), …)``, en HTML d'indices. Une seule fois par figure, carte ou planche à
+    plusieurs panneaux comprises. Le texte est hors de la mise en page (``savefig`` de cfd-plot cadre au plus
+    juste : la figure s'allonge d'autant, le tracé garde sa taille).
+    """
+
+    lignes: tuple[tuple[str, tuple[str, ...]], ...]
+    taille: float = 6.5
+
+    def __call__(self, fig: Any, ax: Any, context: Any) -> None:
+        if getattr(fig, "_cfd_pied", False):
+            return
+        poser_pied(fig, dict(self.lignes).get(context.y_key, ()), taille=self.taille)
+
+
+def poser_pied(fig: Any, lignes: Any, *, taille: float = 6.5, marge: float = 5.0) -> None:
+    """Écrit ``lignes`` sous la figure, repliées à sa largeur."""
+    if not lignes:
+        return
+    from matplotlib.transforms import ScaledTranslation
+
+    from .rendu import POLICE_TITRE, replier
+
+    y = -marge / 72.0
+    for ligne in lignes:
+        for morceau in replier(ligne, taille, 0.97 * fig.get_figwidth(), titre=True):
+            fig.text(0.5, 0.0, morceau, transform=fig.transFigure + ScaledTranslation(0.0, y, fig.dpi_scale_trans), ha="center",
+                     va="top", fontsize=taille, color="0.4", fontfamily=POLICE_TITRE, gid="pied")
+            y -= 1.35 * taille / 72.0
+    fig._cfd_pied = True
 
 
 def _effets_contour(cs: Any, effets: list[Any]) -> None:

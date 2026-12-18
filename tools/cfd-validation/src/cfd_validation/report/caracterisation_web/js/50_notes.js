@@ -7,9 +7,10 @@
  *   { version: 1, modifie: 'AAAA-MM-JJTHH:MM:SS…',
  *     vues:    { cle: { titre, hash, commentaire, epingles: [{ id, x, y, texte }], modifie } },
  *     rapport: { garde: { titre, sous_titre, auteur, reference, date, resume },
- *                elements: [{ cle, hash, titre, section }] },
+ *                elements: [{ cle, hash, titre, section }], sections: [clé : leur ordre, s'il n'est pas celui du site] },
  *     ajouts:  { idFamille: [{ id, genre: 'valeur' | 'courbe', nom, … }] },
- *     creations: [figure composée par l'utilisateur, 75_creer], palettes: { courbes, cartes } }
+ *     creations: [figure composée par l'utilisateur, 75_creer], palettes: { courbes, cartes },
+ *     refus: [correction d'orthographe refusée, « avant→après »] }
  *
  * La clé d'une vue ne retient que ce qui change ce qu'elle montre (page, famille, grandeur,
  * conditions, configurations) : ni le zoom, ni les couleurs, ni le curseur d'une carte. Un commentaire suit donc
@@ -21,14 +22,14 @@
 
   CFDI.ETAT_VERSION = 1;
   /** Ce qui, dans le hash, ne change pas ce que montre la vue. */
-  var CADRAGE = { zx: 1, zy: 1, cx: 1, cy: 1, iso: 1, pal: 1, pac: 1 };
+  var CADRAGE = { zx: 1, zy: 1, cx: 1, cy: 1, iso: 1, isoc: 1, ecb: 1, ech: 1, eca: 1, bandes: 1, pv: 1, pal: 1, pac: 1 };
 
   function maintenant() { return new Date().toISOString(); }
 
   CFDI.etatVide = function () {
     return { version: CFDI.ETAT_VERSION, modifie: '', vues: {},
-             rapport: { garde: { titre: '', sous_titre: '', auteur: '', reference: '', date: '', resume: '' }, elements: [] },
-             ajouts: {}, creations: [], palettes: { courbes: '', cartes: '' } };
+             rapport: { garde: { titre: '', sous_titre: '', auteur: '', reference: '', date: '', resume: '' }, elements: [], sections: [] },
+             ajouts: {}, creations: [], palettes: { courbes: '', cartes: '' }, refus: [] };
   };
 
   /** La clé d'une vue : l'état du hash (lireEtat) sans le cadrage, clés triées. */
@@ -62,9 +63,11 @@
     v.rapport.elements = (r.elements || []).map(function (x) {
       return { cle: String(x.cle), hash: String(x.hash || ''), titre: String(x.titre || ''), section: String(x.section || '') };
     });
+    v.rapport.sections = (r.sections || []).map(String);
     Object.keys(e.ajouts || {}).forEach(function (f) { v.ajouts[f] = (e.ajouts[f] || []).filter(function (a) { return a && a.id; }); });
     v.creations = (e.creations || []).filter(function (c) { return c && c.id && c.x && Array.isArray(c.grandeurs) && Array.isArray(c.sources); });
     ['courbes', 'cartes'].forEach(function (k) { v.palettes[k] = String((e.palettes || {})[k] || ''); });
+    v.refus = (e.refus || []).map(String);
     return v;
   };
 
@@ -88,6 +91,7 @@
     r.rapport.elements.forEach(function (x) { vus[x.cle] = 1; });
     b.rapport.elements.forEach(function (x) { if (!vus[x.cle]) { vus[x.cle] = 1; r.rapport.elements.push(x); } });
     if (!Object.keys(r.rapport.garde).some(function (k) { return r.rapport.garde[k]; })) r.rapport.garde = b.rapport.garde;
+    if (!r.rapport.sections.length) r.rapport.sections = b.rapport.sections;
     Object.keys(b.ajouts).forEach(function (f) {
       var ids = {};
       (r.ajouts[f] = r.ajouts[f] || []).forEach(function (x) { ids[x.id] = 1; });
@@ -97,6 +101,7 @@
     r.creations.forEach(function (c) { crees[c.id] = 1; });
     b.creations.forEach(function (c) { if (!crees[c.id]) r.creations.push(c); });
     ['courbes', 'cartes'].forEach(function (k) { r.palettes[k] = r.palettes[k] || b.palettes[k]; });
+    b.refus.forEach(function (k) { if (r.refus.indexOf(k) < 0) r.refus.push(k); });
     r.modifie = maintenant();
     return r;
   };
@@ -158,20 +163,55 @@
 
   CFDI.dansRapport = function (u, cle) { return u.rapport.elements.some(function (x) { return x.cle === cle; }); };
 
-  /** Ajoute la vue au rapport, ou l'en retire si elle y est ; rend vrai si elle y est désormais. */
-  CFDI.basculerRapport = function (u, element) {
+  /**
+   * Ajoute la vue au rapport, ou l'en retire si elle y est ; rend vrai si elle y est désormais.
+   * `rang(element)` : sa place dans le site. La vue s'insère alors dans sa section à cette place — avant la
+   * première qui vient après elle —, sans rien changer à un ordre remanié à la main.
+   */
+  CFDI.basculerRapport = function (u, element, rang) {
     var avant = u.rapport.elements.length;
     u.rapport.elements = u.rapport.elements.filter(function (x) { return x.cle !== element.cle; });
-    if (u.rapport.elements.length === avant) u.rapport.elements.push(element);
+    if (u.rapport.elements.length === avant) {
+      var e = u.rapport.elements, i = -1;
+      if (rang) e.forEach(function (x, k) { if (i < 0 && x.section === element.section && rang(x) > rang(element)) i = k; });
+      if (i < 0) e.push(element); else e.splice(i, 0, element);
+    }
     CFDI.toucher(u);
     return u.rapport.elements.length > avant;
   };
 
-  /** Déplace l'élément i d'un cran (sens = −1 : plus haut). */
+  /** Échange l'élément i avec son voisin de la même section (sens = −1 : plus haut). */
   CFDI.deplacerRapport = function (u, i, sens) {
     var e = u.rapport.elements, j = i + sens;
-    if (i < 0 || i >= e.length || j < 0 || j >= e.length) return u;
+    if (!e[i]) return u;
+    while (e[j] && e[j].section !== e[i].section) j += sens;
+    if (!e[j]) return u;
     var t = e[i]; e[i] = e[j]; e[j] = t;
+    CFDI.toucher(u);
+    return u;
+  };
+
+  /** Monte ou descend toute une section ; `sections` : celles du site, dans son ordre. */
+  CFDI.deplacerSection = function (u, sections, cle, sens) {
+    var cles = CFDI.groupesRapport(u.rapport.elements, sections, u.rapport.sections).map(function (x) { return x.cle; }), i = cles.indexOf(cle), j = i + sens;
+    if (i < 0 || j < 0 || j >= cles.length) return u;
+    cles[i] = cles[j]; cles[j] = cle;
+    u.rapport.sections = cles;
+    CFDI.toucher(u);
+    return u;
+  };
+
+  /** Range une vue sous une autre section. */
+  CFDI.changerSection = function (u, i, section) {
+    if (u.rapport.elements[i]) { u.rapport.elements[i].section = section; CFDI.toucher(u); }
+    return u;
+  };
+
+  /** Oublie l'ordre choisi à la main : sections et vues reprennent celui du site. */
+  CFDI.rangerRapport = function (u, rang) {
+    u.rapport.sections = [];
+    u.rapport.elements = u.rapport.elements.map(function (x, i) { return [rang(x), i, x]; })
+      .sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).map(function (t) { return t[2]; });
     CFDI.toucher(u);
     return u;
   };

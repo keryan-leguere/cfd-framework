@@ -922,7 +922,7 @@ not part of the Bash framework's runtime:
       `node tests/inspection_js/executer.js`, `test_modele_aero.py::test_inspection_du_modele`.
     - **`01_EXEMPLE/MODELE_AERO/CARACTERISTIQUE_MODELE/`** (user request: the student rocket's
       « carte d'identité », a *functional* validation — does the model describe a rocket that is
-      stable, trims, manoeuvres?). `caracteriser.py [--rapide] [--sections A…I] [--vehicule Y]
+      stable, trims, manoeuvres?). `caracteriser.py [--rapide] [--sections A…J] [--vehicule Y]
       [--sortie D] [--sans-cao] [--jobs N]` → `SORTIE/<section>/` (SVG+PNG), `CARTE_IDENTITE.html`,
       `RESUME.txt` (no PDF: the report is composed in the site; the script's own PDF was dropped, user request). **Calls `calcul_aero` only, imports
       nothing from `VALIDATION/`** (user rule: validation checks the code, this looks at the rocket).
@@ -1085,6 +1085,23 @@ not part of the Bash framework's runtime:
       `rapport._naviguer` warns, keeping the PDF. Bookmarks: garde, sommaire, sections with their views; the TOC
       records one rectangle per line (`_Document.liens`). A page then has two versions in the file — count pages
       by the last version (`tests::_objets_pdf`). The browser-print TOC uses `#rapport-<i>[-<j>]` anchors.
+    - **Carte d'identité: captions, margin vs incidence, flight points, Word** (user requests; plan `00_PLAN.md` §9) —
+      `carac/parametres.py` writes under **every** figure the CDG moments are taken at and all constant model inputs,
+      *read from the plotted tables* (hook `habillage.Pied`, site `25_pied.js`, PDF, Word; a test compares the two
+      input lists). `mdx_cp = −(x_CP − x_G)/L = −Cm/CN` (calibres, positive behind the CDG) leads the CP figures.
+      The static margin at α = 0 is one centred slope (never an average); `stabilite.marge_locale` gives the local
+      one, MS(α) and x_F(α), any controls held — NaN where |∂CN/∂α| < 5 % of its maximum at that flight point —,
+      plus the M × α map (`D/06`) and the margin at trim (`E/09`); `etude.pas_derivee` is the half-step.
+      `configurations.<C>.points_de_vol` (`{nom, mach, altitude}` or `[M, Z]`) → section **J** (polars/trim at those
+      points only, *not* a Mach × altitude product: on the site one condition `point`, `site._par_point`), stars on
+      M × Z maps, lines on M × α, warning when off the maps or out of domain; nz max there uses `atteignable` (exact
+      stop), never the last α node. `figures.isolignes` / `figures.echelles` per quantity; site keys `iso isoc ecb ech
+      eca bandes pv`. Site colours are CSS: always go through `rendu.couleur_mpl` (Matplotlib rejects `rgb(…)`).
+      The report is grouped by section (`groupesRapport`, `rapport.sections` = manual order). `55_orthographe.js`
+      only *proposes* (typography, accents, doubled words; no dictionary). **Word**: `carac/word.py` writes the .docx
+      with zipfile + XML only (no python-docx; docx2python merely reads) — heading styles, SEQ captions, TOC/PAGEREF
+      fields, native tables, 300 dpi PNG; byte-reproducible; `POST api/word`, `--rapport X.json --format pdf docx`.
+      Check it by converting with `soffice` **with `LD_LIBRARY_PATH` unset** (it silently writes nothing otherwise).
 - **`tools/cfd-doe/`** — CFD design of experiments. Phase 1 (done): reduce the input domain
   (`alpha, beta, DL, DM, DN`, degrees) to the **sub-domains actually worth computing**, from the
   trajectory type and the vehicle's symmetries; phase 2 (done): fill them — `cfd-doe remplir`. CLI `cfd-doe domaine ETUDE.yaml | --traj … --sym … --alpha

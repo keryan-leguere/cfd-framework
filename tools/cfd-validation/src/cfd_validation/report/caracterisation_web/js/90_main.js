@@ -52,13 +52,17 @@
 
   function unite(u) { return u && u !== '-' ? ' (' + E(u) + ')' : ''; }
   function titreAxe(a) { return E(a.nom) + ', ' + a.symbole + unite(a.unite); }
-  function valeurDim(d, v) { return d.symbole + ' = ' + nb(v) + (d.unite && d.unite !== '-' ? (d.unite === '°' ? '°' : ' ' + E(d.unite)) : ''); }
+  function nomValeur(d, v) { return d.noms ? E(d.noms[v] || nb(v)) : nb(v); }
+  function valeurDim(d, v) { return d.noms ? nomValeur(d, v) : d.symbole + ' = ' + nb(v) + (d.unite && d.unite !== '-' ? (d.unite === '°' ? '°' : ' ' + E(d.unite)) : ''); }
   /* comparaison de modèles : une source est « configuration · modèle » ; on regarde une configuration à la fois,
      la couleur (ou le trait) porte le modèle */
   function CMP() { return D.comparaison || null; }
   function etatMasse() {
     var e = CMP().etats;
-    return (e.filter(function (x) { return x.nom === etat.etat; })[0] || e[0]);
+    var F = etat.page === 'famille' ? FAMILLES[etat.f] : null;
+    return e.filter(function (x) { return x.nom === etat.etat; })[0] ||
+      /* sans choix : la première configuration que la famille montre (« … — VIDE » n'a rien pour l'état plein) */
+      e.filter(function (x) { return F && F.sources.some(function (s) { return (CONFS[s.conf] || {}).etat === x.nom; }); })[0] || e[0];
   }
   function modelesVus() {
     var v = (etat.mod || '').split(',').filter(function (m) { return CMP().modeles.indexOf(m) >= 0; });
@@ -131,7 +135,7 @@
     if (D.point) lien('#page=point', 'Point de vol', etat.page === 'point');
     var nn = CFDI.vuesAnnotees(U).length, nr = U.rapport.elements.length;
     lien('#page=notes', 'Commentaires' + (nn ? ' <span class="compte">' + nn + '</span>' : ''), etat.page === 'notes');
-    lien('#page=rapport', 'Rapport PDF' + (nr ? ' <span class="compte">' + nr + '</span>' : ''), etat.page === 'rapport');
+    lien('#page=rapport', 'Rapport' + (nr ? ' <span class="compte">' + nr + '</span>' : ''), etat.page === 'rapport');
     (D.sections || []).forEach(function (s) {
       var f = D.familles.filter(function (x) { return x.section === s.cle; });
       if (!f.length) return;
@@ -371,7 +375,7 @@
 
   /** Une coupe [bas, haut] lue dans le hash (`de`, `a`) ; une borne vide n'en est pas une ; null sans coupe. */
   function coupeDe(de, a) {
-    function lu(k) { var v = Number(String(etat[k] || '').replace(',', '.')); return etat[k] && isFinite(v) ? v : null; }
+    function lu(k) { var v = CFDI.lireNombre(etat[k] || ''); return etat[k] && isFinite(v) ? v : null; }
     var c = [lu(de), lu(a)];
     return c[0] === null && c[1] === null ? null : c;
   }
@@ -502,7 +506,7 @@
     o.push('<div class="mosaique">' + specs.map(function (sp, i) {
       var t = valeurDim(d, vals[i]);
       return '<section class="vignette"><h4>' + t + '</h4>' + poser(sp, { F: F, titre: t }) + '</section>';
-    }).join('') + '</div>');
+    }).join('') + '</div>' + piedHTML(F, G.cle, confsVues(F)));
     if (F.valeur_x) {
       var lus = [];
       specs.forEach(function (sp, i) { sp.lus.forEach(function (l) { lus.push(Object.assign({}, l, { nom: valeurDim(d, vals[i]) + (l.nom ? ' · ' + l.nom : '') })); }); });
@@ -537,7 +541,7 @@
     var o = [], confs = confsVues(F), ajoutees = {};
     if (F.grandeurs.length > 1) o.push('<div class="grandeurs">' + boutonsGrandeurs(F, G, true, { zy: null }).join('') + '</div>');
     ajoutsDe(F, 'valeur').forEach(function (a) { ajoutees[a.dim + '=' + a.valeur] = 1; });
-    function libelleValeur(d, x) { return nb(x) + (ajoutees[d.col + '=' + x] ? '*' : ''); }
+    function libelleValeur(d, x) { return nomValeur(d, x) + (ajoutees[d.col + '=' + x] ? '*' : ''); }
     var par = etat.par && F.dims.some(function (d) { return d.col === etat.par; }) ? etat.par : 'conf';
     F.dims.forEach(function (d) {
       var v = CFDI.valeurs(F.sources, d.col);
@@ -591,6 +595,13 @@
         '<button class="petit" data-action="retirer-creation" data-id="' + E(F.id) + '">retirer</button></p>' : '');
   }
 
+  /** Le pied d'une figure : CDG et entrées constantes ; noté dans VUE pour l'image, le PDF et Word. */
+  function piedHTML(F, cles, confs) {
+    if (!F.pied && !F._pied) F._pied = CFDI.piedDeRecettes(F, nomConf);
+    VUE.pied = CFDI.pied(F.pied || F._pied, cles, confs);
+    return VUE.pied.length ? '<p class="pied">' + VUE.pied.map(E).join('<br>') + '</p>' : '';
+  }
+
   function zoom(cle) {
     var v = (etat[cle] || '').split(',').map(Number);
     return v.length === 2 && v[0] < v[1] ? v : null;
@@ -613,7 +624,7 @@
         premiere = premiere || sp;
         return '<section class="vignette"><h4><a href="' + E(chaine(avec({ g: x.cle }))) + '">' + E(x.nom) + '</a></h4>' + poser(sp, { F: F, titre: E(x.nom) }) + '</section>';
       });
-      o.push((cond ? '<p class="sous">' + cond + '</p>' : '') + (premiere ? legende(premiere.series) : '') + '<div class="mosaique">' + h.join('') + '</div>');
+      o.push((cond ? '<p class="sous">' + cond + '</p>' : '') + (premiere ? legende(premiere.series) : '') + '<div class="mosaique">' + h.join('') + '</div>' + piedHTML(F, choisies.filter(function (x) { return !x.vide; }).map(function (x) { return x.cle; }), confsVues(F)));
       if (F.valeur_x && premiere && premiere.lus.length) o.push(tableauToutesLu(F, choisies.filter(function (x) { return !x.vide; }), par, w));
       if (nulles.length) {
         o.push('<p class="note">Sans courbe ici : ' + nulles.map(function (x) {
@@ -639,7 +650,7 @@
       o.push('<p class="alerte">Aucune valeur ici : ce point n’est pas calculable (hors domaine, ou sans équilibre).</p>');
     }
     o.push('<p class="sous">' + [cond, E(G.note || '')].filter(Boolean).join(' · ') + '</p>' + legende(spec.series));
-    o.push('<div class="boite">' + poser(spec, { F: F, zoom: true }) + '</div>');
+    o.push('<div class="boite">' + poser(spec, { F: F, zoom: true }) + '</div>' + piedHTML(F, G.cle, confsVues(F)));
     if (F.valeur_x && spec.lus.length) o.push('<h3>À ' + E(F.valeur_x[1]) + '</h3>' + tableauLu(F, spec.lus, G.unite));
     o.push('<p class="note"><span class="ecran">Glisser sur la courbe pour zoomer' + (zx || zy ? ' · <a href="' + E(chaine(avec({ zx: null, zy: null }))) + '">revenir à la vue entière</a>' : '') + '</span>' +
            (F.tirages && !etat.ecart ? '<span class="ecran"> · </span>Traits fins : un tirage chacun ; bande : moyenne ± 2 écarts-types des tirages.' : '') + '</p>' + noteCoupe(F));
@@ -697,7 +708,7 @@
     var G = F.grandeurs.filter(function (x) { return x.cle === etat.g; })[0] || F.grandeurs.filter(function (x) { return !x.vide; })[0] || F.grandeurs[0];
     var o = [enTete(F, G)], b = [];
     VUE = { titre: F.titre + ' : ' + G.nom, section: F.section, epinglable: true, figure: { titre: E(G.nom) + ', ' + G.symbole, sous: CMP() ? E(etatMasse().libelle) : '' } };
-    if (F.grandeurs.length > 1) b.push('<div class="grandeurs">' + boutonsGrandeurs(F, G, false, { iso: null }).join('') + '</div>');
+    if (F.grandeurs.length > 1) b.push('<div class="grandeurs">' + boutonsGrandeurs(F, G, false, { iso: null, ecb: null, ech: null, eca: null }).join('') + '</div>');
     var S = F.sources, ref = confRef(F), ecart = ecartPossible(F) && etat.ecart === '1';
     if (CMP()) {
       var vus = confsVues(F);
@@ -706,7 +717,16 @@
       VUE.titre += ' — ' + etatMasse().libelle;
       b = b.concat(groupesComparaison(F, true));
     } else if (ecartPossible(F)) b.push(groupe('Panneau d’écart', [bouton('Afficher', { ecart: ecart ? null : '1' }, ecart, nomConf(F.sources[1].conf) + ' − ' + nomConf(F.sources[0].conf))]));
-    b.push('<div class="commande"><label class="nom-commande" for="iso">Iso-ligne à</label><input id="iso" data-hash="iso" type="text" inputmode="decimal" size="7" value="' + E(etat.iso || '') + '"> ' + E(G.unite === '-' ? '' : G.unite) + '</div>');
+    b.push('<div class="commande"><label class="nom-commande" for="iso">Iso-lignes à</label><input id="iso" data-hash="iso" type="text" size="12" placeholder="1 ; 2,5 ; 5" title="Une ou plusieurs valeurs, séparées par un point-virgule ou une espace" value="' + E(etat.iso || '') + '"> ' + E(G.unite === '-' ? '' : G.unite) +
+      (etat.iso ? ' ' + bouton('couleurs calées dessus', { isoc: etat.isoc === '1' ? null : '1' }, etat.isoc === '1', 'La couleur change exactement à ces valeurs') + ' ' + bouton('aucune', { iso: null, isoc: null }, false, 'Retirer ces iso-lignes') : '') + '</div>');
+    var duVehicule = G.echelle && etat.eca !== '1' ? G.echelle : [null, null], voulue = coupeDe('ecb', 'ech') || [null, null];
+    b.push('<div class="commande"><span class="nom-commande">Échelle de couleurs</span> de <input data-hash="ecb" aria-label="Bas de l’échelle de couleurs" type="text" inputmode="decimal" size="5" placeholder="auto" value="' + E(etat.ecb || (duVehicule[0] === null ? '' : String(duVehicule[0]).replace('.', ','))) +
+      '"> à <input data-hash="ech" aria-label="Haut de l’échelle de couleurs" type="text" inputmode="decimal" size="5" placeholder="auto" value="' + E(etat.ech || (duVehicule[1] === null ? '' : String(duVehicule[1]).replace('.', ','))) + '"> ' + E(G.unite === '-' ? '' : G.unite) +
+      (etat.ecb || etat.ech || (G.echelle && etat.eca !== '1') ? ' ' + bouton('ajuster aux valeurs montrées', { ecb: null, ech: null, eca: G.echelle ? '1' : null }, false, 'L’échelle couvre ce que la carte montre, coupes comprises') : '') +
+      (G.echelle && (etat.eca === '1' || etat.ecb || etat.ech) ? ' ' + bouton('celle de vehicule.yaml', { ecb: null, ech: null, eca: null }, false, 'figures.echelles') : '') + '</div>');
+    b.push(groupe('Bandes', [5, 10, 15, 20].map(function (n) { return bouton(String(n), { bandes: n === 10 ? null : String(n) }, String(n) === (etat.bandes || '10'), 'Environ ' + n + ' bandes de couleur'); })));
+    var avecPoints = F.sources.some(function (s) { return CFDI.pointsSurCarte((CONFS[s.conf] || {}).points, F.x.col, F.y.col).length; });
+    if (avecPoints) b.push(groupe('Points de vol', [bouton('Montrer', { pv: etat.pv === '0' ? null : '0' }, etat.pv !== '0', 'Les points déclarés par configuration dans vehicule.yaml')]));
     var champQ = isoQ(F, G);
     b.push(commandeCoupe(F.x, 'cde', 'ca'));
     b.push(commandeCoupe(F.y, 'cyde', 'cya'));
@@ -723,7 +743,11 @@
     var z = [];
     grilles.forEach(function (q) { q.z.forEach(function (l) { z = z.concat(l); }); });
     var fin = z.filter(CFDI.fini), change = fin.some(function (v) { return v < 0; }) && fin.some(function (v) { return v > 0; });
-    var signe = !!G.signe && change, N = CFDI.niveaux(z, signe), L = largeur(1500), np = S.length + (ecart ? S.length - 1 : 0);
+    var isosLues = CFDI.lireListe(etat.iso), bornes = [0, 1].map(function (i) { return voulue[i] !== null ? voulue[i] : duVehicule[i]; });
+    if (etat.iso && !isosLues) o.push('<p class="alerte ecran">Iso-lignes illisibles : « ' + E(etat.iso) + ' ». Donner des nombres, par exemple « 1 ; 2,5 ; 5 ».</p>');
+    if (bornes[0] !== null && bornes[1] !== null && bornes[0] >= bornes[1]) o.push('<p class="alerte ecran">Échelle de couleurs : le bas doit être inférieur au haut ; l’échelle automatique est gardée.</p>');
+    var ech = CFDI.echelleCarte(z, { signe: !!G.signe && change, bas: bornes[0], haut: bornes[1], bandes: Number(etat.bandes) || 10, isos: etat.isoc === '1' ? isosLues || [] : [] });
+    var signe = ech.signe, N = ech.niveaux, L = largeur(1500), np = S.length + (ecart ? S.length - 1 : 0);
     var cols = IMPRESSION ? Math.min(np, 2) : L > 1250 ? Math.min(np, 3) : L > 720 ? Math.min(np, 2) : 1, w = Math.min(620, Math.floor((L - 14 * (cols - 1)) / cols) - 14);
     var Q = grilles[0], cx = etat.cx === undefined ? Q.x[Math.floor(Q.x.length / 2)] : Number(etat.cx), cy = etat.cy === undefined ? Q.y[Math.floor(Q.y.length / 3)] : Number(etat.cy);
     function borne(v, t) { return Math.max(t[0], Math.min(t[t.length - 1], v)); }
@@ -732,11 +756,11 @@
     var remarquables = G.isos || [], accord = remarquables.every(function (i) { return i[0] === remarquables[0][0]; });
     if (!accord) remarquables = remarquables.filter(function (i) { return !i[2] || S.some(function (s) { return nomConf(s.conf) === i[2]; }); });
     function texteIso(i) { return i[1] + (i[2] && !accord ? ' (' + i[2] + ')' : ''); }
-    var isos = remarquables.map(function (i) { return { v: i[0], texte: i[1], modele: i[2] }; }), iso = Number(String(etat.iso || '').replace(',', '.'));
-    if (etat.iso && isFinite(iso)) isos.unshift({ v: iso, texte: nb(iso) });
+    var isos = remarquables.map(function (i) { return { v: i[0], texte: i[1], modele: i[2] }; });
+    (isosLues || []).slice().reverse().forEach(function (v) { isos.unshift({ v: v, texte: nb(v) }); });
     var epingles = CFDI.epinglesDe(U, CFDI.cleVue(etat));
-    function panneau(q, niv, sg, titre, iso2, lire) {
-      var spec = { largeur: w, hauteur: Math.round(w * 0.78), G: q, niveaux: niv, signe: sg, palette: palette('cartes'), isos: iso2, curseur: { x: cx, y: cy }, epingles: epingles,
+    function panneau(q, niv, sg, titre, iso2, lire, points) {
+      var spec = { largeur: w, hauteur: Math.round(w * 0.78), G: q, niveaux: niv, signe: sg, palette: palette('cartes'), isos: iso2, curseur: { x: cx, y: cy }, epingles: epingles, points: points || [], deborde: points ? ech.deborde : null,
                    champs: champQ && etat.q !== '0' && !/^Écart/.test(titre) ? [champQ] : [],
                    x: { titre: F.x.symbole + unite(F.x.unite) }, y: { titre: F.y.symbole + unite(F.y.unite) }, barre: titreAxe(G) };
       var c = CFDI.carte(spec);
@@ -748,11 +772,12 @@
       o.push('<p class="alerte">' + (G.vide ? G.symbole + ' : ' + E(G.vide) + ' sur cette carte.' : 'Aucune valeur calculable sur cette carte.') + '</p>');
       return o.join('');
     }
-    var echelle = CFDI.echelleCouleurs(N, signe, titreAxe(G), Math.min(640, L), palette('cartes'));
+    var echelle = CFDI.echelleCouleurs(N, signe, titreAxe(G), Math.min(640, L), palette('cartes'), ech.deborde);
     graphes.push({ image: echelle });
     o.push(echelle);
     o.push('<div class="mosaique cartes-' + cols + '">' + S.map(function (s, i) {
-      return panneau(grilles[i], N, signe, nomConf(s.conf), isos.filter(function (l) { return !l.modele || l.modele === nomConf(s.conf); }), CFDI.bilineaire(grilles[i], cx, cy));
+      return panneau(grilles[i], N, signe, nomConf(s.conf), isos.filter(function (l) { return !l.modele || l.modele === nomConf(s.conf); }), CFDI.bilineaire(grilles[i], cx, cy),
+                     etat.pv === '0' ? [] : CFDI.pointsSurCarte((CONFS[s.conf] || {}).points, F.x.col, F.y.col));
     }).join('') + (ecart ? (function () {
       /* chaque autre source moins la référence, tous les écarts sur la même échelle */
       var i0 = S.map(function (s) { return s.conf; }).indexOf(ref), autres = S.map(function (_, i) { return i; }).filter(function (i) { return i !== i0; }), ze = [];
@@ -764,8 +789,10 @@
     })() : '') + '</div>');
     o.push('<p class="note">' + [F.manquant ? 'Pointillés : ' + E(F.manquant) : '', F.non_equilibre ? 'croisillons : ' + E(F.non_equilibre) : '',
       isos.length && remarquables.length ? 'trait épais : ' + CFDI.unique(remarquables.map(function (i) { return E(texteIso(i)); })).join(', ') : '',
-      champQ && etat.q !== '0' ? 'tirets : iso-pression dynamique q∞ (nz max = q∞·S·C<sub>z,max</sub>/(m·g<sub>0</sub>) : les iso-n<sub>z</sub> les suivent)' : ''
-      ].filter(Boolean).join(' · ') + '</p><p class="note ecran">Cliquer sur une carte place le curseur des coupes.</p>');
+      champQ && etat.q !== '0' ? 'tirets : iso-pression dynamique q∞ (nz max = q∞·S·C<sub>z,max</sub>/(m·g<sub>0</sub>) : les iso-n<sub>z</sub> les suivent)' : '',
+      avecPoints && etat.pv !== '0' ? (F.y.col === 'altitude' || F.x.col === 'altitude' ? 'étoiles jaunes : points de vol de la configuration' : 'traits jaunes : Mach des points de vol') : '',
+      ech.deborde[0] || ech.deborde[1] ? 'au-delà de l’échelle : la couleur du bord' : ''
+      ].filter(Boolean).join(' · ') + '</p><p class="note ecran">Cliquer sur une carte place le curseur des coupes.</p>' + piedHTML(F, G.cle, S.map(function (s) { return s.conf; })));
 
     exporter = { nom: F.id + '_' + G.cle, texte: function (sep) {
       return graphes.filter(function (k) { return k.carte; }).map(function (k) { return '# ' + texteNu(k.titre) + '\n' + CFDI.texteCarte(k.q, F.x.col, F.y.col, sep); }).join('\n');
@@ -865,6 +892,7 @@
     s3.zones = s3.zones.concat(zb); s3.y.min = -lim; s3.y.max = lim;
     o.push('<p class="sous">' + VUE.figure.sous + '</p>' + legende(courbes.Cm.concat([{ nom: 'équilibre calculé', couleur: '#111' }])));
     [s1, s2, s3].forEach(function (sp) { o.push('<div class="boite">' + poser(sp, { F: F }) + '</div>'); });
+    o.push(piedHTML(F, 'Cm', [conf]));
     var multiples = {};
     crois.forEach(function (c) { multiples[c.dm] = (multiples[c.dm] || 0) + 1; });
     var plusieurs = Object.keys(multiples).filter(function (d) { return multiples[d] > 1; });
@@ -927,8 +955,8 @@
     }
     var xs = CMP() ? [].concat.apply(vl.map(function (v) { return v.v; }), series.map(function (s) { return s.x; })) : s0.col.x_foyer.concat(R ? s0.col.x_foyer_route : [], vl.map(function (v) { return v.v; })), e = CFDI.etendue(xs, 0.12);
     o.push(legende(series) + '<div class="boite">' + poser({ largeur: L, hauteur: Math.round(Math.min(480, L * 0.45)), x: { titre: 'Position depuis le nez, x (m), nez à gauche', min: e[0], max: e[1], inverse: true },
-      y: { titre: 'Nombre de Mach', min: machs[0], max: machs[machs.length - 1] }, series: series, vlignes: vl, hlignes: [{ v: M, texte: 'M = ' + nb(M) }] }, { muet: true }) + '</div>');
-    o.push('<table class="liste"><tr><th>À M = ' + nb(M) + '</th><th>CDG (m)</th><th>Foyer (m)</th><th>Marge statique (cal)</th>' + (R ? '<th>Foyer de route (m)</th><th>Marge de route (cal)</th>' : '') + '</tr>' +
+      y: { titre: 'Nombre de Mach', min: machs[0], max: machs[machs.length - 1] }, series: series, vlignes: vl, hlignes: [{ v: M, texte: 'M = ' + nb(M) }] }, { muet: true }) + '</div>' + piedHTML(F, F.grandeurs.map(function (q) { return q.cle; }), vues));
+    o.push('<table class="liste"><tr><th>À M = ' + nb(M) + '</th><th>CDG (m)</th><th>Foyer (m)</th><th>Marge statique à α = 0 (cal)</th>' + (R ? '<th>Foyer de route (m)</th><th>Marge de route (cal)</th>' : '') + '</tr>' +
       S.map(function (s) {
         function v(c) { return CFDI.lire(s.col.mach, s.col[c], M); }
         return '<tr><th>' + E(nomConf(s.conf)) + '</th>' + ['x_g', 'x_foyer', 'marge'].concat(R ? ['x_foyer_route', 'marge_route'] : []).map(function (c) { return '<td class="nombre' + (c.indexOf('marge') === 0 && v(c) <= 0 ? ' mauvais' : '') + '">' + nb(v(c)) + '</td>'; }).join('') + '</tr>';
@@ -960,7 +988,7 @@
       o.push('<section class="vignette"><h4>' + E(nomConf(s.conf)) + '</h4>' + poser({ largeur: w, hauteur: Math.round(w * 0.78), x: { titre: 'Partie réelle (1/s)', min: r0[0], max: Math.max(r0[1], -0.12 * r0[0]) },
         y: { titre: 'Partie imaginaire (rad/s)', min: -i1, max: i1 }, zones: [{ x0: 0, x1: 1e6, texte: 'instable', classe: 'butee' }], series: [], points: pts }, { titre: E(nomConf(s.conf)) }) + '</section>');
     });
-    return o.join('') + '</div><p class="note">Plus un pôle est à gauche, plus l’oscillation s’éteint vite ; à droite de zéro, elle grandit.</p>';
+    return o.join('') + '</div>' + piedHTML(F, null, vues) + '<p class="note">Plus un pôle est à gauche, plus l’oscillation s’éteint vite ; à droite de zéro, elle grandit.</p>';
   }
 
   /* ---------------------------------------------------------- point de vol */
@@ -1171,7 +1199,7 @@
       var xs = CFDI.valeurs(prop.sources, prop.x.col);
       s.x = prop.x.col;
       s.xv = [xs[0], xs[xs.length - 1], xs.length > 1 ? Number((xs[1] - xs[0]).toPrecision(6)) : 1];
-      prop.dims.slice(0, 2).forEach(function (d, i) { s['d' + (i + 1)] = d.col; s['v' + (i + 1)] = CFDI.valeurs(prop.sources, d.col).join(' ; ').replace(/\./g, ','); });
+      prop.dims.filter(function (d) { return !d.noms; }).slice(0, 2).forEach(function (d, i) { s['d' + (i + 1)] = d.col; s['v' + (i + 1)] = CFDI.valeurs(prop.sources, d.col).join(' ; ').replace(/\./g, ','); });
       s.confs = confsDe(prop);
     }
     return s;
@@ -1269,16 +1297,16 @@
     }, function (e) { direCreer('Calcul refusé : ' + e.message, true); });
   }
 
-  /** Le PDF du rapport, tracé par cfd-plot côté serveur : aucun recours à l'impression du navigateur. */
-  function creerPdf(b) {
-    var corps, t0 = Date.now(), n = U.rapport.elements.length;
+  /** Le rapport (PDF ou Word), tracé par cfd-plot côté serveur : aucun recours à l'impression du navigateur. */
+  function creerRapport(b, genre) {
+    var nom = genre === 'word' ? 'document Word' : 'PDF', corps, t0 = Date.now(), n = U.rapport.elements.length;
     function direPdf(html, alerte) { MESSAGE.rapport = { html: html, alerte: !!alerte }; if (etat.page === 'rapport') rendre(); }
     b.disabled = true;
     try { corps = decrireRapport(); } catch (e) { return direPdf('Description impossible : ' + E(e.message), true); }
-    direPdf('Création du PDF en cours (' + n + ' vue' + (n > 1 ? 's' : '') + ')… L’avancement s’affiche dans le terminal.');
-    appeler('api/rapport', corps).then(function (r) {
-      direPdf('PDF écrit : <a href="' + E(r.adresse) + '?' + t0 + '" target="_blank" rel="noopener">' + E(r.fichier) + '</a> (' + r.pages + ' pages).');
-    }, function (e) { direPdf('PDF non créé : ' + E(e.message), true); });
+    direPdf('Création du ' + nom + ' en cours (' + n + ' vue' + (n > 1 ? 's' : '') + ')… L’avancement s’affiche dans le terminal.');
+    appeler(genre === 'word' ? 'api/word' : 'api/rapport', corps).then(function (r) {
+      direPdf((genre === 'word' ? 'Document Word' : 'PDF') + ' écrit : <a href="' + E(r.adresse) + '?' + t0 + '" target="_blank" rel="noopener">' + E(r.fichier) + '</a> (' + (genre === 'word' ? r.figures + ' figures). À l’ouverture, Word propose de mettre à jour les champs : accepter remplit les numéros de page du sommaire.' : r.pages + ' pages).'));
+    }, function (e) { direPdf((genre === 'word' ? 'Document Word' : 'PDF') + ' non créé : ' + E(e.message), true); });
   }
 
   /** Les sources reprennent leurs lignes d'origine, puis reçoivent les valeurs ajoutées de l'état utilisateur. */
@@ -1314,11 +1342,58 @@
       (dans && CFDI.elementRapport(U, cle).hash !== chaine(etat) ? '<button data-action="rapport-cadrage" title="Zoom, couleurs et curseurs de cette vue">Reprendre ce cadrage et ces couleurs dans le rapport</button> ' : '') +
       (VUE.epinglable ? '<button data-action="epingler"' + (MODE_EPINGLE ? ' class="actif"' : '') + '>' +
         (MODE_EPINGLE ? 'Cliquer sur le graphique… (Échap : annuler)' : 'Épingler un point du graphique') + '</button>' : '') + '</div>' +
-      '<textarea data-commentaire rows="3" placeholder="Commentaire : il suit cette vue (grandeur, conditions, configurations) et part avec elle dans le rapport.">' +
-      E(v.commentaire) + '</textarea>' + (v.epingles.length ? '<ol class="liste-epingles">' + CFDI.epinglesDe(U, cle).map(function (p) {
+      '<textarea data-commentaire spellcheck="true" lang="fr" rows="3" placeholder="Commentaire : il suit cette vue (grandeur, conditions, configurations) et part avec elle dans le rapport.">' +
+      E(v.commentaire) + '</textarea><div id="orthographe">' + propositions([{ ou: '', cle: 'vue:' + cle, texte: v.commentaire }]) + '</div>' + (v.epingles.length ? '<ol class="liste-epingles">' + CFDI.epinglesDe(U, cle).map(function (p) {
         return '<li value="' + p.n + '">' + E(p.texte || '(sans texte)') + ' <span class="discret">(' + nb(p.x) + ' ; ' + nb(p.y) + ')</span> ' +
                '<button class="petit" data-action="retirer-epingle" data-id="' + E(p.id) + '">retirer</button></li>';
       }).join('') + '</ol>' : '') + '</section>';
+  }
+
+  /* ------------------------------------------------------ orthographe */
+
+  /** Les textes que l'utilisateur a écrits dans le rapport : où ils sont, et la clé qui permet de les récrire. */
+  function textesDuRapport() {
+    var G = U.rapport.garde, o = [['titre', 'Titre'], ['sous_titre', 'Sous-titre'], ['resume', 'Résumé']].map(function (k) { return { ou: k[1], cle: 'garde:' + k[0], texte: G[k[0]] }; });
+    U.rapport.elements.forEach(function (x) {
+      o.push({ ou: 'Titre de « ' + x.titre + ' »', cle: 'titre:' + x.cle, texte: x.titre, titre: true });
+      var v = U.vues[x.cle];
+      if (!v) return;
+      o.push({ ou: 'Commentaire de « ' + x.titre + ' »', cle: 'vue:' + x.cle, texte: v.commentaire });
+      v.epingles.forEach(function (p, i) { o.push({ ou: 'Épingle ' + (i + 1) + ' de « ' + x.titre + ' »', cle: 'epingle:' + p.id + ':' + x.cle, texte: p.texte }); });
+    });
+    return o;
+  }
+  function recrire(cle, f) {
+    var m = /^(garde|titre|vue|epingle):([\s\S]*)$/.exec(cle), k = m[2];
+    if (m[1] === 'garde') U.rapport.garde[k] = f(U.rapport.garde[k]);
+    else if (m[1] === 'titre') { var x = CFDI.elementRapport(U, k); if (x) x.titre = f(x.titre); }
+    else if (m[1] === 'vue') { var v = U.vues[k]; if (v) CFDI.commenter(U, k, { titre: v.titre, hash: v.hash }, f(v.commentaire)); }
+    else {
+      var i = k.indexOf(':'), w = U.vues[k.slice(i + 1)];
+      (w ? w.epingles : []).forEach(function (p) { if (p.id === k.slice(0, i)) p.texte = f(p.texte); });
+    }
+  }
+  /** Les corrections proposées pour ces textes : accepter, refuser (pour de bon), tout accepter. */
+  function propositions(textes) {
+    var n = 0, l = textes.map(function (t) {
+      /* les titres viennent du site : leur typographie n'est pas à relire */
+      var c = CFDI.corrections(t.texte, U.refus).filter(function (x) { return !t.titre || x.motif !== 'espace insécable'; });
+      /* les espaces insécables manquantes d'un texte : une seule ligne, pas une par ponctuation */
+      var insecables = c.filter(function (x) { return x.motif === 'espace insécable'; });
+      if (insecables.length > 1) {
+        c = c.filter(function (x) { return insecables.indexOf(x) < 0; }).concat([{ motif: 'espace insécable', lot: insecables.map(CFDI.cleCorrection).filter(function (k, i, l) { return l.indexOf(k) === i; }), avant: insecables.length + ' fois', apres: 'une espace insécable avant ; : ! ?' }]);
+      }
+      n += c.length;
+      return c.length ? (t.ou ? '<h4>' + E(t.ou) + '</h4>' : '') + '<ul class="corrections">' + c.map(function (x) {
+        function vu(s) { return x.lot ? E(s) : E(s).replace(/ /g, '<span class="espace">·</span>').replace(/\u00a0/g, '<span class="espace">⍽</span>'); }
+        var a = ' data-texte="' + E(t.cle) + '" data-correction="' + E(JSON.stringify(x)) + '"';
+        return '<li><del>' + vu(x.avant) + '</del> → <ins>' + vu(x.apres) + '</ins> <span class="discret">' + E(x.motif) + '</span> <button class="petit" data-action="corriger"' + a + '>corriger</button> ' +
+               '<button class="petit" data-action="refuser-correction"' + a + ' title="Ne plus la proposer">ignorer</button></li>';
+      }).join('') + '</ul>' : '';
+    }).join('');
+    if (!n) return '';
+    return '<details class="orthographe" open><summary>' + n + ' correction' + (n > 1 ? 's' : '') + ' proposée' + (n > 1 ? 's' : '') + '</summary>' + l +
+      '<button data-action="tout-corriger" data-textes="' + E(JSON.stringify(textes.map(function (t) { return t.cle; }))) + '">Tout corriger</button></details>';
   }
 
   function poserEpingle(x, y) {
@@ -1415,7 +1490,7 @@
     function parcourir(noeud) {
       Array.prototype.forEach.call(noeud.children, function (n) {
         var c = n.classList, t = n.tagName;
-        if (c.contains('commandes') || c.contains('outils') || c.contains('fil') || c.contains('suite') || c.contains('ecran') || /^(H2|DETAILS|BUTTON|SCRIPT|svg)$/.test(t)) return;
+        if (c.contains('commandes') || c.contains('outils') || c.contains('fil') || c.contains('suite') || c.contains('ecran') || c.contains('pied') || /^(H2|DETAILS|BUTTON|SCRIPT|svg)$/.test(t)) return;
         if (c.contains('mosaique')) {
           blocs.push({ genre: 'mosaique', panneaux: Array.prototype.map.call(n.querySelectorAll('[data-graphe]'), function (k) {
             var G = graphe(k);
@@ -1435,17 +1510,17 @@
     // les conditions sont déjà le sous-titre de la figure
     var f = r.vue.figure || (function () { var m = String(r.vue.titre || '').split(' — '); return { titre: E(m.shift()), sous: E(m.join(' · ')) }; })();
     blocs = blocs.filter(function (b) { return !(b.genre === 'texte' && b.texte === f.sous); });
-    return { titre: f.titre, sous: f.sous, blocs: blocs };
+    return { titre: f.titre, sous: f.sous, blocs: blocs, pied: r.vue.pied || [] };
   }
   /** Tout le rapport en données : `caracteriser.py --rapport`, ou le serveur, en fait le PDF. */
   function decrireRapport() {
     var M = metaRapport(), G = Object.assign({}, U.rapport.garde);
     G.titre = G.titre || M.titre; G.date = G.date || M.date; G.modele = M.modele; G.generateur = M.generateur;
     return { version: 1, garde: G, isometrie: M.isometrie, plans: M.plans, silhouette: D.silhouette || null,
-      sections: CFDI.groupesRapport(U.rapport.elements, M.sections).map(function (gr) {
+      sections: CFDI.groupesRapport(U.rapport.elements, M.sections, U.rapport.sections).map(function (gr) {
         return { titre: gr.titre, legende: gr.legende, vues: gr.elements.map(function (x) {
           var v = U.vues[x.cle] || { commentaire: '', epingles: [] }, d = decrireVue(x.hash);
-          return { nom: x.titre, titre: d.titre, sous: d.sous, blocs: d.blocs, commentaire: v.commentaire,
+          return { nom: x.titre, titre: d.titre, sous: d.sous, blocs: d.blocs, pied: d.pied, commentaire: v.commentaire,
                    epingles: CFDI.epinglesDe(U, x.cle).map(function (p) { return { n: p.n, texte: p.texte }; }) };
         }) };
       }) };
@@ -1465,43 +1540,63 @@
 
   function documentHTML() { return '<div class="document">' + CFDI.documentRapport(U, metaRapport(), rendreElement) + '</div>'; }
 
+  /** La place d'une vue dans le site : pages générales, puis familles et grandeurs dans l'ordre du menu. */
+  function rangSite(x) {
+    var e = lireEtat(x.hash), F = FAMILLES[e.f];
+    if (!F) return e.page === 'point' ? -1 : -2;
+    return D.familles.indexOf(F) + (F.grandeurs.map(function (q) { return q.cle; }).indexOf(e.g) + 1) / 1000;
+  }
+
   function pageRapport() {
     VUE = { titre: '' };
-    var G = U.rapport.garde, L = U.rapport.elements, M = metaRapport(), titres = {};
-    (D.sections || []).forEach(function (s) { titres[s.cle] = s.titre; });
-    var o = ['<h2>Rapport PDF</h2><p class="sous">Les vues choisies (« Ajouter au rapport », en bas de chaque vue) avec leurs commentaires et épingles : ' +
-             'page de garde, sommaire, une page de transition par section, une vue par page.</p>'];
+    var G = U.rapport.garde, L = U.rapport.elements, M = metaRapport();
+    var o = ['<h2>Rapport</h2><p class="sous">Les vues choisies (« Ajouter au rapport », en bas de chaque vue) avec leurs commentaires et épingles, rangées par section : ' +
+             'page de garde, sommaire, puis chaque section et ses vues. En PDF, ou en Word pour reprendre textes, tableaux et figures ailleurs.</p>'];
     var rien = L.length ? '' : ' disabled';
-    o.push('<div class="outils">' + (SERVEUR ? '<button data-action="creer-pdf" class="principal"' + rien + '>Créer le PDF (figures cfd-plot)</button> '
-             : '<button data-action="decrire-rapport" class="principal"' + rien + '>Enregistrer la description (pour cfd-plot)</button> ') +
+    o.push('<div class="outils">' + (SERVEUR ? '<button data-action="creer-pdf" class="principal"' + rien + '>Créer le PDF</button> <button data-action="creer-word" class="principal"' + rien + '>Créer le document Word</button> '
+             : '<button data-action="decrire-rapport" class="principal"' + rien + '>Enregistrer la description (pour le PDF et Word)</button> ') +
            '<button data-action="imprimer"' + rien + '>Imprimer depuis le navigateur (figures du site)</button> ' +
            bouton(etat.apercu ? 'Revenir à l’édition' : 'Aperçu', { apercu: etat.apercu ? null : '1' }, !!etat.apercu) + '</div>' +
            (MESSAGE.rapport ? '<p class="' + (MESSAGE.rapport.alerte ? 'alerte' : 'sous') + '">' + MESSAGE.rapport.html + '</p>' : '') +
-           '<p class="note">' + (SERVEUR ? 'Le PDF cfd-plot est écrit par caracteriser.py, sans passer par l’impression du navigateur : mêmes vues, mêmes zooms, figures retracées au format des figures de SORTIE/.'
-             : 'Ouvert comme fichier, le site ne peut pas tracer avec cfd-plot. Enregistrer la description, puis : <code>python caracteriser.py --rapport RAPPORT.json</code> — ou servir le site (<code>--servir-seul</code>), qui le fait d’un clic.') + '</p>');
+           '<p class="note">' + (SERVEUR ? 'Les deux sont écrits par caracteriser.py : mêmes vues, mêmes zooms, figures retracées par cfd-plot au format des figures de SORTIE/.'
+             : 'Ouvert comme fichier, le site ne peut pas tracer avec cfd-plot. Enregistrer la description, puis : <code>python caracteriser.py --rapport RAPPORT.json</code> (PDF), avec <code>--format docx</code> pour Word — ou servir le site (<code>--servir-seul</code>), qui le fait d’un clic.') + '</p>');
     if (etat.apercu) {
       o.push(L.length ? '<div class="apercu">' + documentHTML() + '</div>' : '<p class="note">Rien à prévisualiser : aucune vue dans le rapport.</p>');
       return o.join('');
     }
     function champ(k, libelle, defaut) {
-      return '<label><span>' + libelle + '</span><input type="text" data-garde="' + k + '" value="' + E(G[k]) + '" placeholder="' + E(defaut || '') + '"></label>';
+      return '<label><span>' + libelle + '</span><input type="text" spellcheck="true" lang="fr" data-garde="' + k + '" value="' + E(G[k]) + '" placeholder="' + E(defaut || '') + '"></label>';
     }
     o.push('<h3>Page de garde</h3><div class="formulaire garde-formulaire">' + champ('titre', 'Titre', M.titre) + champ('sous_titre', 'Sous-titre', '') +
            champ('auteur', 'Auteur', '') + champ('reference', 'Référence', '') + champ('date', 'Date', M.date) + '</div>' +
-           '<label class="resume"><span>Résumé</span><textarea data-garde="resume" rows="4" placeholder="Ce que le lecteur doit retenir (une ligne vide sépare deux paragraphes).">' +
+           '<label class="resume"><span>Résumé</span><textarea data-garde="resume" spellcheck="true" lang="fr" rows="4" placeholder="Ce que le lecteur doit retenir (une ligne vide sépare deux paragraphes).">' +
            E(G.resume) + '</textarea></label>');
+    o.push(propositions(textesDuRapport()));
     o.push('<h3>Contenu (' + L.length + ' vue' + (L.length > 1 ? 's' : '') + ')</h3>');
-    if (!L.length) o.push('<p class="note">Aucune vue : ouvrir une vue (courbes, carte, point de vol…) et cliquer « Ajouter au rapport » en bas de page.</p>');
+    if (!L.length) o.push('<p class="note">Aucune vue : ouvrir une vue (courbes, carte, point de vol…) et cliquer « Ajouter au rapport » en bas de page, ou ajouter une section entière ci-dessous.</p>');
     else {
-      o.push('<table class="liste rapport-liste"><tr><th>#</th><th>Titre (modifiable)</th><th>Section</th><th>Commentaire</th><th></th></tr>' + L.map(function (x, i) {
-        var v = U.vues[x.cle];
-        return '<tr><td class="nombre">' + (i + 1) + '</td><td><input type="text" data-titre-element="' + i + '" value="' + E(x.titre) + '"></td><td>' + E(titres[x.section] || 'Vues générales') +
-               '</td><td>' + (v && v.commentaire.trim() ? '✓' : '') + (v && v.epingles.length ? ' ' + v.epingles.length + ' épingle(s)' : '') + '</td><td class="actions">' +
-               '<a href="' + E(x.hash) + '">voir</a> <button class="petit" data-action="monter" data-i="' + i + '"' + (i ? '' : ' disabled') + '>↑</button>' +
-               '<button class="petit" data-action="descendre" data-i="' + i + '"' + (i < L.length - 1 ? '' : ' disabled') + '>↓</button>' +
-               '<button class="petit" data-action="retirer-rapport" data-i="' + i + '">retirer</button></td></tr>';
-      }).join('') + '</table><p class="note">Les vues sont rangées par section dans le PDF, dans l’ordre de la liste à l’intérieur de chaque section.</p>');
+      var gr = CFDI.groupesRapport(L, M.sections, U.rapport.sections);
+      var choix = M.sections.map(function (x) { return [x.cle, x.titre]; }).concat([['', 'Vues générales']]);
+      o.push('<table class="liste rapport-liste"><tr><th>#</th><th>Titre (modifiable)</th><th>Section</th><th>Commentaire</th><th></th></tr>' + gr.map(function (g, k) {
+        return '<tr class="tete-section"><th>' + (k + 1) + '</th><th colspan="3">' + E(g.titre) + '</th><td class="actions">' +
+          '<button class="petit" data-action="monter-section" data-cle="' + E(g.cle) + '" title="Monter toute la section"' + (k ? '' : ' disabled') + '>↑ section</button>' +
+          '<button class="petit" data-action="descendre-section" data-cle="' + E(g.cle) + '" title="Descendre toute la section"' + (k < gr.length - 1 ? '' : ' disabled') + '>↓ section</button></td></tr>' +
+          g.elements.map(function (x, m) {
+            var v = U.vues[x.cle], i = L.indexOf(x);
+            return '<tr><td class="nombre">' + (k + 1) + '.' + (m + 1) + '</td><td><input type="text" spellcheck="true" lang="fr" data-titre-element="' + i + '" value="' + E(x.titre) + '"></td><td><select data-section-element="' + i + '" aria-label="Section de cette vue">' +
+              choix.map(function (c) { return '<option value="' + E(c[0]) + '"' + (c[0] === g.cle ? ' selected' : '') + '>' + E(c[1]) + '</option>'; }).join('') +
+              '</select></td><td>' + (v && v.commentaire.trim() ? '✓' : '') + (v && v.epingles.length ? ' ' + v.epingles.length + ' épingle(s)' : '') + '</td><td class="actions">' +
+              '<a href="' + E(x.hash) + '">voir</a> <button class="petit" data-action="monter" data-i="' + i + '"' + (m ? '' : ' disabled') + '>↑</button>' +
+              '<button class="petit" data-action="descendre" data-i="' + i + '"' + (m < g.elements.length - 1 ? '' : ' disabled') + '>↓</button>' +
+              '<button class="petit" data-action="retirer-rapport" data-i="' + i + '">retirer</button></td></tr>';
+          }).join('');
+      }).join('') + '</table>');
     }
+    o.push('<p class="outils">' + (L.length ? '<button data-action="ranger-rapport" title="Sections et vues dans l’ordre du menu">Remettre dans l’ordre du site</button> ' : '') +
+      '<label>Ajouter toute une section : <select id="section-entiere">' + M.sections.filter(function (x) { return D.familles.some(function (f) { return f.section === x.cle; }); }).map(function (x) {
+        return '<option value="' + E(x.cle) + '">' + E(x.titre) + '</option>';
+      }).join('') + '</select></label> <button data-action="ajouter-section">Ajouter ses vues</button></p>' +
+      '<p class="note">Une vue ajoutée se range d’elle-même dans sa section, à sa place dans le menu ; les flèches changent l’ordre des vues et des sections. Le PDF, Word et l’impression le suivent.</p>');
     o.push('<p class="note">En imprimant depuis le navigateur : destination « Enregistrer au format PDF », format A4 portrait, ' +
            'cocher « Graphiques d’arrière-plan » pour garder les couleurs des cartes.</p>');
     return o.join('');
@@ -1578,7 +1673,7 @@
       ((G.spec && G.spec.series) || []).forEach(function (t) { if (t.nom && !t.muette && !vues[t.nom]) { vues[t.nom] = 1; cles.push(t); } });
       plus = Math.max(plus, (G.spec && G.spec.largeur) || 0);
     });
-    return svgAutonome(CFDI.planche({ titre: f.titre, sous: f.sous, legende: cles, largeur: Math.max(760, Math.min(1500, graphes.length > 2 ? 3 * plus + 60 : 2 * plus + 50)),
+    return svgAutonome(CFDI.planche({ titre: f.titre, sous: f.sous, legende: cles, pied: VUE.pied, largeur: Math.max(760, Math.min(1500, graphes.length > 2 ? 3 * plus + 60 : 2 * plus + 50)),
       dessins: graphes.map(function (G) { return { svg: G.image || (G.carte || G.gr).svg, titre: (G.options && G.options.titre) || G.titre || '' }; }) }));
   }
   function enPng(svg) {
@@ -1628,6 +1723,16 @@
     return svg.replace(/<rect class="cible"[^>]*>/, '').replace(/(<svg[^>]*>)/, '$1<style>text{font-family:sans-serif}' + regles.replace(/</g, '') + '</style><rect width="100%" height="100%" fill="#fff"/>');
   }
 
+  function brancherBoutons(racine) {
+    Array.prototype.forEach.call(racine.querySelectorAll('button[data-action]'), function (b) {
+      b.addEventListener('click', function () {
+        var a = b.getAttribute('data-action');
+        if (a === 'copier') copier(exporter.texte('\t'), b);
+        else if (a === 'csv') telecharger(nomFichier() + '.csv', exporter.texte(','), 'text/csv');
+        else if (ACTIONS[a]) ACTIONS[a](b);
+      });
+    });
+  }
   function brancher() {
     var vue = el('vue'), bulle = el('infobulle');
     function montrer(ev, html) {
@@ -1713,14 +1818,7 @@
     Array.prototype.forEach.call(vue.querySelectorAll('input[data-hash]'), function (n) {
       n.addEventListener('change', function () { var m = {}; m[n.getAttribute('data-hash')] = n.value || null; changer(m); });
     });
-    Array.prototype.forEach.call(vue.querySelectorAll('button[data-action]'), function (b) {
-      b.addEventListener('click', function () {
-        var a = b.getAttribute('data-action');
-        if (a === 'copier') copier(exporter.texte('\t'), b);
-        else if (a === 'csv') telecharger(nomFichier() + '.csv', exporter.texte(','), 'text/csv');
-        else if (ACTIONS[a]) ACTIONS[a](b);
-      });
-    });
+    brancherBoutons(vue);
     Array.prototype.forEach.call(vue.querySelectorAll('[data-creer]'), function (n) {
       n.addEventListener(n.tagName === 'SELECT' ? 'change' : 'input', function () {
         var s = SAISIE.creer, k = n.getAttribute('data-creer');
@@ -1743,13 +1841,27 @@
       });
     });
     Array.prototype.forEach.call(vue.querySelectorAll('textarea[data-commentaire]'), function (z) {
-      z.addEventListener('input', function () { CFDI.commenter(U, CFDI.cleVue(etat), metaVue(), z.value); sauver(); rendreMenu(); });
+      z.addEventListener('input', function () {
+        var cle = CFDI.cleVue(etat);
+        CFDI.commenter(U, cle, metaVue(), z.value); sauver(); rendreMenu();
+        /* les propositions suivent une pause dans la frappe */
+        clearTimeout(z._att);
+        z._att = setTimeout(function () {
+          var p = el('orthographe');
+          if (!p || cle !== CFDI.cleVue(etat)) return;
+          p.innerHTML = propositions([{ ou: '', cle: 'vue:' + cle, texte: z.value }]);
+          brancherBoutons(p);
+        }, 900);
+      });
     });
     Array.prototype.forEach.call(vue.querySelectorAll('[data-garde]'), function (z) {
       z.addEventListener('input', function () { U.rapport.garde[z.getAttribute('data-garde')] = z.value; sauver(); });
     });
     Array.prototype.forEach.call(vue.querySelectorAll('input[data-titre-element]'), function (z) {
       z.addEventListener('input', function () { U.rapport.elements[Number(z.getAttribute('data-titre-element'))].titre = z.value; sauver(); });
+    });
+    Array.prototype.forEach.call(vue.querySelectorAll('select[data-section-element]'), function (z) {
+      z.addEventListener('change', function () { CFDI.changerSection(U, Number(z.getAttribute('data-section-element')), z.value); sauver(); rendre(); });
     });
     var F = FAMILLES[etat.f];
     Array.prototype.forEach.call(vue.querySelectorAll('input[data-entree]'), function (z) {
@@ -1780,7 +1892,7 @@
   /* les boutons data-action de la vue, hors copier / csv / svg */
   var ACTIONS = {
     'rapport': function () {
-      CFDI.basculerRapport(U, { cle: CFDI.cleVue(etat), hash: chaine(etat), titre: VUE.titre || '', section: VUE.section || '' });
+      CFDI.basculerRapport(U, { cle: CFDI.cleVue(etat), hash: chaine(etat), titre: VUE.titre || '', section: VUE.section || '' }, rangSite);
       sauver(); rendre();
     },
     'epingler': function () { MODE_EPINGLE = !MODE_EPINGLE; rendre(); },
@@ -1821,7 +1933,8 @@
       var x = CFDI.elementRapport(U, CFDI.cleVue(etat));
       if (x) { x.hash = chaine(etat); sauver(); rendre(); }
     },
-    'creer-pdf': creerPdf,
+    'creer-pdf': function (b) { creerRapport(b, 'pdf'); },
+    'creer-word': function (b) { creerRapport(b, 'word'); },
     'decrire-rapport': function () { telecharger('RAPPORT.json', JSON.stringify(decrireRapport()), 'application/json'); },
     'creer-figure': creerFigure,
     'retirer-creation': function (b) {
@@ -1833,6 +1946,31 @@
     'imprimer': imprimer,
     'monter': function (b) { CFDI.deplacerRapport(U, Number(b.getAttribute('data-i')), -1); sauver(); rendre(); },
     'descendre': function (b) { CFDI.deplacerRapport(U, Number(b.getAttribute('data-i')), 1); sauver(); rendre(); },
+    'monter-section': function (b) { CFDI.deplacerSection(U, D.sections, b.getAttribute('data-cle'), -1); sauver(); rendre(); },
+    'descendre-section': function (b) { CFDI.deplacerSection(U, D.sections, b.getAttribute('data-cle'), 1); sauver(); rendre(); },
+    'ranger-rapport': function () { CFDI.rangerRapport(U, rangSite); sauver(); rendre(); },
+    'ajouter-section': function () {
+      var cle = el('section-entiere').value;
+      D.familles.filter(function (f) { return f.section === cle && f.grandeurs.some(function (q) { return !q.vide; }); }).forEach(function (f) {
+        var hash = '#page=famille&f=' + encodeURIComponent(f.id), k = CFDI.cleVue(lireEtat(hash));
+        if (!CFDI.dansRapport(U, k)) CFDI.basculerRapport(U, { cle: k, hash: hash, titre: horsEcran(hash).vue.titre || f.titre, section: cle }, rangSite);
+      });
+      sauver(); rendre();
+    },
+    'corriger': function (b) {
+      var c = JSON.parse(b.getAttribute('data-correction'));
+      recrire(b.getAttribute('data-texte'), function (t) { return c.lot ? CFDI.corrections(t, U.refus).filter(function (x) { return x.motif === c.motif; }).reverse().reduce(CFDI.corriger, t) : CFDI.corriger(t, c); });
+      CFDI.toucher(U); sauver(); rendre();
+    },
+    'refuser-correction': function (b) {
+      var c = JSON.parse(b.getAttribute('data-correction'));
+      (c.lot || [CFDI.cleCorrection(c)]).forEach(function (k) { if (U.refus.indexOf(k) < 0) U.refus.push(k); });
+      CFDI.toucher(U); sauver(); rendre();
+    },
+    'tout-corriger': function (b) {
+      JSON.parse(b.getAttribute('data-textes')).forEach(function (k) { recrire(k, function (t) { return CFDI.toutCorriger(t, U.refus); }); });
+      CFDI.toucher(U); sauver(); rendre();
+    },
     'retirer-rapport': function (b) { U.rapport.elements.splice(Number(b.getAttribute('data-i')), 1); CFDI.toucher(U); sauver(); rendre(); }
   };
 

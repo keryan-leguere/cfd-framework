@@ -67,6 +67,16 @@ class Entete:
     contexte: str = ""
     #: palette des courbes superposées (``cfd_validation.report.palettes.COURBES``) ; « auto » : celle de cfd-plot
     palette: str = "auto"
+    #: les points de vol nommés, ``((nom, mach, altitude), …)`` : leur nom est dit avant les conditions
+    points: tuple[tuple[str, float, float], ...] = ()
+
+    def _nommees(self, valeurs: dict[str, Any]) -> str:
+        """Les conditions, précédées du nom du point de vol qu'elles décrivent."""
+        texte = conditions(valeurs)
+        for nom, mach, altitude in self.points:
+            if (valeurs.get("mach"), valeurs.get("altitude")) == (mach, altitude):
+                return f"{nom} : {texte}"
+        return texte
 
     def __call__(self, fig: Any, ax: Any, context: Any) -> None:
         import cfd_plot as cp
@@ -92,15 +102,15 @@ class Entete:
                 cp.set_suptitle(fig, "")
             fig._suptitle.set_text(titre)
             fig._suptitle.set_fontweight("bold")
-            cp.set_title(ax, conditions(valeurs), fontsize=8.5, fontweight="normal", color="0.45")
+            cp.set_title(ax, self._nommees(valeurs), fontsize=8.5, fontweight="normal", color="0.45")
             return
         if context.fold_layout == "overlay":
             _recolorer(ax, self.palette)
             _franciser_legende(ax)
             restant = {k: v for k, v in valeurs.items() if k not in self.superpose}
-            ligne = " · ".join(t for t in (conditions(restant), note) if t)
+            ligne = " · ".join(t for t in (self._nommees(restant), note) if t)
         else:
-            ligne = " · ".join(t for t in (conditions(valeurs), note) if t)
+            ligne = " · ".join(t for t in (self._nommees(valeurs), note) if t)
         if getattr(fig, "_suptitle", None) is not None:
             fig._suptitle.set_text("")
         cp.set_title(ax, titre, fontsize=10, fontweight="bold", color="black")

@@ -74,12 +74,16 @@ table du point de vol a un à trois axes ; le troisième est l'altitude, quand l
 Les nombres sont écrits avec sept chiffres significatifs : assez pour lire, pas pour valider. Les
 tests de `VALIDATION/` travaillent, eux, sur les valeurs exactes.
 
+Facultatifs : `pied` d'une famille (`{communes, equilibre, sources: [{conf, nom, cdg, propres}], roles}`), écrit en petit
+sous chaque vue ; `points_de_vol` d'une configuration (`[{nom, mach, altitude}]`), montrés sur les cartes ; `noms` d'une
+condition, quand ses valeurs sont des rangs (les points de vol) ; `echelle: [bas, haut]` d'une grandeur de carte.
+
 ## 3. Comment c'est fait
 
 `report/caracterisation.py` assemble `report/caracterisation_web/` : gabarit, style et scripts
-`10_donnees` (tables, figures de la vue), `20_courbes`, `30_carte` (bandes et iso-lignes),
-`40_silhouette`, `50_notes` (commentaires, épingles, rapport, calculs ajoutés), `60_rapport` (le
-document imprimable), `70_calcul` (requêtes au modèle), sans DOM et testés sous node
+`10_donnees` (tables, figures de la vue), `20_courbes`, `25_pied` (CDG et entrées constantes), `30_carte` (bandes, iso-lignes, échelle, points de vol),
+`40_silhouette`, `50_notes` (commentaires, épingles, rapport, calculs ajoutés), `55_orthographe` (corrections proposées), `60_rapport` (le
+document imprimable, rangé par section), `70_calcul` (requêtes au modèle), sans DOM et testés sous node
 (`node tests/caracterisation_js/executer.js`), puis `90_main` (interface). Ils réutilisent deux
 scripts de la page d'inspection, sur le même espace de noms `CFDI`. Aucun module ES : Firefox les
 refuse sur une page `file://`.
@@ -93,12 +97,15 @@ refuse sur une page `file://`.
 | `pp=1` | plage principale seulement, quand la famille est rompue en plusieurs plages |
 | `pan=<col>`, `v.<col>=…` | un panneau par valeur de `<col>` (quatre réparties par défaut ; `v.<col>`, liste séparée par des virgules, les choisit), même échelle verticale ; le rapport en fait une mosaïque |
 | `q=0` | masque les iso-q∞ d'une carte |
+| `iso=1;2`, `isoc=1` | iso-lignes d'une carte ; `isoc` en fait des limites de bandes |
+| `ecb`, `ech`, `eca=1`, `bandes` | bas et haut de l'échelle de couleurs, ajustement aux valeurs montrées, nombre de bandes |
+| `pv=0` | masque les points de vol |
 
 ## 4. Ce que l'utilisateur ajoute
 
 **L'état utilisateur** est un objet JSON à part des données : `{version: 1, modifie, vues, rapport,
 ajouts, creations, palettes}`. `vues` est indexé par la *clé de la vue* : le hash sans le cadrage (`zx`, `zy`, `cx`, `cy`,
-`iso`), clés triées. Un commentaire suit donc la vue (grandeur, conditions, configurations) quel
+`iso`, l'échelle de couleurs, les points de vol), clés triées. Un commentaire suit donc la vue (grandeur, conditions, configurations) quel
 que soit le zoom. Chaque vue a un `commentaire` et des `epingles` `{id, x, y, texte}` en unités des
 données, dessinées en pastilles numérotées sur les courbes et les cartes. L'état est gardé dans le
 `localStorage` du navigateur. Si le site est servi, il est aussi gardé dans `ANNOTATIONS.json`, à
@@ -106,7 +113,7 @@ côté du site. À l'ouverture, la version la plus récente l'emporte. L'export 
 fusionnent vue par vue.
 
 **Le rapport PDF** : `rapport.garde` (titre, sous-titre, auteur, référence, date, résumé) et
-`rapport.elements` (`{cle, hash, titre, section}`). Le document est la page de garde (bandeau, vue isométrique de la maquette, mise en plan cotée, informations), le sommaire,
+`rapport.elements` (`{cle, hash, titre, section}`), regroupés par section ; `rapport.sections` garde l'ordre choisi à la main (vide : celui du site). Le document est la page de garde (bandeau, vue isométrique de la maquette, mise en plan cotée, informations), le sommaire,
 puis une page de transition par section, dans l'ordre des `sections` des données, et une vue par
 page. Chaque vue est rendue par l'interface elle-même, à la largeur d'une page A4, sans ses
 commandes, avec son commentaire et ses épingles. Les entrées du sommaire sont des ancres (`#rapport-<i>` vers la transition, `#rapport-<i>-<j>` vers la vue) : le PDF imprimé les garde comme liens internes. Pour « Imprimer depuis le navigateur », c'est lui qui imprime (`@page A4`,
@@ -138,6 +145,7 @@ dossier sur `http://127.0.0.1:<port>/`, avec ces adresses (`carac/serveur.py`) :
 | `GET`/`POST api/annotations` | l'état utilisateur, écrit de façon atomique |
 | `POST api/figure` | une vue décrite et un `format` (svg, png, pdf) → l'image dessinée par cfd-plot |
 | `POST api/rapport` | le rapport décrit → `RAPPORT.pdf` à côté du site ; rend `{fichier, adresse, pages}` |
+| `POST api/word` | le même → `RAPPORT.docx` ; rend `{fichier, adresse, figures}` |
 
 Le point d'un calcul est pris dans cet ordre : le neutre du modèle, la configuration (CDG,
 propulsion), `fixes`, puis `points`. Une **valeur ajoutée** (un Mach à 0,87) est calculée sur toute

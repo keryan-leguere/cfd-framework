@@ -74,6 +74,17 @@ def niveaux(valeurs: Any, *, symetrique: bool = False, n: int = 10) -> tuple[tup
     return tuple(float(x) for x in remplissage), tuple(float(x) for x in lignes)
 
 
+def niveaux_bornes(bas: float, haut: float, n: int = 10) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Comme ``niveaux``, pour une échelle imposée : elle commence et finit exactement à ``bas`` et ``haut``."""
+    import numpy as np
+
+    _, lignes = niveaux(np.array([bas, haut]), n=n)
+    dedans = [v for v in lignes if bas + 1e-9 * (haut - bas) < v < haut - 1e-9 * (haut - bas)]
+    lignes = tuple([bas, *dedans, haut])
+    milieux = [round((a + b) / 2, 12) for a, b in zip(lignes, lignes[1:])]
+    return tuple(sorted({*lignes, *milieux})), lignes
+
+
 CHAMP = {"cmap": "Spectral_r", "levels": 21, "line_levels": 11, "clabel_fontsize": 7,
          "panel_size": (4.4, 3.6), "extend": "neither"}
 SIGNE = {**CHAMP, "cmap": "coolwarm"}
@@ -124,6 +135,7 @@ CY_AERO = Y("Cy_aero", "Force latérale (axes aérodynamiques)", r"$C_{y,a}$")
 FINESSE = Y("finesse", "Finesse", r"$f = C_z / C_x$")
 DCM_DM = Y("dCm_dm", "Incrément de moment de tangage du braquage", r"$\Delta C_m$", carte=SIGNE)
 XCP = Y("x_cp", "Position du centre de poussée", r"$x_{CP}$", "m")
+MDX_CP = Y("mdx_cp", "Centre de poussée derrière le CDG", r"$-\Delta X_{CP}$", "cal")
 
 #: Tous les coefficients de la forme standard, dans l'ordre du modèle, puis ceux des axes aérodynamiques.
 COEFFICIENTS = {"CA": CA, "CN": CN, "CY": CY, "Cl": CL_ROULIS, "Cm": CM, "Cn": CNL,
@@ -135,6 +147,7 @@ GROUPES = {**dict.fromkeys(("CA", "CA0", "CN", "CY", "Cl", "Cm", "Cn"), "Coeffic
            **dict.fromkeys(("Cmap", "Cnbp"), "Amortissements temporels"),
            **dict.fromkeys(("Cz", "Cx", "Cy_aero", "finesse"), "Axes aérodynamiques"),
            **dict.fromkeys(("alpha_eq", "dl_eq", "dm_eq", "dn_eq", "CY_eq", "CA_eq", "CN_eq", "Cz_eq", "Cx_eq", "finesse_eq"), "Équilibre"),
+           **dict.fromkeys(("mdx_cp", "x_cp", "marge_locale", "x_foyer_local", "marge_eq", "x_foyer_eq"), "Stabilité"),
            "dCm_dm": "Effet du braquage"}
 #: Le groupe des coefficients que ``modele.coefficients_en_plus`` ajoute.
 GROUPE_EN_PLUS = "Coefficients déclarés en plus"
@@ -169,8 +182,12 @@ CMDM = Y("Cmdm", "Efficacité en tangage", r"$C_{m_{\delta m}}$", "1/°")
 CNDN = Y("Cndn", "Efficacité en lacet", r"$C_{n_{\delta n}}$", "1/°")
 CLDL = Y("Cldl", "Efficacité en roulis", r"$C_{l_{\delta l}}$", "1/°")
 CNDM = Y("CNdm", "Force normale du braquage en tangage", r"$C_{N_{\delta m}}$", "1/°")
-X_FOYER = Y("x_foyer", "Position du foyer", r"$x_F$", "m")
-MARGE = Y("marge", "Marge statique", r"$(x_G - x_F)/L_{ref}$", "cal")
+X_FOYER = Y("x_foyer", "Position du foyer à α = 0", r"$x_F$", "m")
+MARGE = Y("marge", "Marge statique à α = 0", r"$(x_G - x_F)/L_{ref}$", "cal")
+MARGE_LOCALE = Y("marge_locale", "Marge statique locale", r"$MS(\alpha)$", "cal", carte=SIGNE)
+X_FOYER_LOCAL = Y("x_foyer_local", "Position locale du foyer", r"$x_F(\alpha)$", "m")
+MARGE_EQ = Y("marge_eq", "Marge statique au point équilibré", r"$MS_{eq}$", "cal")
+X_FOYER_EQ = Y("x_foyer_eq", "Position du foyer au point équilibré", r"$x_{F,eq}$", "m")
 MARGE_ROUTE = Y("marge_route", "Marge de stabilité de route", r"$(x_G - x_{F\beta})/L_{ref}$", "cal")
 CMQ = Y("Cmq_tot", "Amortissement total en tangage", r"$C_{m_q} + C_{m_{\dot\alpha}}$", "1/rad")
 

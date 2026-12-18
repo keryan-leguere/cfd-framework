@@ -32,6 +32,7 @@ from . import dynamique as dy
 from . import entete as en
 from . import equilibre as eqm
 from . import habillage as hb
+from . import parametres as pm
 from . import performances as pf
 from . import site
 from . import specs as sp
@@ -50,6 +51,7 @@ SECTIONS = (
     ("G_DYNAMIQUE", "Stabilité dynamique", "Oscillations d'incidence et de lacet, roulis, lieu des pôles"),
     ("H_PERFORMANCES", "Performances", "Traînée, excès de poussée, finesse max, Breguet, planée"),
     ("I_DISPERSIONS", "Dispersions", "Polaires dispersées (i_disp = 1)"),
+    ("J_POINTS_DE_VOL", "Points de vol", "Polaires, braquages et équilibre de chaque configuration à ses points de vol"),
 )
 
 #: Une courbe d'au plus ce nombre de points porte ses marqueurs (le rond blanc de cfd-plot) : on voit ce
@@ -71,9 +73,14 @@ NOTES = (
     ("dCm_dm", "ΔCm = Cm(δm) − Cm(0), au CDG"),
     ("Cma", "au CDG"),
     ("Cnb", "au CDG"),
-    ("marge", "positive : stable"),
+    ("marge", "pente à α = 0 ; positive : stable"),
+    ("marge_locale", "MS(α) = −(∂Cm/∂α)/(∂CN/∂α), braquages maintenus ; positive : stable"),
+    ("x_foyer_local", "foyer de la pente locale ; x depuis le nez, vers l'avant"),
+    ("marge_eq", "pente au point équilibré, braquages maintenus ; positive : stable"),
+    ("x_foyer_eq", "pente au point équilibré ; x depuis le nez, vers l'avant"),
+    ("mdx_cp", "−(x_CP − x_G)/L_ref = −Cm/CN ; positif : effort appliqué derrière le CDG"),
     ("marge_route", "positive : stable"),
-    ("x_foyer", "x depuis le nez, vers l'avant"),
+    ("x_foyer", "pente à α = 0 ; x depuis le nez, vers l'avant"),
     ("x_cp", "x depuis le nez, vers l'avant"),
     ("nz_eq", "nz = q·S·Cz_eq / (m·g0), portance (axes aérodynamiques)"),
     ("nz_eq_max", "nz = q·S·Cz_eq / (m·g0) ; dans la butée en tangage et le domaine du modèle"),
@@ -143,6 +150,9 @@ class Atelier:
         self._cache: dict[str, Any] = {}
         #: les coupes de ``figures.coupes`` qui ont servi (les autres sont signalées à la fin)
         self._coupes_vues: dict[str, Any] = {}
+        #: idem pour ``figures.isolignes`` et ``figures.echelles``
+        self.isolignes_vues: set[str] = set()
+        self.echelles_vues: set[str] = set()
         # toutes les plages d'un équilibre réduit à sa plage principale, par identité de la table gardée en cache :
         # pas dans ``DataFrame.attrs``, que pandas compare (et dont une table fait échouer ``concat``)
         self._plages_toutes: dict[int, tuple[pd.DataFrame, pd.DataFrame]] = {}
@@ -177,7 +187,8 @@ class Atelier:
                fp: dict[str, Any] | None = None) -> None:
         """Une famille que seul le site montre (sa planche est dessinée à la main)."""
         self._noter(genre, section, sous, sources, y, x, fp)
-        self.site.ajouter(genre, section, sous, sources, y, x, fp)
+        pied = self._pied(section, sources, [next(iter(x.values()))["col_name"], *(fp or {})], y)
+        self.site.ajouter(genre, section, sous, sources, y, x, fp, pied=pied)
 
     def _compter(self, sources: dict[str, Any], y: dict[str, Any], fp: dict[str, Any] | None, superpose: str | None = None) -> int:
         """Les figures qu'une famille demande : une par grandeur et par point de vol, plus les planches superposées."""
@@ -236,7 +247,8 @@ class Atelier:
                 continue
             sources[c.nom] = {"label": c.libelle, "df": tables[c.nom], "color": sp.COULEURS[i % 6],
                               "linestyle": sp.TRAITS[i % 6], "marker": "", "masse": f"{c.masse:g}",
-                              "CDG": en.nombre(c.xg_mm)}
+                              "CDG": en.nombre(c.xg_mm), "entrees": self.aero.neutre(**self.base(c)),
+                              "points_de_vol": tuple((p.nom, p.mach, p.altitude) for p in c.points_de_vol)}
             if ordre:
                 sources[c.nom]["keep_order"] = True
         return sources
@@ -272,14 +284,29 @@ class Atelier:
         return [hb.Encart(self.sil, tuple((c.xg, f"CDG {c.nom.lower()}") for c in self.confs),
                           tuple(zip(der["mach"], der["x_foyer"])), y_keys=y_keys)]
 
+    def _pied(self, section: str, sources: dict[str, Any], axes: Sequence[str], y: dict[str, Any],
+              equilibre: bool | None = None) -> dict[str, Any] | None:
+        """Point d'application des moments et entrées constantes de la famille (``carac.parametres``)."""
+        if equilibre is None:
+            equilibre = section in ("E_EQUILIBRE", "F_MANOEUVRABILITE")
+        calculees = ("alpha", *(g for _, g in self.t.axes_equilibre)) if equilibre else ()
+        return pm.pied(sources, axes, tuple(y), calculees=calculees)
+
+    @staticmethod
+    def _crochet_pied(pied: dict[str, Any] | None, y: dict[str, Any]) -> list[Any]:
+        return [hb.Pied(tuple((cle, tuple(pm.lignes(pied, cle))) for cle in y))] if pied else []
+
     def _courbes(self, section: str, sous: str, sources: dict[str, Any], y: dict[str, Any], x: dict[str, Any],
                  fp: dict[str, Any] | None = None, *, crochets: Sequence[Any] = (), superpose: str | None = None,
                  notes: tuple[tuple[str, str], ...] = NOTES, max_superpose: int = 6,
-                 tirages: dict[str, pd.DataFrame] | None = None) -> list[Path]:
+                 tirages: dict[str, pd.DataFrame] | None = None, equilibre: bool | None = None,
+                 points: tuple[tuple[str, float, float], ...] = ()) -> list[Path]:
         """``batch_plot`` d'une famille : ce que la trajectoire ne consomme pas est retiré de ``y``.
 
         ``max_superpose`` : courbes par planche superposée au-delà desquelles elle est paginée ;
-        ``tirages`` : les tables dispersées, pour le site (les figures les reçoivent par leur crochet).
+        ``tirages`` : les tables dispersées, pour le site (les figures les reçoivent par leur crochet) ;
+        ``equilibre`` : incidence et braquages sont calculés (défaut : oui en sections E et F) ;
+        ``points`` : les points de vol nommés dont ``mach`` et ``altitude`` sont les conditions (section J).
         """
         y = self.t.garder(y)
         sources = self._couper(sources, [next(iter(x.values()))["col_name"], *(fp or {})])
@@ -287,10 +314,12 @@ class Atelier:
         if not sources or not y:
             return []
         self._noter("courbes", section, sous, sources, y, x, fp, crochets=crochets, tirages=tirages,
-                    options={"superpose": superpose, "notes": notes, "max_superpose": max_superpose})
+                    options={"superpose": superpose, "notes": notes, "max_superpose": max_superpose, "equilibre": equilibre,
+                             "points": points})
         vides = self._vides(sources, y)
+        pied = self._pied(section, sources, [next(iter(x.values()))["col_name"], *(fp or {})], y, equilibre)
         famille = self.site.ajouter("courbes", section, sous, sources, y, x, fp, crochets=crochets, notes=notes,
-                                    tirages=tirages, vides=vides)
+                                    tirages=tirages, vides=vides, pied=pied, _points=points)
         y = self._a_tracer(section, famille, y, vides)
         if self.repetition:
             self.suivi.figures(self._compter(sources, y, fp, superpose), 0.0)
@@ -305,11 +334,11 @@ class Atelier:
                             max_panels=max_superpose)
         sources = self._marquer(sources, x, fp)
         hooks = [*crochets, en.Entete(notes=notes, superpose=(superpose,) if superpose else (), altitude=self._altitude_dite,
-                                        contexte=self.contexte, palette=self.v.palettes["courbes"])]
+                                        contexte=self.contexte, palette=self.v.palettes["courbes"], points=points)]
         # après l'en-tête : la lecture à nz = 1 (libellés définitifs), puis l'encart (il place la légende)
         tardifs = (hb.ValeurA, hb.Encart)
         hooks = ([h for h in hooks if not isinstance(h, tardifs)] + [h for h in hooks if isinstance(h, hb.ValeurA)]
-                 + [h for h in hooks if isinstance(h, hb.Encart)])
+                 + [h for h in hooks if isinstance(h, hb.Encart)] + self._crochet_pied(pied, y))
         ecrits = batch_plot(configuration_dict=sources, y_axis_dict=y, sweep_dict=x,
                             flight_point_dict=fp if fp is not None else {},
                             output_base=self.racine / section / sous, style_profile="paper", formats=self.formats,
@@ -322,7 +351,7 @@ class Atelier:
     def _cartes(self, section: str, sous: str, sources: dict[str, Any], y: dict[str, Any], x: dict[str, Any],
                 paire: tuple[str, str], fp: dict[str, Any] | None = None, *, crochets: Sequence[Any] = (),
                 delta: bool = False, manquant: str | None = None, non_equilibre: str | None = None,
-                lignes_tous: int = 1, legende: str | None = None) -> list[Path]:
+                lignes_tous: int = 1, legende: str | None = None, equilibre: bool | None = None) -> list[Path]:
         """batch_carto avec niveaux ronds ; ``lignes_tous`` = une iso-ligne étiquetée toutes les n bandes."""
         y = self.t.garder(y)
         sources = self._couper(sources, [x[paire[0]]["col_name"], x[paire[1]]["col_name"], *(fp or {})])
@@ -330,11 +359,16 @@ class Atelier:
         if not sources or not y:
             return []
         self._noter("carte", section, sous, sources, y, x, fp, crochets=crochets, paire=paire,
-                    options={"manquant": manquant, "non_equilibre": non_equilibre, "lignes_tous": lignes_tous, "legende": legende})
+                    options={"manquant": manquant, "non_equilibre": non_equilibre, "lignes_tous": lignes_tous, "legende": legende, "equilibre": equilibre})
+        crochets = [*crochets, *self._isolignes(sources, y), *self._points_cartes(sources, paire)]
         vides = self._vides(sources, y)
+        pied = self._pied(section, sources, [x[paire[0]]["col_name"], x[paire[1]]["col_name"], *(fp or {})], y, equilibre)
         famille = self.site.ajouter("carte", section, sous, sources, y, {paire[0]: x[paire[0]]}, fp,
                                     ordonnee=(paire[1], x[paire[1]]), crochets=crochets, manquant=manquant,
-                                    non_equilibre=non_equilibre, vides=vides)
+                                    non_equilibre=non_equilibre, vides=vides, pied=pied)
+        for q in famille["grandeurs"]:
+            if q["cle"] in y and self._reglage(self.v.echelles, q["cle"], q["col"]):
+                q["echelle"] = list(self._reglage(self.v.echelles, q["cle"], q["col"]))
         y = self._a_tracer(section, famille, y, vides)
         if self.repetition:
             self.suivi.figures(self._compter(sources, y, fp), 0.0)
@@ -345,7 +379,11 @@ class Atelier:
 
         carto: dict[str, Any] = {"panel_title": "{label}", "max_cols": 2, "clabel_fmt": sp.etiquette,
                                  "suptitle": "{qoi_label} — carte {x} × {y}"}
-        y = {cle: self._niveaux(spec, sources, lignes_tous) for cle, spec in y.items()}
+        y = {cle: self._niveaux(spec, sources, lignes_tous, cle) for cle, spec in y.items()}
+        if any("extend" in spec["CARTO"] and spec["CARTO"]["extend"] != "neither" for spec in y.values()):
+            legendes_echelle = ["échelle bornée par figures.echelles"]
+        else:
+            legendes_echelle = []
         if delta and len(sources) == 2:
             delta = self._delta(y, sources, x, paire)
         legendes = [self.contexte] if self.contexte else []
@@ -363,13 +401,16 @@ class Atelier:
             legendes.append(legende)
         if self._altitude_dite is not None and "altitude" not in paire and "altitude" not in (fp or {}):
             legendes.append(en.conditions({"altitude": self.z}))
+        legendes += legendes_echelle
+        if any(isinstance(h, hb.PointsDeVol) for h in crochets):
+            legendes.append("étoiles : points de vol" if set(paire) == {"mach", "altitude"} else "traits jaunes : Mach des points de vol")
         if legendes:
             carto["subtitle"] = " · ".join(legendes)
         ecrits = batch_carto(configuration_dict=sources, y_axis_dict=y, sweep_dict=x,
                              flight_point_dict=fp if fp is not None else {}, output_base=self.racine / section / sous,
                              pairs=[paire], carto=carto, delta=delta if len(sources) == 2 else None,
                              style_profile="paper", formats=self.formats,
-                             on_before_save=[*crochets, hb.SousTitreCarte()],
+                             on_before_save=[*crochets, hb.SousTitreCarte(), *self._crochet_pied(pied, y)],
                              report=False, n_jobs=self.n_jobs)
         if self.suivi is not None:
             self.suivi.figures(self._compter(sources, y, fp), time.perf_counter() - t0)
@@ -421,8 +462,30 @@ class Atelier:
             morceaux.append(df[spec["col_name"]].to_numpy(dtype=float))
         return np.concatenate(morceaux) if morceaux else np.array([])
 
-    def _niveaux(self, spec: dict[str, Any], sources: dict[str, Any], lignes_tous: int = 1) -> dict[str, Any]:
-        """Niveaux ronds, communs aux panneaux, calculés sur les cases tracées."""
+    @staticmethod
+    def _reglage(reglages: Any, cle: str, colonne: str) -> Any:
+        """Un réglage de ``figures:`` donné par grandeur : sous son nom (``CA0``) ou celui de sa colonne (``CA``)."""
+        return reglages.get(cle, reglages.get(colonne))
+
+    def _isolignes(self, sources: dict[str, Any], y: dict[str, Any]) -> list[Any]:
+        """Un crochet par iso-ligne de ``figures.isolignes`` demandée sur une grandeur de cette carte."""
+        crochets, tables = [], tuple((n, s["df"]) for n, s in sources.items())
+        for cle, spec in y.items():
+            valeurs = self._reglage(self.v.isolignes, cle, spec["col_name"])
+            if not valeurs:
+                continue
+            self.isolignes_vues |= {cle, spec["col_name"]}
+            unite = "" if spec["unit"] == "-" else spec["unit"] if spec["unit"] == "°" else f" {spec['unit']}"
+            crochets += [hb.IsoCarte(tables, spec["col_name"], v, f"{en.nombre(v)}{unite}", y_keys=(cle,)) for v in valeurs]
+        return crochets
+
+    def _points_cartes(self, sources: dict[str, Any], paire: tuple[str, str]) -> list[Any]:
+        """Les points de vol des configurations, sur les cartes qui ont le Mach en abscisse."""
+        points = tuple((nom, s["points_de_vol"]) for nom, s in sources.items() if s.get("points_de_vol"))
+        return [hb.PointsDeVol(points)] if points and paire[0] == "mach" else []
+
+    def _niveaux(self, spec: dict[str, Any], sources: dict[str, Any], lignes_tous: int = 1, cle: str = "") -> dict[str, Any]:
+        """Niveaux ronds, communs aux panneaux, calculés sur les cases tracées — ou sur ``figures.echelles``."""
         carte = dict(spec.get("CARTO", sp.CHAMP))
         valeurs = self._valeurs(spec, sources)
         finies = valeurs[np.isfinite(valeurs)]
@@ -432,6 +495,17 @@ class Atelier:
             # moitié des couleurs (excès de poussée partout positif) ; échelle de champ ordinaire
             carte["cmap"], signe = sp.CHAMP["cmap"], False
         carte["cmap"] = self._teintes(signe) or carte["cmap"]
+        bornes = self._reglage(self.v.echelles, cle, spec["col_name"])
+        if bornes:
+            self.echelles_vues |= {cle, spec["col_name"]}
+            bas, haut = bornes
+            if signe and bas != -haut:  # des teintes opposées n'ont de sens que de part et d'autre de zéro, à égalité
+                carte["cmap"] = self._teintes(False) or sp.CHAMP["cmap"]
+            remplissage, lignes = sp.niveaux_bornes(bas, haut)
+            carte["extend"] = {(False, False): "neither", (True, False): "min", (False, True): "max", (True, True): "both"}[
+                bool(finies.size and finies.min() < bas), bool(finies.size and finies.max() > haut)]
+            lignes = lignes[::lignes_tous] if lignes_tous > 1 else lignes
+            return {**spec, "CARTO": {**carte, "levels": remplissage, "line_levels": lignes}}
         remplissage, lignes = sp.niveaux(valeurs, symetrique=signe)
         lignes = lignes[::lignes_tous] if lignes_tous > 1 else lignes
         carte.update(levels=remplissage, line_levels=lignes)
@@ -465,14 +539,15 @@ class Atelier:
         self._bilan(section).fichiers.extend(ecrits)
         return ecrits
 
-    def _sauver(self, section: str, dessin: Callable[[], Any], nom: str) -> list[Path]:
-        """Une planche dessinée à la main : ``dessin()`` rend la figure, appelé seulement si on trace."""
+    def _sauver(self, section: str, dessin: Callable[[], Any], nom: str, pied: Sequence[str] = ()) -> list[Path]:
+        """Une planche dessinée à la main : ``dessin()`` rend la figure, appelé seulement si on trace ; ``pied`` dessous."""
         if not self.figures:
             return []
         import cfd_plot as cp
         import matplotlib.pyplot as plt
 
         fig = dessin()
+        hb.poser_pied(fig, pied, taille=7.0)
         ecrits = cp.save_figure(fig, self.racine / section / nom, formats=self.formats, dpi=300)
         plt.close(fig)
         return self._enregistrer(section, ecrits)
@@ -488,7 +563,8 @@ class Atelier:
         cle = f"der_{c.nom}_{zs}"
         if cle not in self._cache:
             ignorer = tuple(court for court, nom in NOMS.items() if nom in self.aero.source.ignores)
-            d = pd.concat([st.derivees(self.aero, self.base(c), np.asarray(self.g.mach), z, ignorer=ignorer) for z in zs],
+            d = pd.concat([st.derivees(self.aero, self.base(c), np.asarray(self.g.mach), z, ignorer=ignorer,
+                                        pas=self.g.pas_derivee) for z in zs],
                           ignore_index=True)
             d = st.foyers(d, c.xg)
             d["Cmq_tot"] = d["Cmq"] + d["Cmap"]
@@ -538,9 +614,24 @@ class Atelier:
                 t = self.aero.calculer(self.aero.plan(self.base(c), mach=self.g.mach_polaires,
                                                       alpha=self.g.alpha))
                 t["x_cp"] = st.centre_de_poussee(t, c.xg, self.aero.l_ref)
+                t["mdx_cp"] = st.moins_delta_xcp(t)
                 tables[c.nom] = t
             self._cache["pol_a"] = tables
         return cast("dict[str, pd.DataFrame]", self._cache["pol_a"])
+
+    def marges(self, t: pd.DataFrame, c: Any, suffixe: str = "locale", foyer: str = "local") -> pd.DataFrame:
+        """``t`` (points complets du modèle), avec la marge statique et le foyer de la pente **à chaque incidence**."""
+        bornes = (float(min(self.g.alpha.min(), t["alpha"].min())), float(max(self.g.alpha.max(), t["alpha"].max())))
+        m = st.marge_locale(self.aero, t, c.xg, pas=self.g.pas_derivee, bornes=bornes)
+        return t.assign(**{f"marge_{suffixe}": m["marge_locale"], f"x_foyer_{foyer}": m["x_foyer_local"]})
+
+    def marges_equilibre(self, t: pd.DataFrame, c: Any) -> pd.DataFrame:
+        """La même chose au point équilibré, braquages d'équilibre maintenus ; rien là où il n'y a pas d'équilibre."""
+        ok = t["Equilibre"] == "OUI"
+        if not ok.any():
+            return t.assign(marge_eq=np.nan, x_foyer_eq=np.nan)
+        m = self.marges(t[ok], c, "eq", "eq")
+        return t.assign(marge_eq=m["marge_eq"].reindex(t.index), x_foyer_eq=m["x_foyer_eq"].reindex(t.index))
 
     # -- A. identité -------------------------------------------------------------------
 
@@ -819,16 +910,18 @@ class Atelier:
             self._sans_objet(s, "foyer, marge statique et centre de poussée")
             return self._bilan(s)
         tables = {k: t[t["alpha"] >= 1.0] for k, t in self.polaires_alpha().items()}
-        self._courbes(s, "03_CENTRE_DE_POUSSEE", self._sources(tables), {"x_cp": sp.XCP}, {"alpha": sp.ALPHA},
+        self._courbes(s, "03_CENTRE_DE_POUSSEE", self._sources(tables), {"mdx_cp": sp.MDX_CP, "x_cp": sp.XCP}, {"alpha": sp.ALPHA},
                       {"mach": sp.FP_MACH}, superpose="mach",
                       crochets=[hb.Reperes(tuple(("x_cp", ((c.xg, f"CDG {c.nom.lower()}"),)) for c in self.confs)),
-                                *self._encart(("x_cp",))])
-        self._sauver(s, lambda: diagramme_stabilite(self), "04_diagramme_stabilite")
+                                hb.Reperes((("mdx_cp", ((0.0, ""),)),)), *self._encart(("x_cp", "mdx_cp"))])
+        self._sauver(s, lambda: diagramme_stabilite(self), "04_diagramme_stabilite",
+                     pm.lignes(self._pied(s, sources, ("mach",), {"marge": sp.MARGE}), "marge"))
         self._seule("diagramme", s, "04_DIAGRAMME", sources,
                           # le foyer de route n'a de sens que si la trajectoire consomme la force latérale et le lacet
                           {k: sp.Y(k, k, k, "m") for k in ("x_g", "x_foyer", "x_foyer_route", "marge", "marge_route")
                            if self.t.montre(k)},
                           {"mach": sp.MACH})
+        self._marge_en_incidence(s)
         b = self._bilan(s)
         for c in self.confs:
             d = der[c.nom]
@@ -836,14 +929,41 @@ class Atelier:
             if dom.empty:
                 self.avertir("stabilite", f"{c.nom} : hors du domaine du modèle à tous les Mach")
                 continue
-            b.chiffre(f"Marge statique {c.nom} (cal)",
+            b.chiffre(f"Marge statique {c.nom} à α = 0 (cal)",
                                f"{dom['marge'].min():.2f} à {dom['marge'].max():.2f}")
             if (dom["marge"] <= 0).any():
                 self.avertir("stabilite", f"{c.nom} : marge statique ≤ 0 à M = "
                                           f"{', '.join(en.nombre(m) for m in dom.loc[dom['marge'] <= 0, 'mach'])}")
         d0 = der[self.confs[0].nom]
-        b.chiffre("Foyer x_F (m depuis le nez)", f"{d0['x_foyer'].min():.3f} à {d0['x_foyer'].max():.3f}")
+        b.chiffre("Foyer x_F à α = 0 (m depuis le nez)", f"{d0['x_foyer'].min():.3f} à {d0['x_foyer'].max():.3f}")
         return b
+
+    def _marge_en_incidence(self, s: str) -> None:
+        """La marge statique et le foyer à chaque incidence : la valeur à α = 0 ne vaut que dans le domaine linéaire."""
+        courbes = {c.nom: self.marges(self.polaires_alpha()[c.nom], c) for c in self.confs}
+        reperes = [hb.Reperes((("marge_locale", ((0.0, "neutre"),)),)),
+                   hb.Reperes(tuple(("x_foyer_local", ((c.xg, f"CDG {c.nom.lower()}"),)) for c in self.confs))]
+        self._courbes(s, "05_MARGE_EN_INCIDENCE", self._sources(courbes),
+                      {"marge_locale": sp.MARGE_LOCALE, "x_foyer_local": sp.X_FOYER_LOCAL}, {"alpha": sp.ALPHA},
+                      {"mach": sp.FP_MACH}, superpose="mach", crochets=reperes)
+        cartes = {c.nom: self.marges(self.aero.calculer(self.aero.plan(self.base(c), mach=self.g.mach, alpha=self.g.alpha)), c)
+                  for c in self.confs}
+        self._cartes(s, "06_CARTES_MARGE", self._sources(cartes), {"marge_locale": sp.MARGE_LOCALE}, {"mach": sp.MACH, "alpha": sp.ALPHA},
+                     ("mach", "alpha"), manquant="marge non définie", legende="non définie : hors domaine du modèle, ou ∂CN/∂α ≈ 0",
+                     crochets=[hb.IsoCarte(tuple(cartes.items()), "marge_locale", 0.0, "neutre", y_keys=("marge_locale",))])
+        b = self._bilan(s)
+        for c in self.confs:
+            t = cartes[c.nom].dropna(subset=["marge_locale"])
+            if t.empty:
+                continue
+            pire = t.iloc[int(np.argmin(t["marge_locale"].to_numpy(dtype=float)))]
+            b.chiffre(f"Marge locale la plus faible {c.nom} (cal)",
+                      f"{pire['marge_locale']:.2f} à α = {en.nombre(pire['alpha'])}°, M {en.nombre(pire['mach'])}")
+            instable = t[t["marge_locale"] <= 0.0]
+            if len(instable):
+                i = instable.iloc[int(np.argmin(instable["alpha"].abs().to_numpy(dtype=float)))]
+                self.avertir("stabilite", f"{c.nom} : la marge locale s'annule en incidence, dès α = {en.nombre(i['alpha'])}° à M "
+                                          f"{en.nombre(i['mach'])} (carte D_STABILITE/06_CARTES_MARGE)")
 
     # -- E. équilibrage ----------------------------------------------------------------------
 
@@ -921,6 +1041,11 @@ class Atelier:
                       {"dalpha_ddm": sp.GAIN_ALPHA}, {"mach": sp.MACH}, crochets=[self.domaines])
         self._courbes(s, "06_GAINS", self._sources(gains), {"dnz_ddm": sp.GAIN_NZ}, {"mach": sp.MACH},
                       {"altitude": sp.FP_ALTITUDE}, superpose="altitude", crochets=[self.domaines])
+        marges = {c.nom: self.marges_equilibre(vs_alpha[c.nom], c) for c in self.confs}
+        self._courbes(s, "09_MARGE_A_L_EQUILIBRE", self._sources(marges), {"marge_eq": sp.MARGE_EQ, "x_foyer_eq": sp.X_FOYER_EQ},
+                      {"alpha": sp.ALPHA_EQ_SWEEP}, fp, superpose="mach",
+                      crochets=[hb.Reperes((("marge_eq", ((0.0, "neutre"),)),)),
+                                hb.Reperes(tuple(("x_foyer_eq", ((c.xg, f"CDG {c.nom.lower()}"),)) for c in self.confs))])
         self._equilibre_en_derapage(s)
         self._controle_equilibre(s, vs_alpha)
         b = self._bilan(s)
@@ -972,10 +1097,13 @@ class Atelier:
                 dessin = partial(controle_equilibre, pol[pol["mach"] == m], e, k[k["mach"] == m], titre=titre,
                                  sous_titre=sous_titre, butee=butee, palette=self.v.palettes["courbes"])
                 # save_figure couperait « .5 » d'un nom en « 1.5 »
-                self._sauver(s, dessin, f"{sous}/{c.nom}/controle_M_{float(m):g}".replace(".", "p"))
+                source = self._sources({c.nom: pol[pol["mach"] == m]})
+                self._sauver(s, dessin, f"{sous}/{c.nom}/controle_M_{float(m):g}".replace(".", "p"),
+                             pm.lignes(self._pied(s, source, ("mach", "alpha", "dm"), {"Cm": sp.CM}, False), "Cm"))
         colonnes_eq = ["mach", "alpha", "dm_eq", "CN_eq", "Equilibre"]
         self.site.ajouter("controle", s, sous, {n: {"df": t} for n, t in tables.items()}, {"Cm": sp.CM, "CN": sp.CN},
                           {"alpha": sp.ALPHA}, {"mach": sp.FP_MACH, "dm": sp.FP_DM}, butee=butee,
+                          pied=self._pied(s, self._sources(tables), ("mach", "alpha", "dm"), {"Cm": sp.CM, "CN": sp.CN}, False),
                           equilibre=[{"conf": n, "col": {col: t[col] for col in colonnes_eq}} for n, t in eqs.items()],
                           croisements=[{"conf": n, "col": {col: t[col] for col in ("mach", "dm", "alpha", "CN", "sens")}}
                                        for n, t in crois.items()])
@@ -1172,7 +1300,8 @@ class Atelier:
             cartes = {c.nom: dy.modes(self.derivees(c, self.g.altitude_carte), self.q(carte=True), c, self.aero.s_ref) for c in confs}
             self._cartes(s, "02_CARTES", self._sources(cartes, confs), {"tangage_wn": sp.WN_T, "tangage_zeta": sp.ZETA_T},
                          {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"))
-        self._sauver(s, lambda: lieu_des_poles(self, modes, oscillations), "03_lieu_des_poles")
+        self._sauver(s, lambda: lieu_des_poles(self, modes, oscillations), "03_lieu_des_poles",
+                     pm.lignes(self._pied(s, self._sources(modes, confs), ("mach", "altitude"), {"Cma": sp.CMA}), "Cma"))
         self._seule("poles", s, "03_POLES", self._sources({k: dy.poles(t) for k, t in modes.items()}, confs),
                           {c: sp.Y(c, c, c) for c in dy.COLONNES_POLES if c.split("_")[0] in oscillations},
                           {"mach": sp.MACH}, {"altitude": sp.FP_ALTITUDE})
@@ -1215,7 +1344,7 @@ class Atelier:
         fmax = {c.nom: pf.finesse_max(self.equilibre(c), self.v.butees) for c in self.confs}
         self._courbes(s, "03_FINESSE_MAX", self._sources(fmax), {"finesse_max": sp.FMAX,
                                                                   "alpha_finesse_max": sp.ALPHA_FMAX},
-                      {"mach": sp.MACH}, crochets=[self.domaines], notes=(("finesse_max", "équilibrée, dans la butée"),))
+                      {"mach": sp.MACH}, crochets=[self.domaines], notes=(("finesse_max", "équilibrée, dans la butée"),), equilibre=True)
         lourd = max(self.confs, key=lambda c: c.masse)
         leger = min(self.confs, key=lambda c: c.masse)
         if prop is not None and prop.isp and lourd is not leger:
@@ -1224,7 +1353,7 @@ class Atelier:
             br = pf.breguet(self.palier(lourd), prop.isp, lourd.masse, leger.masse)
             self._cartes(s, "04_BREGUET", self._sources({lourd.nom: br}, [lourd]), {"portee_breguet_km": sp.BREGUET},
                          {"mach": sp.MACH, "altitude": sp.ALTITUDE}, ("mach", "altitude"),
-                         manquant="hors domaine du modèle", non_equilibre="palier inatteignable")
+                         manquant="hors domaine du modèle", non_equilibre="palier inatteignable", equilibre=True)
             if br["portee_breguet_km"].notna().any():
                 r = br.iloc[int(np.nanargmax(br["portee_breguet_km"].to_numpy(dtype=float)))]
                 b.chiffre("Portée de Breguet max", f"{r['portee_breguet_km']:.0f} km à "
@@ -1233,7 +1362,7 @@ class Atelier:
             self.avertir("propulsion", "Isp absente : pas de Δv ni de Breguet")
         plane = pf.planee(pf.finesse_max(self.equilibre(leger, self.g.altitudes), self.v.butees), tuple(self.g.altitudes))
         self._courbes(s, "05_PLANEE", self._sources({leger.nom: plane}, [leger]), {"distance_planee_km": sp.PLANEE},
-                      {"mach": sp.MACH}, {"altitude": sp.FP_ALTITUDE}, superpose="altitude", crochets=[self.domaines])
+                      {"mach": sp.MACH}, {"altitude": sp.FP_ALTITUDE}, superpose="altitude", crochets=[self.domaines], equilibre=True)
         return b
 
     # -- I. dispersions ----------------------------------------------------------------------
@@ -1267,3 +1396,105 @@ class Atelier:
                       notes=(*NOTES, ("CA", f"{g.n_tirage} tirages, graine {g.graine}")))
         b.chiffre("Dispersions", f"{g.n_tirage} tirages × {len(plan)} points, {c.nom}")
         return b
+
+    # -- J. points de vol --------------------------------------------------------------------
+
+    def points_de_vol(self) -> Bilan:
+        """Les polaires de chaque configuration à ses propres points (Mach, altitude), et à eux seuls.
+
+        Les autres sections balaient les mêmes Mach pour toutes les configurations ; ici, une configuration
+        n'est calculée que là où elle vole (``configurations.<C>.points_de_vol``).
+        """
+        s = "J_POINTS_DE_VOL"
+        self._dossier(s)
+        concernees = [c for c in self.confs if c.points_de_vol]
+        if not concernees:
+            if self.figures:
+                (self.racine / s).rmdir()
+            return self._bilan(s)
+        for c in concernees:
+            self._aux_points_de_vol(s, c)
+        return self._bilan(s)
+
+    def _points(self, c: Any, **axes: Any) -> pd.DataFrame:
+        """Les ``axes`` rejoués à chaque point de vol de ``c`` : pas un produit Mach × altitude."""
+        base = {k: v for k, v in self.base(c).items() if k != "altitude"}
+        plans = [self.aero.plan({**base, "altitude": p.altitude}, mach=[p.mach], **axes) for p in c.points_de_vol]
+        return cast(pd.DataFrame, self.aero.calculer(pd.concat(plans, ignore_index=True)))
+
+    def _points_mal_places(self, c: Any) -> None:
+        """Avertit d'un point où le modèle ne vaut pas (ses polaires seront vides) ou que les cartes ne montrent pas."""
+        dedans = self._points(c, alpha=[0.0])["dans_domaine"].to_numpy(dtype=bool)
+        cartes = (("Mach", "mach", np.asarray(self.g.mach, dtype=float)), ("altitude", "altitude", np.asarray(self.g.altitude_carte, dtype=float)))
+        for p, ok in zip(c.points_de_vol, dedans):
+            ou = f"{p.nom} (M {en.nombre(p.mach)}, Z = {en.nombre(p.altitude)} m)"
+            if not ok:
+                self.avertir("points de vol", f"{c.nom}, {ou} : hors du domaine du modèle à α = 0, polaires vides ou partielles")
+            for nom, cle, grille in cartes:
+                v = float(getattr(p, cle))
+                if len(grille) and not grille.min() <= v <= grille.max():
+                    self.avertir("points de vol", f"{c.nom}, {ou} : {nom} hors des cartes ({en.nombre(grille.min())} à "
+                                                  f"{en.nombre(grille.max())}), le point n'y paraît pas ; élargir la grille dans « etude »")
+
+    def _aux_points_de_vol(self, s: str, c: Any) -> None:
+        g, t = self.g, self.t
+        fp = {"mach": sp.FP_MACH, "altitude": sp.FP_ALTITUDE}
+        b = self._bilan(s)
+        points = tuple((p.nom, p.mach, p.altitude) for p in c.points_de_vol)
+        self._points_mal_places(c)
+        noms = " ; ".join(f"{p.nom} : M {en.nombre(p.mach)}, Z = {en.nombre(p.altitude)} m" for p in c.points_de_vol)
+        b.chiffre(f"Points de vol {c.nom}", noms)
+        if t.active("alpha"):
+            pol = self._points(c, alpha=g.alpha)
+            y: dict[str, Any] = {**self.coefficients, **sp.AXES_AERO}
+            if t.tangage:
+                pol = self.marges(pol.assign(x_cp=st.centre_de_poussee(pol, c.xg, self.aero.l_ref), mdx_cp=st.moins_delta_xcp(pol)), c)
+                y |= {"mdx_cp": sp.MDX_CP, "marge_locale": sp.MARGE_LOCALE}
+            self._courbes(s, f"01_INCIDENCE_{c.nom}", self._sources({c.nom: pol}), y, {"alpha": sp.ALPHA}, fp,
+                          crochets=[_zeros(), hb.Reperes((("marge_locale", ((0.0, "neutre"),)),))], points=points)
+            if t.active("dm"):
+                niveaux = self._niveaux_polaires()
+                bra = self._points(c, alpha=g.alpha, dm=niveaux)
+                candidates = t.garder({**self.coefficients, **sp.AXES_AERO})
+                utiles = {k: v for k, v in candidates.items() if self._depend_de({c.nom: bra}, v["col_name"], "dm", ("mach", "altitude", "alpha"))}
+                self._courbes(s, f"02_BRAQUAGE_{c.nom}", self._sources({c.nom: bra}), utiles, {"alpha": sp.ALPHA},
+                              {**fp, "dm": sp.FP_DM}, superpose="dm", max_superpose=len(niveaux), crochets=[_zeros()], points=points)
+        if t.active("beta"):
+            lat = self._points(c, alpha=g.alpha_derapage, beta=g.beta)
+            self._courbes(s, f"03_DERAPAGE_{c.nom}", self._sources({c.nom: lat}), dict(self.coefficients), {"beta": sp.BETA},
+                          {**fp, "alpha": sp.FP_ALPHA}, superpose="alpha", crochets=[_zeros()], points=points)
+        if not t.tangage:
+            return
+        eqs = []
+        for p in c.points_de_vol:
+            e = self.equilibrer(c, [p.mach], g.alphas_equilibre, altitudes=(p.altitude,))
+            q = eqm.pression_dynamique(self.aero, np.array([p.mach]), np.array([p.altitude]))
+            e = eqm.facteur_de_charge(self.marges_equilibre(e, c), c, q, self.aero.s_ref)
+            eqs.append(e)
+            self._chiffres_du_point(b, c, p, e)
+        eq = pd.concat(eqs, ignore_index=True)
+        y = {**self._braquages_eq(), "nz_eq": sp.NZ_EQ, "CN_eq": sp.CN_EQ, "Cz_eq": sp.CZ_EQ, "Cx_eq": sp.CX_EQ_Y,
+             "finesse_eq": sp.FINESSE_EQ, "marge_eq": sp.MARGE_EQ}
+        reperes = [hb.Reperes((("nz_eq", ((1.0, "nz = 1"), *(((self.v.nz_max, "nz admissible"),) if self.v.nz_max else ()))),
+                               ("marge_eq", ((0.0, "neutre"),))))]
+        self._courbes(s, f"04_EQUILIBRE_{c.nom}", self._sources({c.nom: eq}), y, {"alpha": sp.ALPHA_EQ_SWEEP}, fp,
+                      crochets=[*self._butees_en("y"), *reperes], notes=_notes(tuple(y), self._note_equilibre), equilibre=True, points=points)
+
+    def _chiffres_du_point(self, b: Bilan, c: Any, p: Any, e: pd.DataFrame) -> None:
+        """Marge à α = 0, vol à nz = 1 et nz maximal dans la butée, en une ligne du bilan."""
+        bouts = []
+        # jusqu'à la butée exacte, comme la carte de nz max : s'arrêter au dernier α de la grille le sous-estimerait
+        dedans = eqm.atteignable(e, self.v.butees)
+        if len(dedans):
+            dedans = dedans.sort_values("alpha").reset_index(drop=True)
+            nul = dedans[np.isclose(dedans["alpha"], 0.0)]
+            if len(nul) and np.isfinite(nul["marge_eq"].iloc[0]):
+                bouts.append(f"marge {nul['marge_eq'].iloc[0]:.2f} cal à α = 0")
+            for nom, col in (("α", "alpha"), ("δm", "dm_eq")):
+                if col in dedans:
+                    v = hb.premier_passage(dedans["nz_eq"], dedans[col], 1.0)
+                    if np.isfinite(v):
+                        bouts.append(f"{nom} = {v:.2f}° à nz = 1")
+            haut = dedans.iloc[int(np.nanargmax(dedans["nz_eq"].to_numpy(dtype=float)))]
+            bouts.append(f"nz max {haut['nz_eq']:.2f} g à α = {en.nombre(round(float(haut['alpha']), 2))}°")
+        b.chiffre(f"{p.nom} {c.nom} (M {en.nombre(p.mach)}, Z {en.nombre(p.altitude)} m)", " ; ".join(bouts) or "aucun équilibre dans la butée")
